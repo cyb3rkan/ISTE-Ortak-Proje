@@ -166,3 +166,64 @@ def test_no_arg_or_env_name_looks_like_a_secret_to_buildkit():
             for key in re.findall(r"(?:^|\s)([A-Za-z_][A-Za-z0-9_]*)(?==|\s|$)", match.group(2)):
                 flagged = _SECRET_TOKENS.search(key) and not _ALLOW_TOKENS.search(key)
                 assert not flagged, f"{dockerfile.name}: {match.group(1)} {key}"
+
+
+# ---------------------------------------------------------------------------
+# Time budgets: backend < nginx < browser, for every enrichment route
+# ---------------------------------------------------------------------------
+#
+# A single enrichment may take up to ~125 s on the backend: provider phase
+# (IOC_DEADLINE_SECONDS, 60) + AI call (GROQ_TIMEOUT_SECONDS, 30) + one 429
+# retry (<= 5 s wait + another 30 s call). A batch adds its own budget
+# (IOC_WEB_BATCH_DEADLINE_SECONDS). A proxy or browser that gives up first
+# throws away a result the backend has already produced.
+
+_SINGLE_WORST_CASE_S = 60 + 30 + 5 + 30
+FRONTEND_CONFIG = ROOT / "frontend" / "src" / "lib" / "config.ts"
+
+
+def _seconds(value: str) -> int:
+    match = re.fullmatch(r"(\d+)(s|m)?", value)
+    assert match, value
+    return int(match.group(1)) * (60 if match.group(2) == "m" else 1)
+
+
+def _location(path: str):
+    for n, args, children in _server():
+        if n == "location" and args in (["=", path], [path]):
+            return children
+    raise AssertionError(f"no nginx location for {path}")
+
+
+def _read_timeout(path: str) -> int:
+    [[value]] = _directives(_location(path), "proxy_read_timeout")
+    return _seconds(value)
+
+
+def _frontend_budget_s(name: str) -> int:
+    match = re.search(rf"{name}:\s*([\d_]+)", FRONTEND_CONFIG.read_text(encoding="utf-8"))
+    assert match, name
+    return int(match.group(1).replace("_", "")) // 1000
+
+
+def _batch_deadline_s() -> int:
+    backend = yaml.safe_load(COMPOSE.read_text(encoding="utf-8"))["services"]["backend"]
+    return int(backend["environment"]["IOC_WEB_BATCH_DEADLINE_SECONDS"])
+
+
+def test_single_enrichment_budgets_are_ordered():
+    nginx = _read_timeout("/api/v1/enrich")
+    assert _SINGLE_WORST_CASE_S < nginx < _frontend_budget_s("enrichTimeoutMs")
+
+
+def test_batch_enrichment_budgets_are_ordered():
+    backend = _batch_deadline_s() + _SINGLE_WORST_CASE_S  # last IOC may start at the deadline
+    nginx = _read_timeout("/api/v1/enrich/batch")
+    assert backend < nginx < _frontend_budget_s("batchTimeoutMs")
+
+
+def test_enrichment_locations_proxy_like_the_api_location():
+    base = {n: args for n, args, c in _location("/api/") if c is None and n != "proxy_read_timeout"}
+    for path in ("/api/v1/enrich", "/api/v1/enrich/batch"):
+        own = {n: args for n, args, c in _location(path) if c is None and n != "proxy_read_timeout"}
+        assert own == base, path

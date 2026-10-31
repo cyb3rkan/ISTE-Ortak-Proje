@@ -101,6 +101,40 @@ docker compose --env-file docker/.env -f docker/docker-compose.yml down
   (`docker compose config --quiet`); it does not start the stack or scan the
   images.
 
+## Accounts, e-mail and users' own provider keys
+
+All three are optional and read from the root `.env` (`env_file`):
+
+| Variable | Effect |
+|----------|--------|
+| `IOC_WEB_REGISTRATION_ENABLED=true` | Public sign-up. New accounts always get the `user` role; a SOC (`analyst`) request waits for an administrator. |
+| `IOC_WEB_SMTP_HOST`, `IOC_WEB_SMTP_FROM` (+ `_PORT`, `_SECURITY`, `_USERNAME`, `_PASSWORD`) | Verification / reset e-mails. Without host + from the API answers `email_delivery: "not_configured"` and new accounts cannot be verified. |
+| `IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY` | AES-256-GCM key for users' own provider API keys (generate with `python -c "from ioc_enricher.web.api.security.provider_key_vault import generate_key; print(generate_key())"`). Keep it stable; empty = users cannot store keys. |
+
+The account database is `/app/data/accounts.db` on the `ioc-data` volume, so
+accounts survive image rebuilds; `docker compose down -v` deletes them.
+
+**Local e-mail test inbox.** Run Mailpit on the host (it never relays mail)
+and point the container at it:
+
+```bash
+docker run -d --name ioc-dev-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:8025 axllent/mailpit
+# root .env (development only):
+#   IOC_WEB_SMTP_HOST=host.docker.internal
+#   IOC_WEB_SMTP_PORT=1025
+#   IOC_WEB_SMTP_SECURITY=none      # no credentials are sent; never use with a real SMTP account
+#   IOC_WEB_SMTP_FROM=no-reply@ioc-enricher.test
+```
+
+Inbox: <http://127.0.0.1:8025>.
+
+**Time budgets.** A single enrichment may take ~125 s on the backend
+(providers 60 s + AI 30 s + one rate-limit retry). nginx waits 140 s for
+`/api/v1/enrich` and 290 s for `/api/v1/enrich/batch`, the browser 150 s /
+300 s; `IOC_WEB_BATCH_DEADLINE_SECONDS` is 120. Keep this order (backend <
+nginx < browser) if you change any of them — a shorter proxy or browser
+timeout discards results the backend already produced.
+
 ## Production hardening checklist
 
 The default compose profile targets local HTTP. Before exposing publicly:

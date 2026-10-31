@@ -77,12 +77,25 @@ services:
       IOC_WEB_TRUST_PROXY_HEADERS: "true"
       IOC_WEB_TRUSTED_PROXIES: "${IOC_NGINX_IP:-172.28.0.10}"
 
-      # --- Batch budget: answer before the browser (30 s) and nginx (60 s)
-      # give up, so users get partial results instead of a timeout.
-      IOC_WEB_BATCH_DEADLINE_SECONDS: "25"
+      # --- Batch budget: with one IOC in flight (up to ~125 s) the batch
+      # still answers before nginx (290 s, docker/nginx.conf) and the browser
+      # (300 s, frontend/src/lib/config.ts) give up, so users get partial
+      # results instead of a timeout.
+      IOC_WEB_BATCH_DEADLINE_SECONDS: "120"
 
       # --- Redis ---
       IOC_WEB_REDIS_URL: "redis://redis:6379/0"
+
+      # --- Accounts (registration, e-mail verification, own provider keys) ---
+      # Read from ../.env through env_file; all off / empty by default:
+      #   IOC_WEB_REGISTRATION_ENABLED=true    public sign-up (always role "user")
+      #   IOC_WEB_SMTP_HOST / _PORT / _SECURITY / _USERNAME / _PASSWORD / _FROM
+      #       without HOST + FROM the API reports e-mail as "not_configured"
+      #   IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY  AES-256-GCM key for users' own
+      #       provider API keys; keep it stable (changing it makes stored keys
+      #       unreadable). Empty = users cannot store keys.
+      # The account database lives on the ioc-data volume
+      # (${IOC_ENRICHER_DATA_DIR}/accounts.db = /app/data/accounts.db).
       # IOC_WEB_JWT_SECRET_KEY and the provider API keys (no $ signs) come
       # from ../.env via env_file. IOC_WEB_AUTH_ENABLED / *_API_KEYS too.
 

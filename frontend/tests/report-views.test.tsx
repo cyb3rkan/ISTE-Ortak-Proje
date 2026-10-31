@@ -420,6 +420,15 @@ describe("risk score ve detection confidence", () => {
 });
 
 describe("sağlayıcı sonuçları", () => {
+  it("erişilemeyen provider'ın açıklaması ayrıntı açılınca tekrarlanmaz", async () => {
+    render(<ProviderResults providers={dto().providers} audience="everyday" />);
+    const shodan = screen
+      .getAllByTestId("provider-card")
+      .find((c) => c.getAttribute("data-provider-status") === "error")!;
+    await userEvent.click(within(shodan).getByRole("button", { name: /Detayları göster/ }));
+    expect(within(shodan).getAllByText(/temiz ya da zararlı olduğu anlamına gelmez/)).toHaveLength(1);
+  });
+
   it("başarısız sağlayıcıyı doğru adlandırır ve diğerlerinin başarısını korur", () => {
     render(<ProviderResults providers={dto().providers} audience="everyday" />);
     const cards = screen.getAllByTestId("provider-card");

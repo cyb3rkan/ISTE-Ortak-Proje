@@ -54,7 +54,7 @@ export function EnrichForm({ onSubmit, submitting }: EnrichFormProps) {
             htmlFor="ioc-input"
             className="mb-1 block text-xs font-medium text-slate-400"
           >
-            Zararlı Gösterge (IOC)
+            IOC (indicator)
           </label>
         <input
           id="ioc-input"

@@ -207,10 +207,13 @@ function EverydayDetails({
         </ul>
       ) : outcome === "responded" && allFacts.length === 0 ? (
         <p className="text-sm text-slate-400">
-          Bu kaynak, sade bir özet çıkarılabilecek bilgi döndürmedi.
+          Bu provider, sade bir özet çıkarılabilecek bilgi döndürmedi.
         </p>
       ) : null}
-      <p className="text-xs text-slate-400">{everydayOutcomeNote(outcome)}</p>
+      {/* Diğer durumların notu kart başlığında zaten gösteriliyor. */}
+      {outcome === "responded" ? (
+        <p className="text-xs text-slate-400">{everydayOutcomeNote(outcome)}</p>
+      ) : null}
     </div>
   );
 }

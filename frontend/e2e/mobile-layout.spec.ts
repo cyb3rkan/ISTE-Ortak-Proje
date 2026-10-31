@@ -61,6 +61,16 @@ for (const width of [320, 390]) {
       await expect(nav.getByRole("link", { name: "Analiz" })).toHaveAttribute("aria-current", "page");
     });
 
+    test("account links sit above the bottom bar with 44px touch targets", async ({ page }) => {
+      const nav = page.getByRole("navigation", { name: "Hesap bağlantıları" });
+      await expect(nav.getByRole("link", { name: "API Key'lerim" })).toBeVisible();
+      for (const link of await nav.getByRole("link").all()) {
+        const box = await link.boundingBox();
+        expect(box!.height).toBeGreaterThanOrEqual(44);
+        await singleLine(link);
+      }
+    });
+
     test("no horizontal overflow", async ({ page }) => {
       const overflow = await page.evaluate(
         () => document.documentElement.scrollWidth - window.innerWidth,

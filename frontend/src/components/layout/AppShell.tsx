@@ -17,10 +17,11 @@ const MOBILE_NAV = [
 export function AppShell({ children }: { children: ReactNode }) {
   const { status, user } = useAuth();
   const signedIn = status === "authenticated" && !!user;
-  const mobileItems = [
-    ...MOBILE_NAV,
-    ...(signedIn ? [{ ...API_KEYS_NAV_ITEM, label: "Key'ler" }] : []),
-    ...(signedIn && user?.role === "admin" ? [{ ...ADMIN_NAV_ITEM, label: "Kullanıcı" }] : []),
+  // Alt bar 5 ana sayfayla sınırlı (320px'te 44px dokunma alanı, tek satır);
+  // hesap sayfaları mobilde alt barın üstündeki ayrı satırda durur.
+  const accountItems = [
+    ...(signedIn ? [API_KEYS_NAV_ITEM] : []),
+    ...(signedIn && user?.role === "admin" ? [ADMIN_NAV_ITEM] : []),
   ];
   return (
     <div className="flex h-full min-h-screen bg-surface">
@@ -28,12 +29,33 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
         <main className="flex-1 overflow-y-auto p-4 md:p-6">{children}</main>
+        {accountItems.length > 0 ? (
+          <nav
+            className="flex gap-1 border-t border-surface-border bg-surface-raised px-2 md:hidden"
+            aria-label="Hesap bağlantıları"
+          >
+            {accountItems.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                className={({ isActive }) =>
+                  `flex min-h-11 items-center whitespace-nowrap rounded-md px-3 text-xs ${
+                    isActive ? "text-accent font-medium" : "text-slate-400"
+                  }`
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+        ) : null}
         {/* Kompakt mobil navigasyon — sidebar md altında gizlenir. */}
         <nav
           className="flex border-t border-surface-border bg-surface-raised pb-[env(safe-area-inset-bottom)] md:hidden"
           aria-label="Ana navigasyon (mobil)"
         >
-          {mobileItems.map((item) => (
+          {MOBILE_NAV.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}

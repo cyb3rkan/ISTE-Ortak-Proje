@@ -26,7 +26,7 @@ async function analyze(page: Page, fixture: Fixture) {
   // The technical score breakdown is the SOC analyst report.
   await installApiMock(page, { authed: true, enrichment: fixture, role: "analyst" });
   await page.goto("/analyze");
-  await page.getByLabel(/Gösterge \(IOC\)/i).fill(fixture.ioc);
+  await page.getByLabel(/IOC \(indicator\)/i).fill(fixture.ioc);
   await page.getByRole("button", { name: /^Analiz Et$/i }).click();
   await expect(page.getByTestId("evidence-status-banner")).toBeVisible();
 }
@@ -65,7 +65,7 @@ for (const viewport of [
       const proxy = page.locator("[data-basis='contextual']").first();
       await expect(proxy).toHaveText("Contextual");
       await expect(proxy).toHaveAttribute("title", /kanıtlamaz/);
-      await expect(page.getByText(/Dayanak: AbuseIPDB: Tor exit node\./)).toBeVisible();
+      await expect(page.getByText(/Evidence: AbuseIPDB: Tor exit node\./)).toBeVisible();
       await expect(page.getByTestId("mitre-basis-note")).toBeVisible();
 
       // Shodan 403 is shown as unavailable, not as a threat.

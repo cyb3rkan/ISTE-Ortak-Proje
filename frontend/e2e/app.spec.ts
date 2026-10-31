@@ -28,7 +28,7 @@ test.describe("application", () => {
 
   test("analyze page enriches a single IOC", async ({ page }) => {
     await page.goto("/analyze");
-    await page.getByLabel(/Gösterge \(IOC\)/i).fill("8.8.8.8");
+    await page.getByLabel(/IOC \(indicator\)/i).fill("8.8.8.8");
     await page.getByRole("button", { name: /^Analiz Et$/i }).click();
     // The mocked session is an admin account: it gets the everyday report
     // (admin is not treated as a SOC analyst) with a LOW ("Düşük") level.

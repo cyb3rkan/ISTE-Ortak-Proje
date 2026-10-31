@@ -20,7 +20,7 @@ const FIXTURES = JSON.parse(
 async function analyze(page: Page, role: string) {
   await installApiMock(page, { authed: true, enrichment: FIXTURES.tor, role });
   await page.goto("/analyze");
-  await page.getByLabel(/Gösterge \(IOC\)/i).fill(FIXTURES.tor.ioc);
+  await page.getByLabel(/IOC \(indicator\)/i).fill(FIXTURES.tor.ioc);
   await page.getByRole("button", { name: /^Analiz Et$/i }).click();
 }
 
@@ -79,7 +79,7 @@ for (const viewport of [
         "Hesap rolü: SOC Ekip Üyesi",
       );
       await expect(page.getByTestId("analyst-report")).toBeVisible();
-      await expect(page.getByTestId("soc-summary")).toContainText("Kapsam: kısmi (4/5)");
+      await expect(page.getByTestId("soc-summary")).toContainText("Coverage: kısmi (4/5)");
       await expect(page.getByRole("link", { name: "T1090" })).toBeVisible();
 
       await openAllDetails(page);

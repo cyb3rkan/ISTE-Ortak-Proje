@@ -121,7 +121,7 @@ function ReportContent({ report }: { report: ReportResponse }) {
       className="rounded-md border border-surface-border bg-surface-raised px-4 py-3 text-sm text-slate-300"
     >
       Bu rapor yalnızca teknik biçimde kaydedilmiş; sade bir özet gösterilemiyor. Sonucu
-      anlaşılır biçimde görmek için göstergeyi Analiz sayfasında yeniden analiz edebilirsiniz.
+      anlaşılır biçimde görmek için IOC'yi Analiz sayfasında yeniden analiz edebilirsiniz.
     </p>
   );
 }

@@ -32,6 +32,16 @@ import { config } from "@/lib/config";
 
 type Tone = "ok" | "warn" | "error" | "neutral";
 
+// Açıklamalar dil kuralına göre: anlatım Türkçe, teknik terimler İngilizce.
+const PROVIDER_DESCRIPTIONS: Readonly<Record<string, string>> = {
+  virustotal: "Hash, URL, domain ve IP için reputation ve engine detection sorguları.",
+  abuseipdb: "IP adresleri için abuse report'ları ve abuse confidence score.",
+  shodan: "İnternete açık host, port ve servis bilgileri; bilinen CVE'ler.",
+  otx: "AlienVault OTX (Open Threat Exchange) threat intelligence pulse'ları.",
+  greynoise: "Internet scanner noise'unu hedefli saldırılardan ayırır; RIOT ile bilinen servisler.",
+  zerobounce: "Email doğrulama: spamtrap, disposable adres ve domain age tespiti.",
+};
+
 const STATUS_BADGE: Readonly<Record<ProviderKeyStatus, { label: string; tone: Tone }>> = {
   not_configured: { label: "Key eklenmemiş", tone: "neutral" },
   saved_unverified: { label: "Kayıtlı · doğrulanmadı", tone: "warn" },
@@ -122,7 +132,9 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="font-medium text-slate-100">{item.name}</h2>
-          {info ? <p className="text-xs text-slate-400">{info.description}</p> : null}
+          {PROVIDER_DESCRIPTIONS[item.provider] ? (
+            <p className="text-xs text-slate-400">{PROVIDER_DESCRIPTIONS[item.provider]}</p>
+          ) : null}
           {info ? <p className="text-xs text-slate-500">IOC type: {info.iocTypes}</p> : null}
         </div>
         <span

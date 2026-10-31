@@ -320,14 +320,16 @@ class AccountStore:
             raise ValueError("role cannot be requested")
 
         def op(conn: sqlite3.Connection) -> AccountRecord:
-            # Never-verified accounts past their TTL give their names back —
-            # unless a code went out recently (verification still under way).
-            cutoff = self._now() - UNVERIFIED_ACCOUNT_TTL_SECONDS
+            # Never-verified accounts past their TTL (counted from creation,
+            # fixed) give their names back once no code they were sent is
+            # still usable. No verification code is issued after the TTL
+            # (issue_code), so resends cannot keep a squatted account alive.
+            now = self._now()
             conn.execute(
                 "DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ? "
-                "AND NOT EXISTS (SELECT 1 FROM account_codes c "
-                "WHERE c.user_id = users.id AND c.created_at > ?)",
-                (cutoff, cutoff),
+                "AND NOT EXISTS (SELECT 1 FROM account_codes c WHERE c.user_id = users.id "
+                "AND c.consumed_at IS NULL AND c.expires_at > ?)",
+                (now - UNVERIFIED_ACCOUNT_TTL_SECONDS, now),
             )
             if conn.execute(
                 "SELECT 1 FROM users WHERE username = ?", (username,)
@@ -557,6 +559,16 @@ class AccountStore:
             ).fetchone()[0]
             if sent_today >= MAX_CODES_PER_DAY:
                 return False
+            if purpose == PURPOSE_EMAIL_VERIFICATION:
+                row = conn.execute(
+                    "SELECT created_at, email_verified_at FROM users WHERE id = ?", (user_id,)
+                ).fetchone()
+                # Past the fixed TTL a never-verified account gets no new
+                # code: it can only expire (and be registered again).
+                if row is None or (
+                    row[1] is None and row[0] < now - UNVERIFIED_ACCOUNT_TTL_SECONDS
+                ):
+                    return False
             if cooldown_seconds > 0:
                 recent = conn.execute(
                     "SELECT 1 FROM account_codes WHERE user_id = ? AND purpose = ? "

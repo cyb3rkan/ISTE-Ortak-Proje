@@ -16,7 +16,7 @@ Güvenlik:
 - İstek modelleri ``extra="forbid"``: ``role`` gibi alanlar 422 ile reddedilir.
 - E-posta varlığı sızmaz: register (kayıtlı e-posta), resend ve forgot her
   durumda aynı yanıtı döner; kod hataları tek bir ``invalid-code`` yanıtıdır.
-- Kodlar 6 haneli, süreli, tek kullanımlık ve deneme sınırlıdır; veritabanında
+- Kodlar 8 haneli, süreli, tek kullanımlık ve deneme sınırlıdır; veritabanında
   yalnızca JWT sırrından türetilmiş anahtarla alınmış HMAC özeti tutulur.
 - E-posta yapılandırılmamışsa yanıt ``email_delivery: "not_configured"`` der;
   hiçbir şey "gönderildi" gibi gösterilmez.
@@ -72,7 +72,11 @@ _EMAIL_RE = re.compile(
     r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
 )
-_CODE_RE = re.compile(r"^[0-9]{6}$")
+# 8 digits: brute force is bounded by issuance (10 codes per purpose per day,
+# 5 guesses each) without any account lockout; 50 guesses in 10^8 keeps the
+# daily success odds around 5e-7.
+CODE_DIGITS = 8
+_CODE_RE = re.compile(rf"^[0-9]{{{CODE_DIGITS}}}$")
 # Shortest identity fragment the password may not contain.
 _MIN_IDENTITY_FRAGMENT = 4
 
@@ -118,13 +122,13 @@ class _EmailField(_Strict):
 
 
 class _CodeField(_EmailField):
-    code: str = Field(..., min_length=6, max_length=6)
+    code: str = Field(..., min_length=CODE_DIGITS, max_length=CODE_DIGITS)
 
     @field_validator("code")
     @classmethod
     def _code(cls, value: str) -> str:
         if not _CODE_RE.fullmatch(value):
-            raise ValueError("kod 6 haneli bir sayı olmalıdır")
+            raise ValueError(f"kod {CODE_DIGITS} haneli bir sayı olmalıdır")
         return value
 
 
@@ -229,7 +233,7 @@ def _code_hash(key: bytes, purpose: str, user_id: int, code: str) -> str:
 
 
 def _new_code() -> str:
-    return f"{secrets.randbelow(10 ** 6):06d}"
+    return f"{secrets.randbelow(10 ** CODE_DIGITS):0{CODE_DIGITS}d}"
 
 
 def _mailer(request: Request) -> Mailer:

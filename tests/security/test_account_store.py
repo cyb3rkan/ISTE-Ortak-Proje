@@ -430,10 +430,10 @@ def test_code_issuance_is_capped_per_day(store, clock):
     issued = 0
     for _ in range(MAX_CODES_PER_DAY + 3):
         clock.now += 61
-        issued += store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600, cooldown_seconds=60)
+        issued += store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "c", ttl_seconds=600, cooldown_seconds=60)
     assert issued == MAX_CODES_PER_DAY
     clock.now += 86_400
-    assert store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600) is True
+    assert store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "c", ttl_seconds=600) is True
 
 
 def test_unverified_accounts_expire_and_free_their_names(store, clock):
@@ -446,16 +446,27 @@ def test_unverified_accounts_expire_and_free_their_names(store, clock):
     assert again.password_hash == "h9"
 
 
-def test_unverified_account_with_a_recent_code_is_kept(store, clock):
-    """Not deleted while a verification attempt is under way."""
+def test_unverified_account_lives_until_its_last_code_expires(store, clock):
+    """Not deleted while a code it was sent is still usable ..."""
     from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
 
     user = _user(store)
     clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS - 60
     store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600)
-    clock.now += 120                               # account is past its TTL now
+    clock.now += 120                               # past the TTL, code still valid
     with pytest.raises(EmailTaken):
         store.create_user(username="other", email="ayse@example.com", password_hash="h")
+    clock.now += 600                               # ... and goes once it has expired
+    store.create_user(username="other", email="ayse@example.com", password_hash="h")
+
+
+def test_no_verification_codes_after_the_ttl(store, clock):
+    """Resends cannot keep a squatted, never-verified account alive."""
+    from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
+
+    user = _user(store)
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS + 1
+    assert store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600) is False
 
 
 def test_verified_accounts_never_expire(store, clock):

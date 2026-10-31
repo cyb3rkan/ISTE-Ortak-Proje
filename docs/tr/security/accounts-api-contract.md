@@ -86,7 +86,7 @@ Yanıt — **202**:
 - Hatalar: 404, 409 `username-taken`, 422, 429, 503.
 
 ### `POST /auth/verify-email`
-İstek: `{ "email": str, "code": "6 haneli rakam" }`
+İstek: `{ "email": str, "code": "8 haneli rakam" }`
 - **200** `{ "email_verified": true }`
 - Hatalar: 400 `invalid-code`, 404, 422, 429, 503.
 
@@ -107,7 +107,7 @@ Yanıt — **202**:
 - Hatalar: 404, 422, 429, 503.
 
 ### `POST /auth/reset-password`
-İstek: `{ "email": str, "code": "6 haneli rakam", "new_password": str }` (parola politikası kayıtla aynı)
+İstek: `{ "email": str, "code": "8 haneli rakam", "new_password": str }` (parola politikası kayıtla aynı)
 - **200** `{ "password_reset": true }`. Hesabın tüm mevcut oturumları geçersiz olur; e-posta doğrulanmış sayılır. Kullanıcı yeniden giriş yapmalıdır.
 - Hatalar: 400 `invalid-code`, 404, 422, 429, 503.
 
@@ -115,7 +115,7 @@ Yanıt — **202**:
 
 ## Kodlar ve süreler
 
-- 6 haneli rakam; veritabanında yalnızca HMAC-SHA256 özeti saklanır.
+- **8 haneli** rakam (6 haneli kodlar 422 ile reddedilir); veritabanında yalnızca HMAC-SHA256 özeti saklanır.
 - E-posta doğrulama: 30 dk, parola sıfırlama: 15 dk geçerli; en fazla 5 yanlış deneme; tek kullanımlık.
 
 ## Hesap başına sınırlar (güvenlik incelemesi sonrası)
@@ -123,12 +123,13 @@ Yanıt — **202**:
 - Bir hesap 24 saatte **doğrulama için 10, sıfırlama için 10 kod** alabilir
   (iki akışın hakları ayrıdır; biri diğerini tüketemez). Sınırı aşan resend /
   forgot istekleri yine aynı 202'yi döner ama kod gönderilmez. Kod başına 5
-  tahmin hakkıyla bu, kaba kuvveti hesap başına günde 50 tahminle sınırlar.
+  tahmin hakkıyla bu, kaba kuvveti hesap başına günde 50 tahminle sınırlar
+  (8 haneli kodla günlük başarı olasılığı ~5×10⁻⁷).
 - Hesap **kilitlenmez**: yanlış tahminler, sahibinin aldığı geçerli kodu asla
   engellemez (kimlik doğrulamasız hesap kilitleme saldırısına kapalı).
-- **Hiç doğrulanmamış hesaplar 24 saat sonra silinir** (son 24 saatte kod
-  gönderilmişse silinmez); kullanıcı adı ve e-posta yeniden kayda açılır
-  (başkasının e-postasını işgal etmeyi önler).
+- **Hiç doğrulanmamış hesaplar oluşturulduktan 24 saat sonra** yeni doğrulama
+  kodu almaz ve son kodlarının süresi dolunca silinir; kullanıcı adı ve e-posta
+  yeniden kayda açılır. Süre uzatılamaz (başkasının e-postasını işgal etmeyi önler).
 - `IOC_WEB_SMTP_SECURITY=none` (şifresiz SMTP) debug dışında yalnızca yerel
   adreslere izin verir (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`).
 

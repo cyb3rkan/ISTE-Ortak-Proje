@@ -1,7 +1,7 @@
 /**
  * E-posta doğrulama — `POST /auth/verify-email` + `POST /auth/resend-verification`.
  *
- *  - Doğrulama, e-postayla gönderilen 6 haneli kodla yapılır (bağlantı/token yok).
+ *  - Doğrulama, e-postayla gönderilen 8 haneli kodla yapılır (bağlantı/token yok).
  *  - Kayıt veya giriş ekranından gelinirse e-posta router state ile önceden
  *    doldurulur; URL'ye veya web storage'a yazılmaz.
  *  - Yeniden gönderme yanıtı hesap var/yok fark etmeksizin aynıdır; arayüz de
@@ -15,7 +15,12 @@ import type { FormEvent } from "react";
 import { Link, useLocation } from "react-router";
 
 import { describeAccountError, resendVerification, verifyEmail } from "@/auth/accountApi";
-import { EMAIL_MAX_LENGTH, validateCode, validateEmail } from "@/auth/accountValidation";
+import {
+  CODE_LENGTH,
+  EMAIL_MAX_LENGTH,
+  validateCode,
+  validateEmail,
+} from "@/auth/accountValidation";
 import type { EmailDelivery } from "@/auth/authTypes";
 import {
   AuthCard,
@@ -156,7 +161,7 @@ export function VerifyEmailPage() {
   return (
     <AuthCard
       title="IOC Enricher — E-posta Doğrulama"
-      description="E-postanıza gönderilen 6 haneli kodu girin. Kod 30 dakika geçerlidir ve tek kullanımlıktır."
+      description="E-postanıza gönderilen 8 haneli kodu girin. Kod 30 dakika geçerlidir ve tek kullanımlıktır."
       footer={
         <>
           <p>
@@ -192,9 +197,9 @@ export function VerifyEmailPage() {
           label="Doğrulama kodu"
           inputMode="numeric"
           value={code}
-          onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))}
+          onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, CODE_LENGTH))}
           autoComplete="one-time-code"
-          maxLength={6}
+          maxLength={CODE_LENGTH}
           error={codeError}
         />
 

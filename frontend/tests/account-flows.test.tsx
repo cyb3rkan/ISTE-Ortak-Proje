@@ -260,7 +260,7 @@ describe("RegisterPage", () => {
 
     const notice = await screen.findByTestId("verify-arrival-notice");
     expect(notice).toHaveTextContent(/gönderilmedi/);
-    expect(notice).not.toHaveTextContent(/gelen 6 haneli/);
+    expect(notice).not.toHaveTextContent(/gelen 8 haneli/);
   });
 
   it("username-taken hatasını kullanıcı adı alanında gösterir", async () => {
@@ -296,18 +296,18 @@ describe("VerifyEmailPage", () => {
 
   it("doğru kodla doğrulama yapar ve giriş ekranına bağlantı verir", async () => {
     renderAt("/verify-email");
-    await fill("ayse@example.com", "123456");
+    await fill("ayse@example.com", "12345678");
     queue(json({ email_verified: true }));
     await userEvent.click(screen.getByTestId("verify-submit"));
 
     expect(await screen.findByTestId("verify-success")).toBeInTheDocument();
     const [, init] = lastCall(fetchMock, "/auth/verify-email");
-    expect(JSON.parse(String(init.body))).toEqual({ email: "ayse@example.com", code: "123456" });
+    expect(JSON.parse(String(init.body))).toEqual({ email: "ayse@example.com", code: "12345678" });
   });
 
   it("invalid-code yanıtında başarı göstermez", async () => {
     renderAt("/verify-email");
-    await fill("ayse@example.com", "000000");
+    await fill("ayse@example.com", "00000000");
     queue(problem("invalid-code", 400));
     await userEvent.click(screen.getByTestId("verify-submit"));
 
@@ -317,7 +317,7 @@ describe("VerifyEmailPage", () => {
 
   it("uç nokta yoksa (404) gerçek hatayı gösterir, sahte başarı yok", async () => {
     renderAt("/verify-email");
-    await fill("ayse@example.com", "123456");
+    await fill("ayse@example.com", "12345678");
     queue(json({ detail: "Not Found" }, 404));
     await userEvent.click(screen.getByTestId("verify-submit"));
 
@@ -325,10 +325,10 @@ describe("VerifyEmailPage", () => {
     expect(screen.queryByTestId("verify-success")).not.toBeInTheDocument();
   });
 
-  it("kod alanı yalnızca 6 rakam kabul eder", async () => {
+  it("kod alanı yalnızca 8 rakam kabul eder", async () => {
     renderAt("/verify-email");
-    await userEvent.type(screen.getByTestId("verify-code"), "12ab34567");
-    expect(screen.getByTestId("verify-code")).toHaveValue("123456");
+    await userEvent.type(screen.getByTestId("verify-code"), "12ab3456789");
+    expect(screen.getByTestId("verify-code")).toHaveValue("12345678");
   });
 
   it("yeniden gönderme hesabın varlığını ima etmeyen genel mesaj gösterir", async () => {
@@ -355,7 +355,7 @@ describe("parola sıfırlama", () => {
     expect(await screen.findByTestId("reset-arrival-notice")).toHaveTextContent(/hesap varsa/);
     expect(screen.getByTestId("reset-email")).toHaveValue("ayse@example.com");
 
-    await userEvent.type(screen.getByTestId("reset-code"), "654321");
+    await userEvent.type(screen.getByTestId("reset-code"), "87654321");
     await userEvent.type(screen.getByTestId("reset-password"), "Yeni-guclu-parola-9");
     await userEvent.type(screen.getByTestId("reset-password-confirm"), "Yeni-guclu-parola-9");
     queue(json({ password_reset: true }));
@@ -364,7 +364,7 @@ describe("parola sıfırlama", () => {
     expect(await screen.findByTestId("reset-success")).toBeInTheDocument();
     expect(JSON.parse(String(lastCall(fetchMock, "/auth/reset-password")[1].body))).toEqual({
       email: "ayse@example.com",
-      code: "654321",
+      code: "87654321",
       new_password: "Yeni-guclu-parola-9",
     });
   });
@@ -372,7 +372,7 @@ describe("parola sıfırlama", () => {
   it("422 alan hatalarını gösterir ve başarı göstermez", async () => {
     renderAt("/reset-password");
     await userEvent.type(screen.getByTestId("reset-email"), "ayse@example.com");
-    await userEvent.type(screen.getByTestId("reset-code"), "654321");
+    await userEvent.type(screen.getByTestId("reset-code"), "87654321");
     await userEvent.type(screen.getByTestId("reset-password"), "Yeni-guclu-parola-9");
     await userEvent.type(screen.getByTestId("reset-password-confirm"), "Yeni-guclu-parola-9");
     queue(
@@ -414,5 +414,15 @@ describe("LoginPage — doğrulanmamış e-posta", () => {
     renderAt("/login");
     expect(screen.getByRole("link", { name: "Hesap oluşturun" })).toHaveAttribute("href", "/register");
     expect(screen.getByRole("link", { name: "Parolamı unuttum" })).toHaveAttribute("href", "/forgot-password");
+  });
+});
+
+
+describe("doğrulama kodu biçimi", () => {
+  it("8 haneli kodu kabul eder, 6 haneli eski biçimi reddeder", async () => {
+    const { validateCode } = await import("@/auth/accountValidation");
+    expect(validateCode("12345678")).toBeNull();
+    expect(validateCode("123456")).toMatch(/8 haneli/);
+    expect(validateCode("1234567a")).toMatch(/8 haneli/);
   });
 });

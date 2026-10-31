@@ -1,7 +1,7 @@
 /**
  * Parola sıfırlama — `POST /auth/reset-password`.
  *
- *  - E-posta + 6 haneli kod + yeni parola. Kod 15 dakika geçerlidir.
+ *  - E-posta + 8 haneli kod + yeni parola. Kod 15 dakika geçerlidir.
  *  - Başarıda backend hesabın tüm oturumlarını geçersiz kılar. Bu sekmede
  *    açık bir oturum varsa yerel durum da temizlenir; kullanıcı yeni
  *    parolasıyla tekrar giriş yapar.
@@ -15,6 +15,7 @@ import { Link, useLocation } from "react-router";
 import { AccountApiError, describeAccountError, resetPassword } from "@/auth/accountApi";
 import type { FieldError } from "@/auth/accountApi";
 import {
+  CODE_LENGTH,
   EMAIL_MAX_LENGTH,
   PASSWORD_MAX_LENGTH,
   validateCode,
@@ -126,7 +127,7 @@ export function ResetPasswordPage() {
   return (
     <AuthCard
       title="IOC Enricher — Parolayı Sıfırla"
-      description="E-postanıza gönderilen 6 haneli kodu ve yeni parolanızı girin. Kod 15 dakika geçerlidir."
+      description="E-postanıza gönderilen 8 haneli kodu ve yeni parolanızı girin. Kod 15 dakika geçerlidir."
       footer={
         <>
           <p>
@@ -173,9 +174,9 @@ export function ResetPasswordPage() {
           label="Sıfırlama kodu"
           inputMode="numeric"
           value={code}
-          onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, 6))}
+          onChange={(v) => setCode(v.replace(/\D/g, "").slice(0, CODE_LENGTH))}
           autoComplete="one-time-code"
-          maxLength={6}
+          maxLength={CODE_LENGTH}
           error={fieldErrors.code}
         />
         <TextField

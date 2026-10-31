@@ -75,7 +75,7 @@ def _verified(client, app, username, *, requested_role=None) -> int:
     resp = client.post(f"{_AUTH}/register", json=body)
     assert resp.status_code == 202, resp.text
     mail = [m for m in app.state.mailer.sent if m[0] == email][-1]
-    code = re.search(r"\b(\d{6})\b", mail[2]).group(1)
+    code = re.search(r"\b(\d{8})\b", mail[2]).group(1)
     assert client.post(f"{_AUTH}/verify-email", json={"email": email, "code": code}).status_code == 200
     return app.state.account_store.get_by_username(username).id
 

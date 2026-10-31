@@ -85,7 +85,7 @@ def _register(client, username="ayse", email="ayse@example.com", password=_PASSW
 def _code_from(mailer: FakeMailer, to: str) -> str:
     for addr, _subject, body in reversed(mailer.sent):
         if addr == to:
-            match = re.search(r"\b(\d{6})\b", body)
+            match = re.search(r"\b(\d{8})\b", body)
             if match:
                 return match.group(1)
     raise AssertionError("no code mailed")
@@ -165,7 +165,7 @@ def test_register_existing_email_same_response_no_new_account(client_and_mailer)
     assert second.json() == first.json()
     # The owner is notified, but no code for a second account is created.
     assert len(mailer.sent) == 2
-    assert not re.search(r"\b\d{6}\b", mailer.sent[1][2])
+    assert not re.search(r"\b\d{8}\b", mailer.sent[1][2])
     resp = client.post(f"{_PREFIX}/login", json={"username": "mallory", "password": _PASSWORD})
     assert resp.status_code == 401
 
@@ -246,7 +246,7 @@ def test_verify_wrong_code_is_400(client_and_mailer):
     client, mailer = client_and_mailer
     _register(client)
     good = _code_from(mailer, "ayse@example.com")
-    bad = "000000" if good != "000000" else "111111"
+    bad = "00000000" if good != "00000000" else "11111111"
     resp = client.post(f"{_PREFIX}/verify-email", json={"email": "ayse@example.com", "code": bad})
     assert resp.status_code == 400
     assert _err(resp) == "invalid-code"
@@ -254,12 +254,12 @@ def test_verify_wrong_code_is_400(client_and_mailer):
 
 def test_verify_unknown_email_same_400(client_and_mailer):
     client, _ = client_and_mailer
-    resp = client.post(f"{_PREFIX}/verify-email", json={"email": "nobody@example.com", "code": "123456"})
+    resp = client.post(f"{_PREFIX}/verify-email", json={"email": "nobody@example.com", "code": "12345678"})
     assert resp.status_code == 400
     assert _err(resp) == "invalid-code"
 
 
-@pytest.mark.parametrize("code", ["12345", "1234567", "abcdef", "12 456"])
+@pytest.mark.parametrize("code", ["123456", "1234567", "123456789", "abcdefgh", "1234 678"])
 def test_verify_code_format(client_and_mailer, code):
     client, _ = client_and_mailer
     resp = client.post(f"{_PREFIX}/verify-email", json={"email": "a@example.com", "code": code})
@@ -270,7 +270,7 @@ def test_verify_attempt_limit(client_and_mailer):
     client, mailer = client_and_mailer
     _register(client)
     good = _code_from(mailer, "ayse@example.com")
-    bad = "000000" if good != "000000" else "111111"
+    bad = "00000000" if good != "00000000" else "11111111"
     for _ in range(5):
         client.post(f"{_PREFIX}/verify-email", json={"email": "ayse@example.com", "code": bad})
     resp = client.post(f"{_PREFIX}/verify-email", json={"email": "ayse@example.com", "code": good})
@@ -380,7 +380,7 @@ def test_reset_password_bad_code(client_and_mailer):
     _verified_user(client, mailer)
     resp = client.post(
         f"{_PREFIX}/reset-password",
-        json={"email": "ayse@example.com", "code": "999999", "new_password": _NEW_PASSWORD},
+        json={"email": "ayse@example.com", "code": "99999999", "new_password": _NEW_PASSWORD},
     )
     assert resp.status_code == 400
     assert _err(resp) == "invalid-code"
@@ -401,7 +401,7 @@ def test_reset_password_weak_new_password(client_and_mailer):
     client, _ = client_and_mailer
     resp = client.post(
         f"{_PREFIX}/reset-password",
-        json={"email": "ayse@example.com", "code": "123456", "new_password": "short"},
+        json={"email": "ayse@example.com", "code": "12345678", "new_password": "short"},
     )
     assert resp.status_code == 422
 
@@ -441,7 +441,7 @@ def test_codes_and_passwords_never_logged(client_and_mailer, caplog):
     text = caplog.text
     assert _PASSWORD not in text and _NEW_PASSWORD not in text
     for _to, _subject, body in mailer.sent:
-        for found in re.findall(r"\b\d{6}\b", body):
+        for found in re.findall(r"\b\d{8}\b", body):
             assert found not in text
 
 
@@ -454,3 +454,11 @@ def test_mailer_failure_does_not_break_registration(tmp_path, admin_hash):
     mailer.send = boom
     resp = _register(client)
     assert resp.status_code == 202
+
+
+def test_codes_are_eight_digits(client_and_mailer):
+    """8 digits: with at most 50 guesses per purpose per day (10 codes x 5),
+    guessing stays ~1e-6/day without any account lockout."""
+    client, mailer = client_and_mailer
+    _register(client)
+    assert re.fullmatch(r"\d{8}", _code_from(mailer, "ayse@example.com"))

@@ -10,7 +10,9 @@ export const USERNAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$/;
 export const EMAIL_MAX_LENGTH = 254;
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 128;
-export const CODE_PATTERN = /^\d{6}$/;
+/** 8 haneli kod (backend: routers/accounts.py CODE_DIGITS). */
+export const CODE_LENGTH = 8;
+export const CODE_PATTERN = /^\d{8}$/;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -93,6 +95,6 @@ export function validatePasswordConfirmation(password: string, confirmation: str
 export function validateCode(value: string): string | null {
   const trimmed = value.trim();
   if (!trimmed) return "Doğrulama kodu gerekli.";
-  if (!CODE_PATTERN.test(trimmed)) return "Kod 6 haneli bir sayı olmalıdır.";
+  if (!CODE_PATTERN.test(trimmed)) return "Kod 8 haneli bir sayı olmalıdır.";
   return null;
 }

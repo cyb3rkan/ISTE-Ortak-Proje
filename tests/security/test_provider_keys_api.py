@@ -97,7 +97,7 @@ def _user(client, app, username="ayse") -> Dict[str, str]:
     email = f"{username}@example.com"
     client.post(f"{_AUTH}/register", json={"username": username, "email": email, "password": _PASSWORD})
     body = [m for m in app.state.mailer.sent if m[0] == email][-1][2]
-    code = re.search(r"\b(\d{6})\b", body).group(1)
+    code = re.search(r"\b(\d{8})\b", body).group(1)
     client.post(f"{_AUTH}/verify-email", json={"email": email, "code": code})
     token = client.post(f"{_AUTH}/login", json={"username": username, "password": _PASSWORD}).json()["access_token"]
     return {"Authorization": f"Bearer {token}"}

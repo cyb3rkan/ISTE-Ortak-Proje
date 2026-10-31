@@ -120,14 +120,15 @@ Yanıt — **202**:
 
 ## Hesap başına sınırlar (güvenlik incelemesi sonrası)
 
-- Bir hesap 24 saatte en fazla **10 kod** alabilir (doğrulama + sıfırlama
-  toplamı); sınırı aşan resend / forgot istekleri yine aynı 202'yi döner ama
-  kod gönderilmez.
-- Bir hesap için 24 saatte toplam **15 yanlış kod** denemesinden sonra doğru
-  kod da `400 invalid-code` alır (yeni kod istemek tahmin hakkını sıfırlamaz).
-  24 saat sonra sınır kendiliğinden kalkar.
-- **Hiç doğrulanmamış hesaplar 24 saat sonra silinir**; kullanıcı adı ve
-  e-posta yeniden kayda açılır (başkasının e-postasını işgal etmeyi önler).
+- Bir hesap 24 saatte **doğrulama için 10, sıfırlama için 10 kod** alabilir
+  (iki akışın hakları ayrıdır; biri diğerini tüketemez). Sınırı aşan resend /
+  forgot istekleri yine aynı 202'yi döner ama kod gönderilmez. Kod başına 5
+  tahmin hakkıyla bu, kaba kuvveti hesap başına günde 50 tahminle sınırlar.
+- Hesap **kilitlenmez**: yanlış tahminler, sahibinin aldığı geçerli kodu asla
+  engellemez (kimlik doğrulamasız hesap kilitleme saldırısına kapalı).
+- **Hiç doğrulanmamış hesaplar 24 saat sonra silinir** (son 24 saatte kod
+  gönderilmişse silinmez); kullanıcı adı ve e-posta yeniden kayda açılır
+  (başkasının e-postasını işgal etmeyi önler).
 - `IOC_WEB_SMTP_SECURITY=none` (şifresiz SMTP) debug dışında yalnızca yerel
   adreslere izin verir (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`).
 

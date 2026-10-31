@@ -62,10 +62,11 @@ DEFAULT_ROLE = "user"
 #: Roles a public registration may ask an administrator for.
 REQUESTABLE_ROLES = ("analyst",)
 
-#: Wrong code guesses an account may make in 24 h, across all its codes.
-#: A fresh code does not reset this budget (time-spread brute force).
-MAX_FAILED_CODE_ATTEMPTS_PER_DAY = 15
-#: Codes (verification + reset) an account may be sent in 24 h.
+#: Codes of one purpose (verification, or reset) an account may be sent in
+#: 24 h. This bounds brute force — at most 5 guesses per code, so 5 x this
+#: per purpose per day — without a lockout: wrong guesses never block the
+#: code the owner received, and the two purposes have separate allowances
+#: so spamming one flow cannot starve the other.
 MAX_CODES_PER_DAY = 10
 #: A never-verified account is removed after this long, freeing its
 #: username and e-mail (prevents squatting someone else's address).
@@ -319,10 +320,14 @@ class AccountStore:
             raise ValueError("role cannot be requested")
 
         def op(conn: sqlite3.Connection) -> AccountRecord:
-            # Never-verified accounts past their TTL give their names back.
+            # Never-verified accounts past their TTL give their names back —
+            # unless a code went out recently (verification still under way).
+            cutoff = self._now() - UNVERIFIED_ACCOUNT_TTL_SECONDS
             conn.execute(
-                "DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ?",
-                (self._now() - UNVERIFIED_ACCOUNT_TTL_SECONDS,),
+                "DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ? "
+                "AND NOT EXISTS (SELECT 1 FROM account_codes c "
+                "WHERE c.user_id = users.id AND c.created_at > ?)",
+                (cutoff, cutoff),
             )
             if conn.execute(
                 "SELECT 1 FROM users WHERE username = ?", (username,)
@@ -546,8 +551,9 @@ class AccountStore:
         def op(conn: sqlite3.Connection) -> bool:
             now = self._now()
             sent_today = conn.execute(
-                "SELECT COUNT(*) FROM account_codes WHERE user_id = ? AND created_at > ?",
-                (user_id, now - _DAY_SECONDS),
+                "SELECT COUNT(*) FROM account_codes WHERE user_id = ? AND purpose = ? "
+                "AND created_at > ?",
+                (user_id, purpose, now - _DAY_SECONDS),
             ).fetchone()[0]
             if sent_today >= MAX_CODES_PER_DAY:
                 return False
@@ -584,13 +590,6 @@ class AccountStore:
     ) -> bool:
         """Consume the active code if *code_hash* matches; count a miss."""
         now = self._now()
-        failed_today = conn.execute(
-            "SELECT COALESCE(SUM(attempts), 0) FROM account_codes "
-            "WHERE user_id = ? AND created_at > ?",
-            (user_id, now - _DAY_SECONDS),
-        ).fetchone()[0]
-        if failed_today >= MAX_FAILED_CODE_ATTEMPTS_PER_DAY:
-            return False
         row = conn.execute(
             "SELECT id, code_hash, attempts FROM account_codes WHERE user_id = ? "
             "AND purpose = ? AND consumed_at IS NULL AND expires_at > ? "

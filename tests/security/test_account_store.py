@@ -384,27 +384,43 @@ def test_v2_database_gains_provider_keys_without_data_loss(tmp_path):
 
 # --- hardening from the security review ----------------------------------------
 
-def test_failed_codes_are_capped_per_account_across_codes(store, clock):
-    """Fresh codes must not reset the guess budget (time-spread brute force)."""
-    from ioc_enricher.web.api.security.account_store import MAX_FAILED_CODE_ATTEMPTS_PER_DAY
+def test_brute_force_is_bounded_by_code_issuance(store, clock):
+    """Guesses per account per day <= 5 x the codes it can be sent: a fresh
+    code every 60 s no longer means a fresh budget without bound."""
+    from ioc_enricher.web.api.security.account_store import MAX_CODES_PER_DAY
 
     user = _user(store)
-    guesses = 0
-    while guesses < MAX_FAILED_CODE_ATTEMPTS_PER_DAY:
+    issued = 0
+    for _ in range(MAX_CODES_PER_DAY + 5):
         clock.now += 61
-        assert store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600)
-        for _ in range(4):
-            if guesses < MAX_FAILED_CODE_ATTEMPTS_PER_DAY:
-                store.reset_password(user.id, "bad", "h2", max_attempts=5)
-                guesses += 1
+        issued += store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600, cooldown_seconds=60)
+    assert issued == MAX_CODES_PER_DAY
+
+
+def test_wrong_guesses_never_block_a_correct_code(store, clock):
+    """No account lockout: an attacker's wrong guesses on earlier codes must
+    not stop the owner from using the code they received."""
+    user = _user(store)
+    for _ in range(6):
+        clock.now += 61
+        store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "old", ttl_seconds=600)
+        for _ in range(5):
+            store.reset_password(user.id, "bad", "h2", max_attempts=5)
     clock.now += 61
     store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600)
-    # Budget used up: even the right code is refused for the rest of the day.
-    assert store.reset_password(user.id, "good", "h2", max_attempts=5) is False
-    assert store.get_by_username("ayse").password_hash == "h1"
-    clock.now += 86_400 + 1
-    store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600)
     assert store.reset_password(user.id, "good", "h2", max_attempts=5) is True
+
+
+def test_verification_spam_does_not_use_up_password_reset(store, clock):
+    """Separate daily caps per purpose: one flow cannot starve the other."""
+    from ioc_enricher.web.api.security.account_store import MAX_CODES_PER_DAY
+
+    user = _user(store)
+    for _ in range(MAX_CODES_PER_DAY):
+        clock.now += 61
+        store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "v", ttl_seconds=600)
+    clock.now += 61
+    assert store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "r", ttl_seconds=600) is True
 
 
 def test_code_issuance_is_capped_per_day(store, clock):
@@ -416,6 +432,8 @@ def test_code_issuance_is_capped_per_day(store, clock):
         clock.now += 61
         issued += store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600, cooldown_seconds=60)
     assert issued == MAX_CODES_PER_DAY
+    clock.now += 86_400
+    assert store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600) is True
 
 
 def test_unverified_accounts_expire_and_free_their_names(store, clock):
@@ -426,6 +444,18 @@ def test_unverified_accounts_expire_and_free_their_names(store, clock):
     # A new registration may now take the e-mail and the username.
     again = store.create_user(username="ayse", email="ayse@example.com", password_hash="h9")
     assert again.password_hash == "h9"
+
+
+def test_unverified_account_with_a_recent_code_is_kept(store, clock):
+    """Not deleted while a verification attempt is under way."""
+    from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
+
+    user = _user(store)
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS - 60
+    store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600)
+    clock.now += 120                               # account is past its TTL now
+    with pytest.raises(EmailTaken):
+        store.create_user(username="other", email="ayse@example.com", password_hash="h")
 
 
 def test_verified_accounts_never_expire(store, clock):

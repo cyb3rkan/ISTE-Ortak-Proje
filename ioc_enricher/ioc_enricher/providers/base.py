@@ -15,6 +15,7 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
 from typing import Any, Callable, Dict, FrozenSet, Iterator, Optional
+from urllib.parse import quote, quote_plus
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -408,7 +409,7 @@ class BaseProvider(ABC):
             )
         except requests.exceptions.RequestException as exc:
             # Sanitise the exception message to avoid leaking key material
-            safe_msg = str(exc).replace(self._api_key, "***")[:200]
+            safe_msg = self._mask_key(str(exc))[:200]
             self._circuit.record_failure()
             return ProviderResult(
                 provider=self.name,
@@ -420,6 +421,17 @@ class BaseProvider(ABC):
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _mask_key(self, text: str) -> str:
+        """Mask the API key in *text* — raw and in every URL-encoded form a
+        key sent as a query parameter takes in requests' error messages."""
+        key = self._api_key
+        if not key:
+            return text
+        forms = {key, quote(key), quote(key, safe=""), quote_plus(key)}
+        for form in sorted(forms, key=len, reverse=True):
+            text = text.replace(form, "***")
+        return text
 
     def _past_deadline(self) -> ProviderResult:
         return ProviderResult(

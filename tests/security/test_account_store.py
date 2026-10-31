@@ -380,3 +380,73 @@ def test_v2_database_gains_provider_keys_without_data_loss(tmp_path):
         assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
     finally:
         conn.close()
+
+
+# --- hardening from the security review ----------------------------------------
+
+def test_failed_codes_are_capped_per_account_across_codes(store, clock):
+    """Fresh codes must not reset the guess budget (time-spread brute force)."""
+    from ioc_enricher.web.api.security.account_store import MAX_FAILED_CODE_ATTEMPTS_PER_DAY
+
+    user = _user(store)
+    guesses = 0
+    while guesses < MAX_FAILED_CODE_ATTEMPTS_PER_DAY:
+        clock.now += 61
+        assert store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600)
+        for _ in range(4):
+            if guesses < MAX_FAILED_CODE_ATTEMPTS_PER_DAY:
+                store.reset_password(user.id, "bad", "h2", max_attempts=5)
+                guesses += 1
+    clock.now += 61
+    store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600)
+    # Budget used up: even the right code is refused for the rest of the day.
+    assert store.reset_password(user.id, "good", "h2", max_attempts=5) is False
+    assert store.get_by_username("ayse").password_hash == "h1"
+    clock.now += 86_400 + 1
+    store.issue_code(user.id, PURPOSE_PASSWORD_RESET, "good", ttl_seconds=600)
+    assert store.reset_password(user.id, "good", "h2", max_attempts=5) is True
+
+
+def test_code_issuance_is_capped_per_day(store, clock):
+    from ioc_enricher.web.api.security.account_store import MAX_CODES_PER_DAY
+
+    user = _user(store)
+    issued = 0
+    for _ in range(MAX_CODES_PER_DAY + 3):
+        clock.now += 61
+        issued += store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600, cooldown_seconds=60)
+    assert issued == MAX_CODES_PER_DAY
+
+
+def test_unverified_accounts_expire_and_free_their_names(store, clock):
+    from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
+
+    _user(store)                                   # never verified
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS + 1
+    # A new registration may now take the e-mail and the username.
+    again = store.create_user(username="ayse", email="ayse@example.com", password_hash="h9")
+    assert again.password_hash == "h9"
+
+
+def test_verified_accounts_never_expire(store, clock):
+    from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
+
+    user = _user(store)
+    store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c1", ttl_seconds=600)
+    assert store.verify_email(user.id, "c1", max_attempts=5)
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS * 10
+    with pytest.raises(EmailTaken):
+        store.create_user(username="other", email="ayse@example.com", password_hash="h")
+
+
+def test_guarded_updates_are_atomic(store):
+    """The admin guard is part of the UPDATE, not a separate earlier read."""
+    target = _user(store, username="target1", email="t@example.com")
+    store.set_role(target.id, "admin")            # promoted concurrently
+    assert store.set_role(target.id, "user", protect_admin=True) is None
+    assert store.set_active(target.id, False, protect_admin=True) is None
+    assert store.get_by_id(target.id).role == "admin"
+    assert store.get_by_id(target.id).is_active is True
+    # Self-protection and pending-request checks are atomic too.
+    assert store.set_role(target.id, "user", not_username="target1") is None
+    assert store.clear_role_request(target.id, require_pending=True) is None

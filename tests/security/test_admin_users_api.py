@@ -284,3 +284,28 @@ def test_admin_changes_are_audited_without_secrets(env, caplog):
     lines = [r.getMessage() for r in caplog.records if "account-admin-change" in r.getMessage()]
     assert lines and "role=analyst" in lines[-1] and f"target_id={uid}" in lines[-1]
     assert "member1@example.com" not in caplog.text and _PASSWORD not in caplog.text
+
+
+def test_guard_is_enforced_by_the_write_not_only_the_earlier_read(env, monkeypatch):
+    """Race: the target becomes admin between the check and the write."""
+    client, app = env
+    admin_id = _verified(client, app, "boss1")
+    member = _verified(client, app, "member1")
+    store = app.state.account_store
+    store.set_role(admin_id, "admin")
+    headers = _token(client, "boss1")
+
+    real_get = store.get_by_id
+    calls = {"n": 0}
+
+    def stale_then_promote(user_id):
+        calls["n"] += 1
+        record = real_get(user_id)
+        if calls["n"] == 1 and user_id == member:
+            store.set_role(member, "admin")      # concurrent promotion
+        return record                             # the router sees the stale "user"
+
+    monkeypatch.setattr(store, "get_by_id", stale_then_promote)
+    resp = client.post(f"{_ADMIN}/{member}/status", json={"is_active": False}, headers=headers)
+    assert resp.status_code == 403 and _err(resp) == "admin-protected"
+    assert real_get(member).is_active is True

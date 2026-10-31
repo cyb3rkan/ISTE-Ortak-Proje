@@ -151,6 +151,27 @@ def _guard(
         )
 
 
+def _guards(settings: WebSettings, actor: AuthenticatedUser) -> dict:
+    """The same rules as :func:`_guard`, enforced inside the UPDATE itself so a
+    concurrent change between the check and the write cannot slip through."""
+    return {
+        "protect_admin": not _is_bootstrap(settings, actor),
+        "not_username": actor.username,
+    }
+
+
+def _refused(
+    store: AccountStore, settings: WebSettings, actor: AuthenticatedUser, user_id: int,
+    *, pending_required: bool = False,
+) -> None:
+    """An atomic update matched no row: re-read and raise the reason."""
+    current = _target(store, user_id)  # 404 if it disappeared
+    _guard(settings, actor, current)
+    if pending_required and not current.requested_role:
+        raise NoPendingRequestError("Bu hesap için bekleyen bir rol talebi yok.")
+    raise HTTPException(status_code=409, detail="Hesap bu sırada değişti; yeniden deneyin.")
+
+
 def _audit(request: Request, actor: AuthenticatedUser, target: AccountRecord, action: str) -> None:
     log.info(
         "account-admin-change rid=%s actor=%s target_id=%s %s",
@@ -189,11 +210,11 @@ def set_role(
     try:
         target = _target(store, user_id)
         _guard(settings, actor, target, grants_admin=payload.role == ROLE_ADMIN)
-        updated = store.set_role(target.id, payload.role)
+        updated = store.set_role(target.id, payload.role, **_guards(settings, actor))
+        if updated is None:
+            _refused(store, settings, actor, user_id)
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı.")
     _audit(request, actor, updated, f"role={payload.role}")
     return _view(updated)
 
@@ -216,13 +237,15 @@ def decide_role_request(
         if not target.requested_role:
             raise NoPendingRequestError("Bu hesap için bekleyen bir rol talebi yok.")
         if payload.decision == "approve":
-            updated = store.set_role(target.id, target.requested_role)
+            updated = store.approve_role_request(target.id, **_guards(settings, actor))
         else:
-            updated = store.clear_role_request(target.id)
+            updated = store.clear_role_request(
+                target.id, require_pending=True, **_guards(settings, actor)
+            )
+        if updated is None:
+            _refused(store, settings, actor, user_id, pending_required=True)
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı.")
     _audit(request, actor, updated, f"role-request={payload.decision} role={updated.role}")
     return _view(updated)
 
@@ -241,10 +264,10 @@ def set_status(
     try:
         target = _target(store, user_id)
         _guard(settings, actor, target)
-        updated = store.set_active(target.id, payload.is_active)
+        updated = store.set_active(target.id, payload.is_active, **_guards(settings, actor))
+        if updated is None:
+            _refused(store, settings, actor, user_id)
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
-    if updated is None:
-        raise HTTPException(status_code=404, detail="Kullanıcı bulunamadı.")
     _audit(request, actor, updated, f"active={str(payload.is_active).lower()}")
     return _view(updated)

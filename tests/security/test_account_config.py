@@ -162,3 +162,23 @@ def test_smtp_mailer_rejects_header_injection(monkeypatch):
     ))
     with pytest.raises(ValueError):
         mailer.send("a@example.com\r\nBcc: x@evil.test", "s", "b")
+
+
+@pytest.mark.parametrize("host", ["smtp.example.com", "10.0.0.5", "mail.internal"])
+def test_plaintext_smtp_to_a_remote_host_is_refused_outside_debug(host):
+    # Codes would cross the network in clear text even without credentials.
+    mailer = build_mailer(WebSettings(smtp_host=host, smtp_from="noreply@example.com", smtp_security="none"))
+    assert isinstance(mailer, DisabledMailer)
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "::1", "host.docker.internal"])
+def test_plaintext_smtp_to_a_local_test_inbox_is_allowed(host):
+    mailer = build_mailer(WebSettings(smtp_host=host, smtp_from="noreply@example.com", smtp_security="none"))
+    assert isinstance(mailer, SmtpMailer)
+
+
+def test_plaintext_smtp_to_a_remote_host_is_allowed_in_debug():
+    mailer = build_mailer(WebSettings(
+        debug=True, smtp_host="smtp.example.com", smtp_from="noreply@example.com", smtp_security="none",
+    ))
+    assert isinstance(mailer, SmtpMailer)

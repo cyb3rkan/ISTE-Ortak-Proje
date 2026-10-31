@@ -118,6 +118,19 @@ Yanıt — **202**:
 - 6 haneli rakam; veritabanında yalnızca HMAC-SHA256 özeti saklanır.
 - E-posta doğrulama: 30 dk, parola sıfırlama: 15 dk geçerli; en fazla 5 yanlış deneme; tek kullanımlık.
 
+## Hesap başına sınırlar (güvenlik incelemesi sonrası)
+
+- Bir hesap 24 saatte en fazla **10 kod** alabilir (doğrulama + sıfırlama
+  toplamı); sınırı aşan resend / forgot istekleri yine aynı 202'yi döner ama
+  kod gönderilmez.
+- Bir hesap için 24 saatte toplam **15 yanlış kod** denemesinden sonra doğru
+  kod da `400 invalid-code` alır (yeni kod istemek tahmin hakkını sıfırlamaz).
+  24 saat sonra sınır kendiliğinden kalkar.
+- **Hiç doğrulanmamış hesaplar 24 saat sonra silinir**; kullanıcı adı ve
+  e-posta yeniden kayda açılır (başkasının e-postasını işgal etmeyi önler).
+- `IOC_WEB_SMTP_SECURITY=none` (şifresiz SMTP) debug dışında yalnızca yerel
+  adreslere izin verir (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`).
+
 ## Hız sınırları (istemci başına, dakikada)
 
 - `register`, `resend-verification`, `forgot-password`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)

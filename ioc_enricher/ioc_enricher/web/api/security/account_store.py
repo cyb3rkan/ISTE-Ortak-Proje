@@ -62,6 +62,16 @@ DEFAULT_ROLE = "user"
 #: Roles a public registration may ask an administrator for.
 REQUESTABLE_ROLES = ("analyst",)
 
+#: Wrong code guesses an account may make in 24 h, across all its codes.
+#: A fresh code does not reset this budget (time-spread brute force).
+MAX_FAILED_CODE_ATTEMPTS_PER_DAY = 15
+#: Codes (verification + reset) an account may be sent in 24 h.
+MAX_CODES_PER_DAY = 10
+#: A never-verified account is removed after this long, freeing its
+#: username and e-mail (prevents squatting someone else's address).
+UNVERIFIED_ACCOUNT_TTL_SECONDS = 86_400
+_DAY_SECONDS = 86_400
+
 #: Providers a user may store an API key for (``RiskDTO.breakdown`` ids).
 PROVIDER_IDS = ("virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce")
 #: States of a stored key. Only a real provider check produces "verified".
@@ -309,6 +319,11 @@ class AccountStore:
             raise ValueError("role cannot be requested")
 
         def op(conn: sqlite3.Connection) -> AccountRecord:
+            # Never-verified accounts past their TTL give their names back.
+            conn.execute(
+                "DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ?",
+                (self._now() - UNVERIFIED_ACCOUNT_TTL_SECONDS,),
+            )
             if conn.execute(
                 "SELECT 1 FROM users WHERE username = ?", (username,)
             ).fetchone():
@@ -372,13 +387,38 @@ class AccountStore:
             f"SELECT {_USER_COLUMNS} FROM users WHERE id = ?", (user_id,)
         ).fetchone())
 
-    def _update(self, user_id: int, assignments: str, params: tuple) -> Optional[AccountRecord]:
-        """Apply a fixed ``SET`` clause (never caller-built SQL) to one user."""
+    def _update(
+        self,
+        user_id: int,
+        assignments: str,
+        params: tuple,
+        *,
+        protect_admin: bool = False,
+        not_username: Optional[str] = None,
+        require_pending: bool = False,
+    ) -> Optional[AccountRecord]:
+        """
+        Apply a fixed ``SET`` clause (never caller-built SQL) to one user.
+
+        The guards are part of the same ``UPDATE`` statement, so a check
+        cannot be raced by a concurrent change (no read-then-write gap):
+        ``protect_admin`` skips admin accounts, ``not_username`` skips the
+        acting account, ``require_pending`` needs an open role request.
+        Returns ``None`` when no row matched (missing or guarded).
+        """
+        where, guard_params = "id = ?", [user_id]
+        if protect_admin:
+            where += " AND role != 'admin'"
+        if not_username is not None:
+            where += " AND username != ?"
+            guard_params.append(not_username)
+        if require_pending:
+            where += " AND requested_role IS NOT NULL"
 
         def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
             cur = conn.execute(
-                f"UPDATE users SET {assignments}, updated_at = ? WHERE id = ?",
-                (*params, self._now(), user_id),
+                f"UPDATE users SET {assignments}, updated_at = ? WHERE {where}",
+                (*params, self._now(), *guard_params),
             )
             return self._fetch(conn, user_id) if cur.rowcount else None
 
@@ -388,22 +428,32 @@ class AccountStore:
     # Administration (callers enforce who may do this)
     # ------------------------------------------------------------------
 
-    def set_role(self, user_id: int, role: str) -> Optional[AccountRecord]:
+    def set_role(self, user_id: int, role: str, **guards) -> Optional[AccountRecord]:
         """Assign *role*; any pending role request is settled by it."""
         if role not in STORED_ROLES:
             raise ValueError("unsupported role")
         return self._update(
-            user_id, "role = ?, requested_role = NULL, role_requested_at = NULL", (role,)
+            user_id, "role = ?, requested_role = NULL, role_requested_at = NULL", (role,),
+            **guards,
         )
 
-    def clear_role_request(self, user_id: int) -> Optional[AccountRecord]:
+    def approve_role_request(self, user_id: int, **guards) -> Optional[AccountRecord]:
+        """Grant the pending requested role (atomically: the request must
+        still be open when the row is written)."""
+        return self._update(
+            user_id,
+            "role = requested_role, requested_role = NULL, role_requested_at = NULL",
+            (), require_pending=True, **guards,
+        )
+
+    def clear_role_request(self, user_id: int, **guards) -> Optional[AccountRecord]:
         """Reject a pending role request; the role stays unchanged."""
         return self._update(
-            user_id, "requested_role = NULL, role_requested_at = NULL", ()
+            user_id, "requested_role = NULL, role_requested_at = NULL", (), **guards
         )
 
-    def set_active(self, user_id: int, active: bool) -> Optional[AccountRecord]:
-        return self._update(user_id, "is_active = ?", (1 if active else 0,))
+    def set_active(self, user_id: int, active: bool, **guards) -> Optional[AccountRecord]:
+        return self._update(user_id, "is_active = ?", (1 if active else 0,), **guards)
 
     # ------------------------------------------------------------------
     # Users' own provider API keys (ciphertext only)
@@ -495,6 +545,12 @@ class AccountStore:
 
         def op(conn: sqlite3.Connection) -> bool:
             now = self._now()
+            sent_today = conn.execute(
+                "SELECT COUNT(*) FROM account_codes WHERE user_id = ? AND created_at > ?",
+                (user_id, now - _DAY_SECONDS),
+            ).fetchone()[0]
+            if sent_today >= MAX_CODES_PER_DAY:
+                return False
             if cooldown_seconds > 0:
                 recent = conn.execute(
                     "SELECT 1 FROM account_codes WHERE user_id = ? AND purpose = ? "
@@ -513,9 +569,10 @@ class AccountStore:
                 "created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
                 (user_id, purpose, code_hash, now, now + ttl_seconds),
             )
-            # Expired / consumed codes are only history: keep the table small.
+            # Old codes are only history: keep the table small, but keep the
+            # last day (the daily caps count it).
             conn.execute(
-                "DELETE FROM account_codes WHERE expires_at < ?", (now - 86_400,)
+                "DELETE FROM account_codes WHERE created_at < ?", (now - 2 * _DAY_SECONDS,)
             )
             return True
 
@@ -527,6 +584,13 @@ class AccountStore:
     ) -> bool:
         """Consume the active code if *code_hash* matches; count a miss."""
         now = self._now()
+        failed_today = conn.execute(
+            "SELECT COALESCE(SUM(attempts), 0) FROM account_codes "
+            "WHERE user_id = ? AND created_at > ?",
+            (user_id, now - _DAY_SECONDS),
+        ).fetchone()[0]
+        if failed_today >= MAX_FAILED_CODE_ATTEMPTS_PER_DAY:
+            return False
         row = conn.execute(
             "SELECT id, code_hash, attempts FROM account_codes WHERE user_id = ? "
             "AND purpose = ? AND consumed_at IS NULL AND expires_at > ? "

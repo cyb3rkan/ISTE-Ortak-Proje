@@ -13,6 +13,7 @@ Usage:
 """
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Mapping, Optional
@@ -87,6 +88,8 @@ class IOCEnricher:
         # a failed attempt is not repeated for AI_UPGRADE_RETRY_SECONDS.
         self._clock = time.monotonic
         self._ai_upgrade_blocked_until: Dict[str, float] = {}
+        # FastAPI serves requests from a thread pool: guard the shared map.
+        self._ai_upgrade_lock = threading.Lock()
 
         # Aggregator
         self._aggregator = ProviderAggregator(
@@ -157,7 +160,7 @@ class IOCEnricher:
             cache_key = _cache_key(ioc.value, cache_namespace)
             cached = self._cache.get(cache_key)
             if cached:
-                result = self._from_cache(cached, ioc.value, ioc.ioc_type)
+                result = self._from_cache(cached, ioc.value, ioc.ioc_type, cache_key)
                 if result is not None:
                     log.info("Cache hit — returning cached result for %s", ref)
                     if self._upgrade_narrative(result, ioc.value, ioc.ioc_type, cache_key):
@@ -221,7 +224,7 @@ class IOCEnricher:
         return result
 
     def _from_cache(
-        self, cached: dict, ioc_value: str, ioc_type: IOCType
+        self, cached: dict, ioc_value: str, ioc_type: IOCType, cache_key: Optional[str] = None
     ) -> Optional[EnrichmentResult]:
         """
         Rebuild a cached result, or return None — after dropping the entry —
@@ -257,7 +260,8 @@ class IOCEnricher:
             )
             invalidate = getattr(self._cache, "invalidate", None)
             if callable(invalidate):
-                invalidate(ioc_value)
+                # The entry that failed — a user's namespaced one, not the shared one.
+                invalidate(cache_key or ioc_value)
             return None
 
     def enrich_batch(
@@ -312,7 +316,9 @@ class IOCEnricher:
         if not self._ai.enabled or (narrative is not None and narrative.ai_provider != "none"):
             return False
         now = self._clock()
-        if now < self._ai_upgrade_blocked_until.get(cache_key, 0.0):
+        with self._ai_upgrade_lock:
+            blocked_until = self._ai_upgrade_blocked_until.get(cache_key, 0.0)
+        if now < blocked_until:
             return False
         try:
             serialised = {n: r.to_dict() for n, r in result.provider_results.items()}
@@ -321,15 +327,17 @@ class IOCEnricher:
             log.warning("AI upgrade of a cached result raised %s.", type(exc).__name__)
             upgraded = None
         if upgraded is None or upgraded.ai_provider == "none":
-            if len(self._ai_upgrade_blocked_until) > 1000:
-                self._ai_upgrade_blocked_until = {
-                    k: v for k, v in self._ai_upgrade_blocked_until.items() if v > now
-                }
-            self._ai_upgrade_blocked_until[cache_key] = now + self.AI_UPGRADE_RETRY_SECONDS
+            with self._ai_upgrade_lock:
+                if len(self._ai_upgrade_blocked_until) > 1000:
+                    self._ai_upgrade_blocked_until = {
+                        k: v for k, v in self._ai_upgrade_blocked_until.items() if v > now
+                    }
+                self._ai_upgrade_blocked_until[cache_key] = now + self.AI_UPGRADE_RETRY_SECONDS
             if upgraded is not None:
                 result.ai_analysis = upgraded
             return False
-        self._ai_upgrade_blocked_until.pop(cache_key, None)
+        with self._ai_upgrade_lock:
+            self._ai_upgrade_blocked_until.pop(cache_key, None)
         result.ai_analysis = upgraded
         return True
 

@@ -125,3 +125,25 @@ def test_unknown_provider_ids_are_ignored(enricher):
         "8.8.8.8", use_cache=False, credentials={"evilcorp": "x"}, cache_namespace="user-7"
     )
     assert sorted(CALLS) == [("Shodan", "server-shodan"), ("VirusTotal", "server-vt")]
+
+
+# --- hardening from the security review ----------------------------------------
+
+def test_unreadable_user_entry_is_invalidated_in_its_own_namespace(enricher, monkeypatch):
+    """A broken user-namespace entry must drop that entry, not the shared one."""
+    creds = {"virustotal": "user-vt"}
+    enricher.enrich("8.8.8.8")                                            # shared entry
+    enricher.enrich("8.8.8.8", credentials=creds, cache_namespace="user-7")  # user entry
+    removed = []
+    real = enricher._cache.invalidate
+    monkeypatch.setattr(enricher._cache, "invalidate", lambda key: (removed.append(key), real(key)))
+    monkeypatch.setattr(enricher, "_deserialise_cached", lambda *a, **k: (_ for _ in ()).throw(ValueError("broken")))
+    enricher.enrich("8.8.8.8", credentials=creds, cache_namespace="user-7")
+    assert removed == [enricher_mod._cache_key("8.8.8.8", "user-7")]
+
+
+def test_ai_upgrade_backoff_is_thread_safe(enricher):
+    """Concurrent cache hits must not crash on the shared back-off map."""
+    import threading
+
+    assert isinstance(enricher._ai_upgrade_lock, type(threading.Lock()))

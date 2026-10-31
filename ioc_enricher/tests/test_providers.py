@@ -316,3 +316,30 @@ class TestHTTPSEnforcement:
             assert "HTTPS" in (result.error or "")
         finally:
             provider._session.close()
+
+
+class TestKeyMaskingInErrors:
+    """A key sent in a query string appears URL-encoded in requests' error
+    text; every encoded form must be masked, not only the raw key."""
+
+    @pytest.mark.parametrize("key", ["abc+def/ghi=jkl&mno%20", "plain-key-1234567890"])
+    def test_network_error_text_never_contains_the_key(self, key, monkeypatch):
+        from urllib.parse import quote, quote_plus
+
+        import requests
+
+        from ioc_enricher.providers.shodan import ShodanProvider
+
+        provider = ShodanProvider(api_key=key, timeout=5)
+
+        def boom(*args, **kwargs):
+            raise requests.exceptions.ConnectionError(
+                f"HTTPSConnectionPool: /shodan/host/8.8.8.8?key={quote_plus(key)} "
+                f"also {quote(key, safe='')} and {key}"
+            )
+
+        monkeypatch.setattr(provider._session, "request", boom)
+        result = provider.lookup_ip("8.8.8.8")
+        assert result.error
+        for form in {key, quote_plus(key), quote(key, safe=""), quote(key)}:
+            assert form not in result.error

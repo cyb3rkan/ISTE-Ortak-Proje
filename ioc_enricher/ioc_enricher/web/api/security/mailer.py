@@ -13,7 +13,10 @@ Security notes:
 * Headers are built with :class:`email.message.EmailMessage`, which refuses
   CR/LF in header values; recipients are validated before they get here.
 * Plain-text SMTP (``none``) is refused outside debug mode when SMTP
-  credentials are configured, so a password never crosses the wire unencrypted.
+  credentials are configured, so a password never crosses the wire
+  unencrypted, and when the server is not local — one-time codes would cross
+  the network in clear text. A local test inbox (loopback, or the Docker host
+  via ``host.docker.internal``) stays usable.
 """
 from __future__ import annotations
 
@@ -28,6 +31,8 @@ from ...settings import WebSettings
 log = logging.getLogger("ioc_enricher.web.auth")
 
 SMTP_SECURITY_MODES = ("starttls", "ssl", "none")
+#: Hosts where plain-text SMTP never leaves the machine (local test inbox).
+_LOCAL_SMTP_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal"})
 
 
 class Mailer(Protocol):
@@ -100,6 +105,16 @@ def build_mailer(settings: WebSettings) -> Mailer:
         log.error(
             "email-not-configured: refusing to send SMTP credentials without "
             "TLS outside debug mode (IOC_WEB_SMTP_SECURITY=none)."
+        )
+        return DisabledMailer()
+    if (
+        settings.smtp_security == "none"
+        and not settings.debug
+        and settings.smtp_host.strip().lower() not in _LOCAL_SMTP_HOSTS
+    ):
+        log.error(
+            "email-not-configured: refusing plain-text SMTP to a non-local host "
+            "outside debug mode (IOC_WEB_SMTP_SECURITY=none); use starttls or ssl."
         )
         return DisabledMailer()
     return SmtpMailer(settings)

@@ -1,0 +1,360 @@
+"""
+Users' own provider API keys — ``/me/provider-keys`` and their use in
+enrichment (docs/tr/security/accounts-api-contract.md).
+
+* Only a signed-in, stored account manages keys, and only its own.
+* A raw key is accepted once and never returned, logged or stored in clear;
+  responses carry status and (for long keys) the last 4 characters.
+* "verified" comes only from a real provider check (here an injected fake).
+* Without an encryption key the feature is off (503) — nothing is stored.
+* Enrichment for that user passes the decrypted keys and a per-user cache
+  namespace; other users and API-key callers get neither.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import sqlite3
+from typing import Dict, List, Tuple
+
+import pytest
+from fastapi.testclient import TestClient
+
+from ioc_enricher.web.api.app import create_app
+from ioc_enricher.web.api.deps import get_enrichment_service
+from ioc_enricher.web.api.security.password import hash_password
+from ioc_enricher.web.api.security.provider_key_vault import generate_key
+from ioc_enricher.web.settings import WebSettings
+
+from ..conftest import FakeService
+
+_JWT_SECRET = secrets.token_hex(32)
+_ADMIN_PASS = "AdminStrongPass123"
+_PASSWORD = "Correct-Horse-Battery-9"
+_VT_KEY = "vt" + secrets.token_hex(30)
+_API_KEY = "api-" + secrets.token_urlsafe(32)
+_AUTH = "/api/v1/auth"
+_KEYS = "/api/v1/me/provider-keys"
+
+
+class FakeMailer:
+    configured = True
+
+    def __init__(self) -> None:
+        self.sent: List[Tuple[str, str, str]] = []
+
+    def send(self, to: str, subject: str, body: str) -> None:
+        self.sent.append((to, subject, body))
+
+
+class FakeChecker:
+    def __init__(self, status: str = "verified") -> None:
+        self.status = status
+        self.calls: List[Tuple[str, str]] = []
+
+    def __call__(self, provider: str, api_key: str) -> str:
+        self.calls.append((provider, api_key))
+        return self.status
+
+
+@pytest.fixture(scope="module")
+def admin_hash() -> str:
+    return hash_password(_ADMIN_PASS)
+
+
+def _build(tmp_path, admin_hash, *, encryption_key=None, with_key=True):
+    settings = WebSettings(
+        user_auth_enabled=True,
+        auth_enabled=True,
+        api_keys=[_API_KEY],
+        jwt_secret_key=_JWT_SECRET,
+        bootstrap_admin_username="admin",
+        bootstrap_admin_password_hash=admin_hash,
+        registration_enabled=True,
+        accounts_db_path=str(tmp_path / "accounts.db"),
+        provider_key_encryption_key=(encryption_key or generate_key()) if with_key else None,
+        rate_limit_enabled=False,
+    )
+    app = create_app(settings)
+    fake = FakeService()
+    app.dependency_overrides[get_enrichment_service] = lambda: fake
+    app.state.mailer = FakeMailer()
+    app.state.provider_key_checker = FakeChecker()
+    return TestClient(app, raise_server_exceptions=False), app, fake
+
+
+@pytest.fixture()
+def env(tmp_path, admin_hash):
+    return _build(tmp_path, admin_hash)
+
+
+def _err(resp) -> str:
+    return resp.json()["type"].rsplit("/", 1)[-1]
+
+
+def _user(client, app, username="ayse") -> Dict[str, str]:
+    email = f"{username}@example.com"
+    client.post(f"{_AUTH}/register", json={"username": username, "email": email, "password": _PASSWORD})
+    body = [m for m in app.state.mailer.sent if m[0] == email][-1][2]
+    code = re.search(r"\b(\d{6})\b", body).group(1)
+    client.post(f"{_AUTH}/verify-email", json={"email": email, "code": code})
+    token = client.post(f"{_AUTH}/login", json={"username": username, "password": _PASSWORD}).json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _by_provider(resp) -> Dict[str, dict]:
+    return {k["provider"]: k for k in resp.json()["keys"]}
+
+
+# --- access -------------------------------------------------------------------------
+
+def test_requires_a_signed_in_user(env):
+    client, _, _ = env
+    assert client.get(_KEYS).status_code == 401
+    # An API key is a server credential, not a person with own keys.
+    assert client.get(_KEYS, headers={"X-API-Key": _API_KEY}).status_code == 401
+
+
+def test_bootstrap_admin_has_no_stored_account(env):
+    client, _, _ = env
+    token = client.post(f"{_AUTH}/login", json={"username": "admin", "password": _ADMIN_PASS}).json()["access_token"]
+    resp = client.get(_KEYS, headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 403
+    assert _err(resp) == "stored-account-required"
+
+
+# --- listing / saving ---------------------------------------------------------------
+
+def test_list_starts_empty_for_every_provider(env):
+    client, app, _ = env
+    resp = client.get(_KEYS, headers=_user(client, app))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["encryption_configured"] is True
+    keys = _by_provider(resp)
+    assert set(keys) == {"virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"}
+    assert all(k["status"] == "not_configured" and k["last4"] is None for k in keys.values())
+    assert keys["virustotal"]["name"] == "VirusTotal"
+    assert isinstance(keys["virustotal"]["server_key_configured"], bool)
+
+
+def test_save_returns_metadata_never_the_key(env, caplog):
+    client, app, _ = env
+    headers = _user(client, app)
+    caplog.set_level(logging.DEBUG)
+    resp = client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "saved_unverified"
+    assert body["last4"] == _VT_KEY[-4:]
+    assert _VT_KEY not in resp.text
+    listed = client.get(_KEYS, headers=headers)
+    assert _VT_KEY not in listed.text
+    assert _by_provider(listed)["virustotal"]["status"] == "saved_unverified"
+    assert _VT_KEY not in caplog.text
+
+
+def test_key_is_encrypted_at_rest(env, tmp_path):
+    client, app, _ = env
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=_user(client, app))
+    raw = (tmp_path / "accounts.db").read_bytes()
+    assert _VT_KEY.encode() not in raw
+    conn = sqlite3.connect(tmp_path / "accounts.db")
+    try:
+        (ciphertext,) = conn.execute("SELECT ciphertext FROM provider_keys").fetchone()
+    finally:
+        conn.close()
+    assert _VT_KEY.encode() not in bytes(ciphertext)
+
+
+def test_short_key_has_no_last4(env):
+    client, app, _ = env
+    resp = client.post(f"{_KEYS}/otx", json={"api_key": "abcdef123456"}, headers=_user(client, app))
+    assert resp.status_code == 200 and resp.json()["last4"] is None
+
+
+@pytest.mark.parametrize("bad", ["", "k3y-1", "has space inside-1234", "tab\there-12345678", "x" * 257, "ünicode-key-123456"])
+def test_invalid_key_format_is_422(env, bad):
+    client, app, _ = env
+    resp = client.post(f"{_KEYS}/virustotal", json={"api_key": bad}, headers=_user(client, app))
+    assert resp.status_code == 422
+    if bad:
+        assert bad not in resp.text
+
+
+def test_unknown_provider_is_422(env):
+    client, app, _ = env
+    resp = client.post(f"{_KEYS}/evilcorp", json={"api_key": _VT_KEY}, headers=_user(client, app))
+    assert resp.status_code == 422
+
+
+def test_without_encryption_key_nothing_is_stored(tmp_path, admin_hash):
+    client, app, _ = _build(tmp_path, admin_hash, with_key=False)
+    headers = _user(client, app)
+    assert client.get(_KEYS, headers=headers).json()["encryption_configured"] is False
+    resp = client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    assert resp.status_code == 503
+    conn = sqlite3.connect(tmp_path / "accounts.db")
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM provider_keys").fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_users_see_only_their_own_keys(env):
+    client, app, _ = env
+    a = _user(client, app, "ayse")
+    b = _user(client, app, "mehmet")
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=a)
+    assert _by_provider(client.get(_KEYS, headers=b))["virustotal"]["status"] == "not_configured"
+    # B deleting "its" key does not touch A's.
+    client.delete(f"{_KEYS}/virustotal", headers=b)
+    assert _by_provider(client.get(_KEYS, headers=a))["virustotal"]["status"] == "saved_unverified"
+
+
+# --- check / delete -------------------------------------------------------------------
+
+@pytest.mark.parametrize("outcome", ["verified", "invalid", "permission_denied", "rate_limited", "provider_unreachable"])
+def test_check_reports_the_real_provider_outcome(env, outcome):
+    client, app, _ = env
+    headers = _user(client, app)
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    app.state.provider_key_checker.status = outcome
+    resp = client.post(f"{_KEYS}/virustotal/check", headers=headers)
+    assert resp.status_code == 200
+    assert resp.json()["status"] == outcome
+    assert resp.json()["checked_at"]
+    assert app.state.provider_key_checker.calls == [("virustotal", _VT_KEY)]
+
+
+def test_check_without_key_is_409(env):
+    client, app, _ = env
+    resp = client.post(f"{_KEYS}/shodan/check", headers=_user(client, app))
+    assert resp.status_code == 409
+    assert _err(resp) == "provider-key-not-configured"
+
+
+def test_delete(env):
+    client, app, _ = env
+    headers = _user(client, app)
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    resp = client.delete(f"{_KEYS}/virustotal", headers=headers)
+    assert resp.status_code == 200 and resp.json()["status"] == "not_configured"
+    assert _by_provider(client.get(_KEYS, headers=headers))["virustotal"]["status"] == "not_configured"
+
+
+# --- use in enrichment -----------------------------------------------------------------
+
+def test_enrichment_uses_the_users_keys_and_private_cache(env):
+    client, app, fake = env
+    headers = _user(client, app)
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    assert client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers).status_code == 200
+    call = fake.enrich_contexts[-1]
+    assert call["credentials"] == {"virustotal": _VT_KEY}
+    assert call["cache_namespace"] and call["cache_namespace"].startswith("user-")
+
+
+def test_enrichment_without_own_keys_uses_shared_path(env):
+    client, app, fake = env
+    headers = _user(client, app)
+    client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers)
+    assert fake.enrich_contexts[-1] == {"credentials": None, "cache_namespace": None}
+    client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers={"X-API-Key": _API_KEY})
+    assert fake.enrich_contexts[-1] == {"credentials": None, "cache_namespace": None}
+
+
+def test_batch_enrichment_uses_the_users_keys(env):
+    client, app, fake = env
+    headers = _user(client, app)
+    client.post(f"{_KEYS}/abuseipdb", json={"api_key": _VT_KEY}, headers=headers)
+    resp = client.post("/api/v1/enrich/batch", json={"iocs": ["8.8.8.8"]}, headers=headers)
+    assert resp.status_code == 200
+    assert {"abuseipdb": _VT_KEY} in [c["credentials"] for c in fake.enrich_contexts]
+
+
+def test_service_passes_user_keys_to_every_batch_item():
+    from ioc_enricher.web.schemas import BatchEnrichRequest
+    from ioc_enricher.web.service import EnrichmentService
+
+    seen = []
+
+    class FakeEnricher:
+        def enrich(self, ioc, save_report=None, use_cache=True, credentials=None, cache_namespace=None):
+            seen.append((ioc, credentials, cache_namespace))
+            raise ValueError("stop here")
+
+    service = EnrichmentService(enricher=FakeEnricher())
+    service.enrich_batch(
+        BatchEnrichRequest(iocs=["8.8.8.8", "1.1.1.1"]),
+        credentials={"virustotal": "k"}, cache_namespace="user-7",
+    )
+    assert seen == [
+        ("8.8.8.8", {"virustotal": "k"}, "user-7"),
+        ("1.1.1.1", {"virustotal": "k"}, "user-7"),
+    ]
+
+
+def test_undecryptable_key_is_skipped_not_leaked(tmp_path, admin_hash):
+    client, app, fake = _build(tmp_path, admin_hash)
+    headers = _user(client, app)
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    # Encryption key rotated: the stored ciphertext no longer opens.
+    from ioc_enricher.web.api.security.provider_key_vault import ProviderKeyVault
+    import base64
+    app.state.provider_key_vault = ProviderKeyVault(base64.urlsafe_b64decode(generate_key()))
+    assert client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers).status_code == 200
+    assert fake.enrich_contexts[-1] == {"credentials": None, "cache_namespace": None}
+
+
+# --- the real checker's mapping (no network: provider class replaced) -----------------
+
+@pytest.mark.parametrize(
+    "status,error,expected",
+    [
+        ("success", None, "verified"),
+        ("not_found", None, "verified"),
+        ("rate_limited", "HTTP 429", "rate_limited"),
+        ("timeout", "timed out", "provider_unreachable"),
+        ("error", "HTTP 401 Unauthorized", "invalid"),
+        ("error", "ZeroBounce rejected the API key or the account has no credits", "invalid"),
+        ("error", "HTTP 403 Forbidden", "permission_denied"),
+        ("error", "connection reset", "provider_unreachable"),
+    ],
+)
+def test_checker_maps_provider_outcomes(monkeypatch, status, error, expected):
+    from ioc_enricher.models.result import ProviderResult, ProviderStatus
+    from ioc_enricher.web.api.security import provider_key_check as mod
+
+    probes = []
+
+    class FakeVT:
+        def __init__(self, api_key, timeout):
+            self.api_key = api_key
+
+        def lookup_ip(self, ip):
+            probes.append((self.api_key, ip))
+            return ProviderResult(provider="VirusTotal", status=ProviderStatus(status), error=error)
+
+    monkeypatch.setitem(mod._PROBES, "virustotal", (FakeVT, "lookup_ip", "8.8.8.8"))
+    assert mod.check_provider_key("virustotal", "the-key") == expected
+    assert probes == [("the-key", "8.8.8.8")]
+
+
+def test_checker_never_raises(monkeypatch):
+    from ioc_enricher.web.api.security import provider_key_check as mod
+
+    class Boom:
+        def __init__(self, api_key, timeout):
+            raise RuntimeError("the-key leaked?")
+
+    monkeypatch.setitem(mod._PROBES, "shodan", (Boom, "lookup_ip", "8.8.8.8"))
+    assert mod.check_provider_key("shodan", "the-key") == "unexpected_error"
+    assert mod.check_provider_key("evilcorp", "the-key") == "unexpected_error"
+
+
+def test_zerobounce_probe_uses_the_sandbox_address():
+    from ioc_enricher.web.api.security import provider_key_check as mod
+
+    assert mod._PROBES["zerobounce"][1:] == ("lookup_email", "valid@example.com")

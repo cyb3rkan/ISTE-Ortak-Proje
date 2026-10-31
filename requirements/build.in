@@ -1,0 +1,4 @@
+# Build backend used with `pip install --no-build-isolation` / `pip wheel
+# --no-build-isolation`; mirrors [build-system].requires in pyproject.toml.
+setuptools>=68
+wheel

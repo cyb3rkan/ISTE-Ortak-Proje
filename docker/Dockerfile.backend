@@ -1,0 +1,91 @@
+﻿# =============================================================================
+# IOC Enricher — backend (FastAPI) image
+#
+# Multi-stage:
+#   builder  — installs the package + deps into a virtualenv.
+#   runtime  — copies only the venv + source, runs as a non-root user.
+#
+# Build from the repository root:
+#   docker build -f docker/Dockerfile.backend -t ioc-enricher-backend:test .
+#
+# Secrets (JWT secret, admin hash, API keys) are NEVER baked in — they are
+# supplied at runtime via environment variables / secret manager.
+# =============================================================================
+
+# ---- builder ----------------------------------------------------------------
+# Base images are pinned by version tag *and* multi-arch index digest, so a
+# rebuild cannot silently pick up a different image; Dependabot (docker
+# ecosystem, /docker) proposes tag/digest bumps as reviewable pull requests.
+# Python 3.12 receives security fixes until 2028-10; CI tests on 3.12 too.
+FROM python:3.12.16-slim-trixie@sha256:962f801b08c870ac2a51b72bf02dae38c9a4162319e5e882ec244e198188d54e AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+WORKDIR /build
+
+# Create an isolated virtualenv we can copy wholesale into the runtime stage.
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+# Dependencies come only from the hash-pinned lock (runtime + Redis extra for
+# rate limiting / token revocation): pip refuses any package that is not
+# pinned with a matching sha256, so the image gets exactly what CI tested.
+COPY requirements/runtime.txt requirements/build.txt ./requirements/
+RUN pip install --require-hashes -r requirements/runtime.txt
+
+# Copy only what is needed to build the package.
+COPY pyproject.toml README.md LICENSE ./
+COPY ioc_enricher/ ./ioc_enricher/
+
+# Build the wheel with the locked build backend in a throwaway venv (setuptools
+# and wheel never reach /opt/venv), then install it without re-resolving.
+RUN /usr/local/bin/python -m venv /opt/build \
+    && /opt/build/bin/pip install --require-hashes -r requirements/build.txt \
+    && /opt/build/bin/pip wheel --no-deps --no-build-isolation --wheel-dir /build/dist . \
+    && pip install --no-deps --no-index /build/dist/*.whl \
+    && pip check
+
+# ---- runtime ----------------------------------------------------------------
+FROM python:3.12.16-slim-trixie@sha256:962f801b08c870ac2a51b72bf02dae38c9a4162319e5e882ec244e198188d54e AS runtime
+
+# IOC_ENRICHER_DOTENV=0: configuration comes only from the container
+# environment (compose env_file / environment); never from a .env file.
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    IOC_ENRICHER_DOTENV=0 \
+    PATH="/opt/venv/bin:$PATH"
+
+# Non-root user — the app never needs root at runtime.
+RUN groupadd --system app && useradd --system --gid app --home /app app
+
+WORKDIR /app
+
+# Bring over the prebuilt virtualenv and the package source.
+COPY --from=builder /opt/venv /opt/venv
+COPY --from=builder /build/ioc_enricher /app/ioc_enricher
+
+# curl is used by the container healthcheck only.
+RUN apt-get update \
+    && apt-get install --no-install-recommends -y curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create writable runtime dirs for the non-root app user.
+# The current Config creates data/reports/logs relative to installed site-packages.
+RUN SITE_PACKAGES=$(/opt/venv/bin/python -c "import site; print(site.getsitepackages()[0])") \
+    && mkdir -p "$SITE_PACKAGES/data/cache" "$SITE_PACKAGES/reports" "$SITE_PACKAGES/logs" \
+    && chown -R app:app "$SITE_PACKAGES/data" "$SITE_PACKAGES/reports" "$SITE_PACKAGES/logs"
+# Create writable runtime dirs in the app working directory for the non-root app user.
+RUN mkdir -p /app/logs /app/reports /app/data/cache \
+    && chown -R app:app /app/logs /app/reports /app/data
+USER app
+
+EXPOSE 8000
+
+# Liveness probe against the public health endpoint.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -fsS http://127.0.0.1:8000/api/v1/health || exit 1
+
+CMD ["uvicorn", "ioc_enricher.web.api.app:app", \
+     "--host", "0.0.0.0", "--port", "8000"]

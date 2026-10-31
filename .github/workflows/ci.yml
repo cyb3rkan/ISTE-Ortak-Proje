@@ -1,0 +1,313 @@
+name: CI
+
+# Runs on every push and pull request. No real secrets are required — all
+# auth/JWT test values are dummy placeholders generated inside the jobs.
+# `pull_request` (never `pull_request_target`): pull requests from forks run
+# with a read-only token and without repository secrets.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+# Least privilege for every job: read the repository, nothing else. No job
+# pushes, comments, publishes or deploys.
+permissions:
+  contents: read
+
+# Cancel superseded runs on the same ref.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Third-party code is pinned: actions by full commit SHA (Dependabot keeps the
+# SHA and the version comment current), Python packages by the hash-checked
+# locks in requirements/, npm packages by frontend/package-lock.json (npm ci).
+env:
+  PYTHON_VERSION: "3.12"
+  # Node 24 LTS (end of life 2028-04-30); keep in step with
+  # docker/Dockerfile.frontend.
+  NODE_VERSION: "24"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  backend-tests:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+
+      - name: Install locked dependencies + package
+        # --require-hashes: pip refuses anything not pinned with a matching
+        # sha256. The package itself is installed without re-resolving.
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m pip install --require-hashes -r requirements/test.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip check
+
+      - name: Run all tests with coverage
+        run: |
+          python -m pytest ioc_enricher/tests tests/adapter tests/cli tests/api tests/security \
+            --cov=ioc_enricher \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            --cov-fail-under=80 \
+            -q
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report
+          path: coverage.xml
+          retention-days: 14
+
+      - name: Smoke-test the CLI
+        run: |
+          python -m ioc_enricher --version
+          python -m ioc_enricher --status --no-banner
+
+  # ---------------------------------------------------------------------------
+  frontend-tests:
+    name: Frontend unit tests + build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Unit tests
+        run: npm run test
+
+      - name: Production build
+        run: npm run build
+
+  # ---------------------------------------------------------------------------
+  e2e-tests:
+    name: Playwright E2E (mocked API)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Run E2E tests
+        # The Playwright config builds + serves the app itself; the API is
+        # fully mocked, so no backend / Redis / provider network is needed.
+        run: npm run e2e
+
+  # ---------------------------------------------------------------------------
+  e2e-integration:
+    name: Playwright E2E (real backend, mock enrichment)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements/*.txt
+
+      - name: Install backend (locked runtime dependencies)
+        run: |
+          python -m pip install --require-hashes -r requirements/build.txt
+          python -m pip install --require-hashes -r requirements/runtime.txt
+          python -m pip install --no-deps --no-build-isolation -e .
+          python -m pip check
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Install Playwright browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Run integration E2E
+        # Starts the real FastAPI app (tests/integration/e2e_server.py) with a
+        # fake enricher: real JWT / CSRF / refresh rotation / logout, but no
+        # provider or AI network calls and no secrets.
+        working-directory: frontend
+        env:
+          E2E_PYTHON: python
+        run: npm run e2e:integration
+
+  # ---------------------------------------------------------------------------
+  docker-build:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build backend image
+        run: docker build -f docker/Dockerfile.backend -t ioc-enricher-backend:ci .
+
+      - name: Build frontend image
+        run: docker build -f docker/Dockerfile.frontend -t ioc-enricher-frontend:ci .
+
+      - name: Validate docker-compose
+        # CI never has a real .env (it is not committed): an empty placeholder,
+        # created only when absent, lets the env_file entry resolve, and
+        # --quiet validates without printing the resolved configuration.
+        run: |
+          [ -e .env ] || : > .env
+          docker compose -f docker/docker-compose.yml config --quiet
+
+  # ---------------------------------------------------------------------------
+  security:
+    name: Security checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Install security tools (locked pip-audit + bandit)
+        run: python -m pip install --require-hashes -r requirements/tools.txt
+
+      - name: Frontend secret scan
+        # The frontend bundle must never carry an API key or unsafe HTML sink.
+        run: |
+          set -e
+          echo "Scanning frontend/src for banned patterns..."
+          if grep -RqsE 'GROQ_API_KEY|VITE_GROQ_API_KEY|VIRUSTOTAL_API_KEY|VITE_VIRUSTOTAL_API_KEY|ABUSEIPDB_API_KEY|SHODAN_API_KEY|OTX_API_KEY|GREYNOISE_API_KEY|ZEROBOUNCE_API_KEY|X-API-Key|X-Admin-API-Key|gsk_[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}' frontend/src; then
+            echo "FAIL: forbidden frontend credential or header pattern found"
+            exit 1
+          fi
+          if grep -RqsE 'dangerouslySetInnerHTML[[:space:]]*=' frontend/src; then
+            echo "FAIL: unsafe HTML sink found"
+            exit 1
+          fi
+          echo "Frontend secret scan passed."
+
+      - name: Python dependency audit
+        # Audits the hash-pinned locks — exactly what CI and the backend image
+        # install (test.txt is a superset of runtime.txt) — not pip-audit's own
+        # environment. Any known vulnerability, or a failed lookup (--strict),
+        # exits non-zero and fails the job. An accepted risk must be explicit:
+        # --ignore-vuln <ID> together with a comment explaining why.
+        run: |
+          pip-audit --strict --disable-pip --require-hashes \
+            -r requirements/test.txt -r requirements/build.txt -r requirements/tools.txt
+
+      - name: npm audit
+        # Lockfile audit of every frontend dependency, dev tooling included (it
+        # runs in CI and in the image build). Any severity fails the job;
+        # raising the threshold is a reviewed decision, not a default.
+        working-directory: frontend
+        run: npm audit --audit-level=low
+
+      - name: Generate SBOMs (CycloneDX)
+        # Report-only inventory; the audits above are the gate. Python: the
+        # runtime lock the backend image installs. Frontend: the whole lockfile
+        # (shipped packages have scope "required", build/test tooling "optional").
+        # Package names and versions only — no secrets or user data.
+        run: |
+          pip-audit --disable-pip --require-hashes -r requirements/runtime.txt \
+            --format cyclonedx-json --output sbom-python-runtime.cdx.json
+          (cd frontend && npm sbom --package-lock-only --sbom-format cyclonedx) > sbom-frontend.cdx.json
+
+      - name: Upload SBOMs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom
+          path: |
+            sbom-python-runtime.cdx.json
+            sbom-frontend.cdx.json
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Secret scanning (pattern-based)
+        run: |
+          echo "Scanning tracked configuration for credential-shaped values..."
+          if git grep -Iq -E 'gsk_[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}|\$argon2id\$' -- \
+            '*.env' '*.yml' '*.yaml' '*.json' '*.toml' ':!frontend/package-lock.json'; then
+            echo "FAIL: credential-shaped value found in tracked configuration"
+            exit 1
+          fi
+          echo "PASS: no credential-shaped value found in tracked configuration"
+
+      - name: SAST — Bandit static analysis
+        run: |
+          # JSON raporunu artifact için üret (her durumda); engelleyici çalıştırma aşağıda
+          bandit -r ioc_enricher/ioc_enricher \
+            --exclude ioc_enricher/ioc_enricher/tests \
+            -ll \
+            -f json \
+            -o bandit-report.json || true
+          # İnsan tarafından okunabilir çıktı + medium/high severity'de fail
+          bandit -r ioc_enricher/ioc_enricher \
+            --exclude ioc_enricher/ioc_enricher/tests \
+            --severity-level medium \
+            --confidence-level medium
+          echo "PASS: Kritik/yüksek Bandit bulgusu yok"
+
+      - name: Upload Bandit report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bandit-security-report
+          path: bandit-report.json
+          retention-days: 14

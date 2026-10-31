@@ -1,0 +1,147 @@
+# Risk Puanlama
+
+## 1. Genel Bakış
+
+`core/scoring.py` (`RiskScorer.score(provider_results, ioc_value=None,
+ioc_type=None)`), sağlayıcı verisini deterministik bir 0–100 skora, bir
+seviyeye, okunabilir gerekçelere ve ne kadar kanıt bulunduğunu açıkça
+belirten bir duruma dönüştürür. AI katmanı bunların hiçbirini değiştirmez.
+
+Testler: `ioc_enricher/tests/test_scoring.py`, `test_scoring_accuracy.py`,
+`test_scoring_evidence.py`, `test_eicar.py` ve `tests/adapter/test_scoring_*`
+altındaki DTO testleri.
+
+---
+
+## 2. Sağlayıcı katkıları
+
+Yalnızca `success` durumlu bir sağlayıcı sonucu puan ekler; `not_found`,
+`error`, `timeout` ve `rate_limited` hiçbir şey eklemez.
+
+| Sağlayıcı | Maks. | Kural (`int()` aşağı yuvarlar) |
+|---|---|---|
+| VirusTotal | 35 | `int(malicious / total_engines × 35)` + `min(5, int(suspicious / total_engines × 10))`, en fazla 35; `total_engines` yalnızca hüküm veren motorları sayar |
+| AbuseIPDB | 25 | `int(abuse_confidence_score × 0.25)`, Tor çıkış düğümü için +5, en fazla 25 |
+| AlienVault OTX | 15 | pulse 0 → 0, 1–2 → 5, 3–5 → 9, 6–10 → 12, daha fazla → 15 |
+| Shodan | 10 | yüksek riskli portlar (21, 22, 23, 25, 445, 1433, 1521, 3306, 3389, 5432, 5900, 6379, 11211, 27017): `min(5, 2 × sayı)` + CVE'ler: `min(5, 2 × sayı)`, en fazla 10 |
+| GreyNoise | 10 | RIOT (bilinen zararsız servis) → gerekçeyle 0; `malicious` → 10; yalnızca gürültü → 3 |
+| ZeroBounce | 5 | toxic +3, spam tuzağı +2, kötüye kullanım (abuse) +1, tek kullanımlık adres +1, 30 günden yeni e-posta alan adı +1, en fazla 5; invalid / catch-all / unknown / role-based 0 puan |
+
+Toplam, sağlayıcı zarfıdır (`breakdown`). Tespit içermeyen VirusTotal
+yanıtları açıklayıcı bir gerekçe ekler: "no engine results … no verdict, not
+a clean result" veya "0/N engines flagged … disagrees with …".
+
+---
+
+## 3. Kalibrasyon
+
+Kalibrasyon skoru yalnızca yükseltebilir; her adım `score_adjustments` ve
+`applied_floors` içinde listelenir, `calibration_note` ise sağlayıcı
+zarfının üzerindeki bir nihai skoru açıklar.
+
+**Hash IOC'leri (MD5/SHA1/SHA256)** — eşleşen ilk floor:
+
+| VirusTotal kanıtı | Skor floor'u |
+|---|---|
+| oran ≥ 0,80 ve ≥ 20 motor | 85 |
+| oran ≥ 0,50 ve ≥ 10 zararlı | 75 |
+| oran ≥ 0,20 ve ≥ 5 zararlı | 55 |
+| güçlü VirusTotal (ilk satır) + OTX ≥ 10 / ≥ 25 pulse | 85 / 90 |
+
+**Bilinen test dosyaları** (EICAR ailesi, `core/eicar.py`) skorlarını korur
+ama bir operasyonel not ("safe by design … indicates working detection"),
+`is_known_test_file: true`, en az 0,95 tespit güveni alır ve insan
+incelemesi gerektirmez.
+
+**URL IOC'leri** — URL biçimi (IP host, standart dışı port, şüpheli yol veya
+uzantı, düz HTTP) en fazla 20 puan ekler; yalnızca biçime dayalı tek floor
+üçlüdür: IP host + standart dışı port + çalıştırılabilir uzantı → 45. Daha
+yüksek URL floor'ları sağlayıcı kanıtı gerektirir (VirusTotal tespitleri
+veya zararlı kategori). Zararsız host allowlist'i yalnızca biçim kurallarını
+kapatır.
+
+---
+
+## 4. Seviyeler
+
+| Skor | Seviye |
+|---|---|
+| 0–20 | `LOW` |
+| 21–50 | `MEDIUM` |
+| 51–80 | `HIGH` |
+| 81–100 | `CRITICAL` |
+
+`SCORE_LOW_MAX` (20), `SCORE_MEDIUM_MAX` (50) ve `SCORE_HIGH_MAX` (80)
+eşikleri değiştirir.
+
+---
+
+## 5. Kanıt durumu
+
+| Alan | Anlamı |
+|---|---|
+| `provider_coverage.queried` | `unsupported` dışında sonuç döndüren sağlayıcılar |
+| `provider_coverage.responded` | Değerlendirilecek bir şeyle `success` (VirusTotal için en az bir motor hükmü gerekir) |
+| `provider_coverage.not_found` | Yanıt verdi ama kayıt / analiz yoktu |
+| `provider_coverage.failed` | `error`, `timeout` veya `rate_limited`; ayrıca `unavailable_providers` içinde listelenir |
+| `evidence_status` | Kanıtla yanıt veren yoksa `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
+
+Seviyeyi `evidence_status` ile birlikte okuyun: `partial` veya
+`insufficient_data` kanıtlı bir `LOW`, "temiz" değil "yeterli kanıt yok"
+demektir. Web arayüzü ve JSON/Markdown raporları bunu açıkça gösterir; CLI
+terminal ve tablo biçimleri göstermez (bkz. [CLI Kullanımı](../cli/usage.md)).
+
+---
+
+## 6. Güven ve kanıt gücü
+
+- `detection_confidence` (0–0,95) kanıtın kalitesini tartar: VirusTotal oran
+  kademeleri, OTX pulse kademeleri, AbuseIPDB güven kademeleri, GreyNoise
+  `malicious` sınıflandırması ve URL'ler için güçlü VirusTotal sayıları,
+  kategoriler ve (zararsız hostlarda değil) URL biçimi. Zayıf sinyalli çok
+  sayıda yanıt veren sağlayıcı yine de düşük değer verir.
+- `evidence_strength`; `none`, `weak`, `moderate`, `strong` veya
+  `very_strong` olur.
+- İnsan incelemesi (`ai_analysis.requires_human_review`) `insufficient_data`
+  için ve belirsiz bant `HUMAN_REVIEW_MIN`–`HUMAN_REVIEW_MAX` (35–65)
+  içindeki skorlar için gerekir; kanıt `strong`/`very_strong` ise veya IOC
+  bilinen bir test dosyasıysa gerekmez. AI bir inceleme işareti ekleyebilir
+  ama asla kaldıramaz.
+
+---
+
+## 7. Çalışma örneği (örnek değerler)
+
+Hash IOC'si; hüküm veren 70 motordan 60'ı zararlı, 2'si şüpheli; OTX 12
+pulse; başka sağlayıcı yapılandırılmamış:
+
+```
+VirusTotal   int(60/70 × 35) = 30, şüpheli bonusu int(2/70 × 10) = 0   → 30
+OTX          12 pulse                                                → 15
+Zarf                                                                   45
+Hash floor   oran 0,86 ≥ 0,80 ve 70 ≥ 20 motor → 85; OTX ≥ 10        → 85
+Sonuç        85 → CRITICAL, evidence_status complete
+```
+
+---
+
+## 8. Sınırlamalar
+
+- Ağırlıklar ve floor'lar koddaki sabit sezgilerdir, kalibre edilmiş
+  istatistiksel bir model değildir; seviye ve inceleme eşikleri dışında
+  yapılandırılamaz.
+- Sağlayıcı verisi yanlış, eski veya manipüle edilmiş olabilir; yüksek skor
+  bir triage sinyalidir, kanıt değildir.
+- Başarısız sağlayıcılar daha sonra yeniden denenmek yerine skora
+  katılmaz; `unavailable_providers` değerini kontrol edin.
+- Önbellek isabeti skoru, `CACHE_TTL_HOURS` kadar eski olabilecek önbellekteki
+  sağlayıcı verisinden yeniden hesaplar.
+
+---
+
+## 9. İlgili Belgeler
+
+- [Zenginleştirme Motoru](../features/enrichment-engine.md)
+- [Sağlayıcı Genel Bakışı](../providers/overview.md)
+- [AI Analizi](../features/ai-analysis.md)
+- [Test: test_scoring](../tests/test_scoring.md)

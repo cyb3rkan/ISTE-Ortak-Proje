@@ -1,0 +1,74 @@
+version: 2
+# Dependabot only opens pull requests; nothing (no option here, no workflow)
+# merges them automatically — every update goes through review and CI.
+# cooldown: version updates wait 7 days after a release, a buffer against
+# freshly published malicious versions; security updates are not delayed.
+updates:
+  - package-ecosystem: "pip"
+    # pyproject.toml, requirements.txt and the hash-pinned locks in
+    # requirements/ (pins and hashes are updated together).
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    allow:
+      - dependency-type: "all"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "security"
+
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "security"
+
+  - package-ecosystem: "docker"
+    # Dockerfile.backend / Dockerfile.frontend: version tag + digest.
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # Stay on the deliberately chosen supported lines (Python 3.12, Node 24
+      # LTS, nginx 1.30 stable); moving to a new line is a manual, tested change.
+      - dependency-name: "python"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "nginx"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "security"
+
+  - package-ecosystem: "docker-compose"
+    # docker-compose.yml service images (redis): version tag + digest.
+    directory: "/docker"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "redis"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "security"
+
+  - package-ecosystem: "github-actions"
+    # .github/workflows: full commit SHAs + version comments.
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      github-actions:
+        patterns: ["*"]
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "security"

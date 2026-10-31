@@ -1,0 +1,280 @@
+{
+  "tor": {
+    "ioc": "185.220.101.1",
+    "ioc_type": "ipv4",
+    "risk": {
+      "score": 44,
+      "level": "MEDIUM",
+      "reasons": [
+        "VirusTotal: 13/92 engines flagged as malicious.",
+        "VirusTotal: 4/92 engines flagged as suspicious.",
+        "AbuseIPDB: 100% abuse confidence, 409 reports.",
+        "AbuseIPDB: IP is a known Tor exit node.",
+        "OTX: associated with 50 threat pulse(s)."
+      ],
+      "detection_confidence": 0.65,
+      "active_data_points": [
+        "VT.malicious_count=13",
+        "VT.suspicious_count=4",
+        "AbuseIPDB.abuse_confidence_score=100",
+        "AbuseIPDB.total_reports=409",
+        "AbuseIPDB.is_tor=True",
+        "OTX.pulse_count=50"
+      ],
+      "breakdown": {
+        "virustotal": 4.0,
+        "abuseipdb": 25.0,
+        "shodan": 0.0,
+        "otx": 15.0,
+        "greynoise": 0.0,
+        "zerobounce": 0.0
+      },
+      "evidence_strength": "strong",
+      "is_known_test_file": false,
+      "test_file_family": null,
+      "operational_risk_note": null,
+      "vt_detection_ratio": 0.1413,
+      "url_pattern_signals": null,
+      "suspicious_categories": null,
+      "applied_floors": null,
+      "calibration_note": null,
+      "score_adjustments": null,
+      "evidence_status": "partial",
+      "provider_coverage": {
+        "queried": 5,
+        "responded": 4,
+        "failed": 1,
+        "not_found": 0
+      },
+      "unavailable_providers": [
+        "Shodan"
+      ]
+    },
+    "providers": [
+      {
+        "name": "AbuseIPDB",
+        "status": "success",
+        "data_summary": {
+          "total_reports": 409,
+          "abuse_confidence_score": 100
+        },
+        "error": null,
+        "response_time_ms": 100.0
+      },
+      {
+        "name": "VirusTotal",
+        "status": "success",
+        "data_summary": {
+          "total_engines": 92,
+          "malicious_count": 13,
+          "suspicious_count": 4
+        },
+        "error": null,
+        "response_time_ms": 100.0
+      },
+      {
+        "name": "AlienVault OTX",
+        "status": "success",
+        "data_summary": {
+          "pulse_count": 50
+        },
+        "error": null,
+        "response_time_ms": 100.0
+      },
+      {
+        "name": "GreyNoise",
+        "status": "success",
+        "data_summary": {
+          "classification": "unknown",
+          "riot": false,
+          "noise": false
+        },
+        "error": null,
+        "response_time_ms": 100.0
+      },
+      {
+        "name": "Shodan",
+        "status": "error",
+        "data_summary": {},
+        "error": "HTTP 403",
+        "response_time_ms": 100.0
+      }
+    ],
+    "mitre": [
+      {
+        "tactic": "Command and Control",
+        "technique_id": "T1090",
+        "technique_name": "Proxy",
+        "description": "IP is a Tor exit node / anonymisation proxy. Adversaries may route traffic through it; this is infrastructure context, not proof of malicious use.",
+        "basis": "contextual",
+        "evidence": "AbuseIPDB: Tor exit node."
+      },
+      {
+        "tactic": "Credential Access",
+        "technique_id": "T1110",
+        "technique_name": "Brute Force",
+        "description": "IP reported for brute-force / credential-guessing attempts.",
+        "basis": "reported",
+        "evidence": "AbuseIPDB report category: Brute-Force (18)."
+      },
+      {
+        "tactic": "Reconnaissance",
+        "technique_id": "T1595",
+        "technique_name": "Active Scanning",
+        "description": "The IP has been observed or reported conducting internet scanning activity.",
+        "basis": "reported",
+        "evidence": "AbuseIPDB report category: Port Scan (14)."
+      }
+    ],
+    "ai_analysis": {
+      "summary": "AI analizi kullanılamadı. Deterministic skor: 44/100 (MEDIUM).",
+      "key_findings": [
+        "Deterministic skor 44/100 (MEDIUM); kanıt gücü: güçlü; detection confidence %65.",
+        "4/5 provider kullanılabilir sonuç döndürdü. Yanıt vermeyen: Shodan — provider hataları skoru etkilemez.",
+        "IP Tor çıkış düğümü olarak işaretli: anonimleştirme altyapısıdır; yüksek abuse sinyali paylaşımlı kullanımdan kaynaklanabilir."
+      ],
+      "recommendations": [
+        "Firewall, proxy ve EDR loglarında bu IP ile kurulan bağlantıları (yön, port, zaman aralığı) inceleyin.",
+        "Tor çıkış düğümü trafiğini kurum politikasına göre değerlendirin (izin ver / izle / engelle) ve Tor kaynaklı oturum açma denemelerini ayrıca inceleyin.",
+        "Yerel doğrulamadan sonra bu IOC için engelleme (block) veya alarm (alert) kuralı uygulayın.",
+        "Yanıt vermeyen provider'lar (Shodan) için sorguyu daha sonra tekrarlayın."
+      ],
+      "analyst_note": "AI layer şu anda kapalı veya erişilemiyor. Provider verilerini manuel olarak inceleyin.",
+      "detection_confidence": 0.65,
+      "ai_confidence": 0.0,
+      "requires_human_review": false,
+      "why_malicious": [
+        "VirusTotal: 13/92 engines flagged as malicious.",
+        "VirusTotal: 4/92 engines flagged as suspicious.",
+        "AbuseIPDB: 100% abuse confidence, 409 reports.",
+        "AbuseIPDB: IP is a known Tor exit node.",
+        "OTX: associated with 50 threat pulse(s)."
+      ],
+      "why_benign": [
+        "Alternatif açıklama üretmek için AI analizi mevcut değil."
+      ],
+      "weak_signals": [
+        {
+          "message": "Yanıt vermeyen provider'lar: Shodan. Değerlendirme kısmi veriye dayanıyor.",
+          "type": "weak_evidence"
+        }
+      ],
+      "prioritized_recommendations": [
+        {
+          "action": "Firewall, proxy ve EDR loglarında bu IP ile kurulan bağlantıları (yön, port, zaman aralığı) inceleyin.",
+          "priority": "high",
+          "rationale": "Deterministic scoring provider itibarını ölçer; kurum içinde gerçek bir etkileşim olup olmadığını yalnızca yerel telemetri gösterir."
+        },
+        {
+          "action": "Tor çıkış düğümü trafiğini kurum politikasına göre değerlendirin (izin ver / izle / engelle) ve Tor kaynaklı oturum açma denemelerini ayrıca inceleyin.",
+          "priority": "medium",
+          "rationale": "Tor çıkış düğümleri paylaşımlıdır; yüksek abuse raporu IP'yi kullanan tüm trafiği değil, bir kısmını yansıtır (deterministic scoring bağlamı)."
+        },
+        {
+          "action": "Yerel doğrulamadan sonra bu IOC için engelleme (block) veya alarm (alert) kuralı uygulayın.",
+          "priority": "medium",
+          "rationale": "Deterministic scoring birden fazla kaynaktan güçlü itibar kanıtı gösteriyor."
+        },
+        {
+          "action": "Yanıt vermeyen provider'lar (Shodan) için sorguyu daha sonra tekrarlayın.",
+          "priority": "low",
+          "rationale": "Provider hataları deterministic scoring'e puan eklemez veya çıkarmaz; yalnızca kanıt kapsamını daraltır."
+        }
+      ],
+      "tags": [],
+      "confidence": 0.0,
+      "audit_trail": null
+    },
+    "meta": {
+      "from_cache": false,
+      "execution_time_ms": 0.0,
+      "timestamp": "2026-10-12T13:14:13.915306"
+    },
+    "report_id": null
+  },
+  "email": {
+    "ioc": "security@example.com",
+    "ioc_type": "email",
+    "risk": {
+      "score": 0,
+      "level": "LOW",
+      "reasons": [],
+      "detection_confidence": 0.0,
+      "active_data_points": null,
+      "breakdown": {
+        "virustotal": 0.0,
+        "abuseipdb": 0.0,
+        "shodan": 0.0,
+        "otx": 0.0,
+        "greynoise": 0.0,
+        "zerobounce": 0.0
+      },
+      "evidence_strength": "none",
+      "is_known_test_file": false,
+      "test_file_family": null,
+      "operational_risk_note": null,
+      "vt_detection_ratio": null,
+      "url_pattern_signals": null,
+      "suspicious_categories": null,
+      "applied_floors": null,
+      "calibration_note": null,
+      "score_adjustments": null,
+      "evidence_status": "insufficient_data",
+      "provider_coverage": {
+        "queried": 0,
+        "responded": 0,
+        "failed": 0,
+        "not_found": 0
+      },
+      "unavailable_providers": null
+    },
+    "providers": [],
+    "mitre": [],
+    "ai_analysis": {
+      "summary": "AI analizi kullanılamadı. Deterministic skor: 0/100 (LOW). Yetersiz veri: hiçbir provider kullanılabilir sonuç döndürmedi — bu skor IOC'nin güvenli olduğu anlamına gelmez.",
+      "key_findings": [
+        "Deterministic skor 0/100 (LOW); kanıt gücü: yok; detection confidence %0.",
+        "Yetersiz veri: hiçbir provider kullanılabilir sonuç döndürmedi. Düşük skor IOC'nin güvenli olduğu anlamına gelmez."
+      ],
+      "recommendations": [
+        "Provider yapılandırmasını, API kotalarını ve erişimini kontrol edip sorguyu yeniden çalıştırın.",
+        "Karar vermeden önce IOC'yi iç telemetri (SIEM, proxy, DNS, e-posta gateway) üzerinden manuel olarak inceleyin."
+      ],
+      "analyst_note": "AI layer şu anda kapalı veya erişilemiyor. Provider verilerini manuel olarak inceleyin.",
+      "detection_confidence": 0.0,
+      "ai_confidence": 0.0,
+      "requires_human_review": true,
+      "why_malicious": [],
+      "why_benign": [
+        "Alternatif açıklama üretmek için AI analizi mevcut değil."
+      ],
+      "weak_signals": [
+        {
+          "message": "Hiçbir provider kullanılabilir veri döndürmedi; değerlendirme kanıt içermiyor.",
+          "type": "weak_evidence"
+        }
+      ],
+      "prioritized_recommendations": [
+        {
+          "action": "Provider yapılandırmasını, API kotalarını ve erişimini kontrol edip sorguyu yeniden çalıştırın.",
+          "priority": "medium",
+          "rationale": "Deterministic scoring kullanılabilir provider verisi olmadan kanıt üretemez."
+        },
+        {
+          "action": "Karar vermeden önce IOC'yi iç telemetri (SIEM, proxy, DNS, e-posta gateway) üzerinden manuel olarak inceleyin.",
+          "priority": "medium",
+          "rationale": "Deterministic scoring sonucu kanıt yokluğunu yansıtır; IOC'nin güvenli olduğunu kanıtlamaz."
+        }
+      ],
+      "tags": [],
+      "confidence": 0.0,
+      "audit_trail": null
+    },
+    "meta": {
+      "from_cache": false,
+      "execution_time_ms": 0.0,
+      "timestamp": "2026-10-12T13:14:13.916305"
+    },
+    "report_id": null
+  }
+}

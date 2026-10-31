@@ -1,0 +1,146 @@
+# Risk Scoring
+
+## 1. Overview
+
+`core/scoring.py` (`RiskScorer.score(provider_results, ioc_value=None,
+ioc_type=None)`) turns provider data into a deterministic 0–100 score, a
+level, human-readable reasons and an explicit statement of how much evidence
+there was. The AI layer never changes any of it.
+
+Tests: `ioc_enricher/tests/test_scoring.py`, `test_scoring_accuracy.py`,
+`test_scoring_evidence.py`, `test_eicar.py`, and the DTO tests in
+`tests/adapter/test_scoring_*`.
+
+---
+
+## 2. Provider contributions
+
+Only a provider result with status `success` adds points; `not_found`,
+`error`, `timeout` and `rate_limited` add nothing.
+
+| Provider | Max | Rule (`int()` truncates) |
+|---|---|---|
+| VirusTotal | 35 | `int(malicious / total_engines × 35)` + `min(5, int(suspicious / total_engines × 10))`, capped at 35; `total_engines` counts only engines with a verdict |
+| AbuseIPDB | 25 | `int(abuse_confidence_score × 0.25)`, +5 for a Tor exit node, capped at 25 |
+| AlienVault OTX | 15 | pulses 0 → 0, 1–2 → 5, 3–5 → 9, 6–10 → 12, more → 15 |
+| Shodan | 10 | high-risk ports (21, 22, 23, 25, 445, 1433, 1521, 3306, 3389, 5432, 5900, 6379, 11211, 27017): `min(5, 2 × count)` + CVEs: `min(5, 2 × count)`, capped at 10 |
+| GreyNoise | 10 | RIOT (known benign service) → 0 with a reason; `malicious` → 10; noise only → 3 |
+| ZeroBounce | 5 | toxic +3, spam trap +2, abuse +1, disposable +1, email domain younger than 30 days +1, capped at 5; invalid / catch-all / unknown / role-based score 0 |
+
+The sum is the provider envelope (`breakdown`). VirusTotal answers without a
+detection add an explanatory reason: "no engine results … no verdict, not a
+clean result" or "0/N engines flagged … disagrees with …".
+
+---
+
+## 3. Calibration
+
+Calibration can only raise the score; every step is listed in
+`score_adjustments` and `applied_floors`, and `calibration_note` explains a
+final score above the provider envelope.
+
+**Hash IOCs (MD5/SHA1/SHA256)** — first matching floor:
+
+| VirusTotal evidence | Score floor |
+|---|---|
+| ratio ≥ 0.80 and ≥ 20 engines | 85 |
+| ratio ≥ 0.50 and ≥ 10 malicious | 75 |
+| ratio ≥ 0.20 and ≥ 5 malicious | 55 |
+| strong VirusTotal (first row) + OTX ≥ 10 / ≥ 25 pulses | 85 / 90 |
+
+**Known test files** (EICAR family, `core/eicar.py`) keep their score but get
+an operational note ("safe by design … indicates working detection"),
+`is_known_test_file: true`, detection confidence ≥ 0.95 and no human-review
+requirement.
+
+**URL IOCs** — URL shape (IP host, non-standard port, suspicious path or
+extension, plain HTTP) adds at most 20 points; the only shape-only floor is
+the triad IP host + non-standard port + executable extension → 45. Higher URL
+floors need provider evidence (VirusTotal detections or a malicious
+category). A benign-host allow-list switches off the shape rules only.
+
+---
+
+## 4. Levels
+
+| Score | Level |
+|---|---|
+| 0–20 | `LOW` |
+| 21–50 | `MEDIUM` |
+| 51–80 | `HIGH` |
+| 81–100 | `CRITICAL` |
+
+`SCORE_LOW_MAX` (20), `SCORE_MEDIUM_MAX` (50) and `SCORE_HIGH_MAX` (80)
+change the thresholds.
+
+---
+
+## 5. Evidence status
+
+| Field | Meaning |
+|---|---|
+| `provider_coverage.queried` | Providers that returned a result other than `unsupported` |
+| `provider_coverage.responded` | `success` with something to judge (VirusTotal needs at least one engine verdict) |
+| `provider_coverage.not_found` | Answered, but had no record / no analysis |
+| `provider_coverage.failed` | `error`, `timeout` or `rate_limited`; also listed in `unavailable_providers` |
+| `evidence_status` | `insufficient_data` when nothing responded with evidence; otherwise `partial` when any provider failed; otherwise `complete` |
+
+Read the level together with `evidence_status`: a `LOW` with `partial` or
+`insufficient_data` evidence means "not enough evidence", not "clean". The
+web UI and the JSON/Markdown reports show this explicitly; the CLI terminal
+and table formats do not (see [CLI Usage](../cli/usage.md)).
+
+---
+
+## 6. Confidence and strength
+
+- `detection_confidence` (0–0.95) weighs the quality of the evidence:
+  VirusTotal ratio tiers, OTX pulse tiers, AbuseIPDB confidence tiers, a
+  GreyNoise `malicious` classification, and for URLs strong VirusTotal
+  counts, categories and (not on benign hosts) URL shape. Many answering
+  providers with weak signals still give a low value.
+- `evidence_strength` is `none`, `weak`, `moderate`, `strong` or
+  `very_strong`.
+- Human review (`ai_analysis.requires_human_review`) is required for
+  `insufficient_data`, and for scores in the ambiguous band
+  `HUMAN_REVIEW_MIN`–`HUMAN_REVIEW_MAX` (35–65) unless the evidence is
+  `strong`/`very_strong` or the IOC is a known test file. The AI may add a
+  review flag but never clear one.
+
+---
+
+## 7. Worked example (illustrative values)
+
+Hash IOC; VirusTotal 60 malicious of 70 engines with a verdict, 2 suspicious;
+OTX 12 pulses; no other provider configured:
+
+```
+VirusTotal   int(60/70 × 35) = 30, suspicious bonus int(2/70 × 10) = 0  → 30
+OTX          12 pulses                                               → 15
+Envelope                                                               45
+Hash floor   ratio 0.86 ≥ 0.80 and 70 ≥ 20 engines → 85; OTX ≥ 10    → 85
+Final        85 → CRITICAL, evidence_status complete
+```
+
+---
+
+## 8. Limitations
+
+- Weights and floors are fixed heuristics in code, not a calibrated
+  statistical model; they are not configurable except for the level and
+  review thresholds.
+- Provider data can be wrong, outdated or manipulated; a high score is a
+  triage signal, not proof.
+- Providers that failed are excluded from the score instead of being
+  retried later; check `unavailable_providers`.
+- A cache hit recomputes the score from cached provider data, which can be
+  up to `CACHE_TTL_HOURS` old.
+
+---
+
+## 9. Related
+
+- [Enrichment Engine](../features/enrichment-engine.md)
+- [Provider Overview](../providers/overview.md)
+- [AI Analysis](../features/ai-analysis.md)
+- [Test: test_scoring](../tests/test_scoring.md)

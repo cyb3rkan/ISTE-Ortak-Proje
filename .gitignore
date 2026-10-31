@@ -1,0 +1,208 @@
+# =====================
+# Python core
+# =====================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# =====================
+# Build / packaging
+# =====================
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# =====================
+# Virtual environments
+# =====================
+venv/
+ENV/
+env/
+.venv/
+.venv
+env.bak/
+venv.bak/
+
+# =====================
+# Secrets — NEVER commit (.env.example MUST stay tracked)
+# =====================
+.env
+*.env
+frontend/.env.local
+.env.*.local
+.envrc
+!.env.example
+!**/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+
+# =====================
+# IDE / Editor / AI tooling
+# =====================
+.vscode/
+.idea/
+.claude/
+.claude/settings.local.json
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+desktop.ini
+.spyderproject
+.spyproject
+.ropeproject
+
+# =====================
+# Logs & cache
+# =====================
+# Runtime directories are created by the application on start-up
+# (Config.create_directories, Cache, logger, ReportStore), so they are
+# ignored entirely — including any .gitkeep placeholders. A "!.gitkeep"
+# exception would not work here anyway: git cannot re-include a file whose
+# parent directory is excluded.
+*.log
+logs/
+*.cache
+.cache
+data/
+ioc_enricher/logs/
+ioc_enricher/reports/
+ioc_enricher/data/
+audit_chain.jsonl
+
+# =====================
+# Reports (generated enrichment reports — may contain IOC data)
+# =====================
+reports/
+
+# =====================
+# Test / coverage
+# =====================
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
+.tox/
+.nox/
+nosetests.xml
+coverage.xml
+*.cover
+*.py.cover
+.hypothesis/
+
+# =====================
+# Docs / notebooks
+# =====================
+docs/_build/
+.ipynb_checkpoints
+
+# =====================
+# Framework leftovers
+# =====================
+instance/
+.webassets-cache
+.scrapy
+.pybuilder/
+target/
+site/
+
+# =====================
+# Type checkers / linters
+# =====================
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+
+# =====================
+# Dependency managers
+# =====================
+.pdm-python
+.pdm-build/
+__pypackages__/
+.pixi
+
+# =====================
+# Frontend (Node / Vite / Playwright)
+# =====================
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/.vite/
+frontend/test-results/
+frontend/test-results-integration/
+frontend/playwright-report/
+*.tsbuildinfo
+
+# =====================
+# Docker / local
+# =====================
+docker/*.local
+*.pid
+
+# =====================
+# Misc
+# =====================
+.pypirc
+.cursorignore
+.cursorindexingignore
+.abstra/
+marimo/_static/
+marimo/_lsp/
+__marimo__/
+
+# Local incident/remediation notes
+SECURITY_ACTION_REQUIRED.md
+
+# --- Local AI-tool / MCP state (may contain API keys or private context) ---
+# .mcp.json can hold MCP server credentials. If a secret-free, team-shared MCP
+# config is wanted, commit it explicitly after review (git add -f).
+.mcp.json
+.mcp.json.*
+.serena/
+.codex/
+.cmem-projects
+agent-transcripts/
+
+# --- Backups / temp files ---
+*.bak
+*.backup
+*.orig
+*.tmp
+
+# --- Local databases / dumps ---
+*.db
+*.sqlite
+*.sqlite3
+dump.rdb
+
+# --- Playwright extras ---
+frontend/blob-report/
+frontend/playwright/.cache/
+frontend/dist-*/
+
+# Vitest / Node compile cache written during frontend test runs
+frontend/.test-tmp/

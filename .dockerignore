@@ -1,0 +1,78 @@
+# Build context exclusions — keep images small and never ship secrets.
+
+# Secrets / env
+.env
+*.env
+.env.*
+!.env.example
+.git
+.gitignore
+
+# Python build / cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Node (frontend deps are installed fresh inside the image)
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.*
+
+# Runtime artifacts
+logs/
+reports/
+data/
+data/cache/
+ioc_enricher/logs/
+ioc_enricher/reports/
+ioc_enricher/data/
+ioc_enricher/data/cache/
+*.log
+# Patterns match from the context root: also drop logs at any depth
+# (e.g. frontend/logs/, which `COPY frontend/ ./` would put in a layer).
+**/*.log
+**/logs/
+coverage.xml
+
+# VCS / IDE / docs
+.git/
+.github/
+.idea/
+.vscode/
+docs/
+legacy/
+tests/
+*.md
+!README.md
+
+# Nested env files / secrets (top-level patterns above only match the root)
+**/.env
+**/*.env
+**/.env.*
+!**/.env.example
+
+# Local AI-tool / MCP state — never part of an image build context
+.mcp.json
+.mcp.json.*
+.serena/
+.codex/
+.claude/
+.cmem-projects
+agent-transcripts/
+
+# Playwright / integration build outputs
+frontend/test-results/
+frontend/test-results-integration/
+frontend/playwright-report/
+frontend/dist-*/

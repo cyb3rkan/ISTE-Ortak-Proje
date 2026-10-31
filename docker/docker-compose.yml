@@ -1,0 +1,137 @@
+# =============================================================================
+# IOC Enricher — local / production-like compose stack.
+#
+# Services:
+#   redis     — rate-limit counters + refresh-token revocation.
+#   backend   — FastAPI app (uvicorn).
+#   frontend  — nginx serving the SPA + proxying /api to the backend.
+#
+# Usage (from the repository root):
+#   docker compose -f docker/docker-compose.yml config
+#   docker compose -f docker/docker-compose.yml up -d --build
+#
+# Secrets are read from the root .env file:
+#   ../.env relative to this docker/docker-compose.yml file
+#
+# NEVER commit a real .env.
+#
+# Generate an admin password hash (prompts without echo; a password passed
+# as an argument would stay in the shell history):
+#   python -m ioc_enricher.web.api.security.password
+#
+# Cache, web reports and the log live on the named volumes declared at the
+# end (Docker-managed, no host paths). `docker compose down -v` deletes them.
+# =============================================================================
+
+services:
+  redis:
+    # Version tag + multi-arch index digest; Dependabot (docker-compose
+    # ecosystem) proposes bumps. Redis 7.4 is an extended-support release
+    # (security fixes until 2029-12-01).
+    image: redis:7.4.12-alpine@sha256:338fbfc036dc5517ac0b04d6de21521085935336e565f223406180e9d84166e2
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - ioc-net
+
+  backend:
+    env_file:
+      - ../.env
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.backend
+    restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      # --- Web layer (non-secret, fixed for the compose stack) ---
+      IOC_WEB_DEBUG: "false"
+      IOC_WEB_ENABLE_DOCS: "false"
+      IOC_WEB_CORS_ALLOWED_ORIGINS: "http://localhost:3000"
+
+      # --- User auth (Phase 5a) ---
+      IOC_WEB_USER_AUTH_ENABLED: "true"
+      IOC_WEB_JWT_SECRET_KEY: "${IOC_WEB_JWT_SECRET_KEY}"
+      IOC_WEB_BOOTSTRAP_ADMIN_USERNAME: "${IOC_WEB_BOOTSTRAP_ADMIN_USERNAME:-admin}"
+      IOC_WEB_BOOTSTRAP_ADMIN_ROLE: "${IOC_WEB_BOOTSTRAP_ADMIN_ROLE:-admin}"
+      # Admin argon2 hash is no longer hard-coded here. It is read from the
+      # environment (.env). Generate with (prompts, nothing echoed):
+      #   python -m ioc_enricher.web.api.security.password
+      IOC_WEB_BOOTSTRAP_ADMIN_PASSWORD_HASH: "${IOC_WEB_BOOTSTRAP_ADMIN_PASSWORD_HASH}"
+
+      # --- Local HTTP defaults — flip these behind HTTPS in production ---
+      IOC_WEB_REFRESH_COOKIE_SECURE: "false"
+      IOC_WEB_HSTS_ENABLED: "false"
+
+      # --- Reverse proxy: per-client rate limiting behind nginx ---
+      # Only the nginx container's fixed address is trusted to supply
+      # X-Forwarded-For. The backend is not published to the host, so nothing
+      # else can reach it with that source address. If another TLS proxy /
+      # load balancer sits in front of nginx, append its address here too.
+      IOC_WEB_TRUST_PROXY_HEADERS: "true"
+      IOC_WEB_TRUSTED_PROXIES: "${IOC_NGINX_IP:-172.28.0.10}"
+
+      # --- Batch budget: answer before the browser (30 s) and nginx (60 s)
+      # give up, so users get partial results instead of a timeout.
+      IOC_WEB_BATCH_DEADLINE_SECONDS: "25"
+
+      # --- Redis ---
+      IOC_WEB_REDIS_URL: "redis://redis:6379/0"
+      # IOC_WEB_JWT_SECRET_KEY and the provider API keys (no $ signs) come
+      # from ../.env via env_file. IOC_WEB_AUTH_ENABLED / *_API_KEYS too.
+
+      # --- Runtime data on the named volumes below (the image creates these
+      # directories for the app user). Retention still applies: cache TTL and
+      # size cap, REPORT_RETENTION_DAYS / REPORT_MAX_TOTAL_MB, log rotation.
+      IOC_ENRICHER_DATA_DIR: "/app/data"
+      IOC_ENRICHER_REPORTS_DIR: "/app/reports"
+      LOG_FILE: "/app/logs/ioc_enricher.log"
+    volumes:
+      - ioc-data:/app/data
+      - ioc-reports:/app/reports
+      - ioc-logs:/app/logs
+    expose:
+      - "8000"
+    networks:
+      - ioc-net
+
+  frontend:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.frontend
+      args:
+        # Empty base URL -> relative /api calls -> nginx proxies them.
+        VITE_API_BASE_URL: ""
+        # Becomes VITE_AUTH_MODE in the bundle (a public UI setting).
+        PUBLIC_AUTH_MODE: "jwt"
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      # nginx runs unprivileged in the container and listens on 8080.
+      - "3000:8080"
+    networks:
+      ioc-net:
+        # Fixed so the backend can trust exactly this proxy (see
+        # IOC_WEB_TRUSTED_PROXIES). Override both if the subnet collides.
+        ipv4_address: "${IOC_NGINX_IP:-172.28.0.10}"
+
+networks:
+  ioc-net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: "${IOC_NET_SUBNET:-172.28.0.0/24}"
+
+# Investigation data (cache, saved reports, log): keep private, back up or
+# delete according to your retention policy.
+volumes:
+  ioc-data:
+  ioc-reports:
+  ioc-logs:

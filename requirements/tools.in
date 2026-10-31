@@ -1,0 +1,3 @@
+# CI-only security tooling (not part of the package or the images).
+bandit[toml]
+pip-audit

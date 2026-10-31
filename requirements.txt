@@ -1,0 +1,19 @@
+# Development / test environment for IOC Enricher: the same hash-pinned lock
+# that CI installs (pip switches to hash-checking mode automatically).
+#   python -m pip install -r requirements.txt
+#   python -m pip install --no-deps -e .
+#
+# Direct dependencies are declared in pyproject.toml. The locks in
+# requirements/ are generated from it with uv (the exact command is in each
+# file's header; they cover Linux and Windows, Python >= 3.11):
+#   requirements/runtime.txt  runtime + redis extra    (backend Docker image)
+#   requirements/test.txt     runtime + redis + test   (CI backend tests, this file)
+#   requirements/build.txt    setuptools, wheel        (from requirements/build.in)
+#   requirements/tools.txt    pip-audit, bandit        (from requirements/tools.in, CI only)
+# CI audits every lock with pip-audit; Dependabot proposes updates.
+#
+# Removed as direct dependencies (never imported anywhere in the code base —
+# verified before removal): aiohttp, pandas, validators, click, rich, colorama,
+# python-dateutil, pytz, requests-toolbelt, pytest-asyncio,
+# diskcache (pickle-based, PYSEC-2026-2447).
+-r requirements/test.txt

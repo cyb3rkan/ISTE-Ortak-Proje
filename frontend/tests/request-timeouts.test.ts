@@ -44,8 +44,10 @@ async function abortedAfter(promise: Promise<unknown>, ms: number): Promise<bool
 
 describe("request time budgets", () => {
   it("budgets cover the backend deadlines", () => {
-    expect(config.enrichTimeoutMs).toBeGreaterThanOrEqual(100_000);
-    expect(config.batchTimeoutMs).toBeGreaterThanOrEqual(220_000);
+    // 60 s providers + 30 s AI + one 429 retry (5 s + 30 s) = 125 s.
+    expect(config.enrichTimeoutMs).toBeGreaterThanOrEqual(130_000);
+    // 120 s batch budget + one IOC in flight (125 s).
+    expect(config.batchTimeoutMs).toBeGreaterThanOrEqual(250_000);
     expect(config.requestTimeoutMs).toBe(30_000);
   });
 

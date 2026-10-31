@@ -59,3 +59,40 @@ def test_validator_uses_the_same_limits():
         analyzer._validated_reply(json.dumps(dict(base, why_benign=["b" * (analyzer.REPLY_ITEM_MAX_LEN + 1)])))
     with pytest.raises(analyzer._InvalidReply):
         analyzer._validated_reply(json.dumps(dict(base, summary="s" * (analyzer.REPLY_SUMMARY_MAX_LEN + 1))))
+
+
+@pytest.mark.parametrize(
+    "term",
+    ["engine", "malicious", "suspicious", "benign", "pulse", "abuse confidence score",
+     "reputation", "evidence strength", "coverage", "open port"],
+)
+def test_prompt_keeps_report_terms_in_english(term):
+    # The report UI shows these terms in English for every role; the AI text
+    # must use the same words (seen live: "motor", "kötü amaçlı").
+    glossary = analyzer._SYSTEM_PROMPT.split("TEKNİK TERİMLER", 1)[1].split("- JSON field", 1)[0]
+    assert term in glossary
+
+
+@pytest.mark.parametrize("field", ["interpreted_fields", "skipped_fields"])
+def test_long_bookkeeping_lists_are_trimmed_not_rejected(field):
+    # Seen live: a good reply was thrown away for 21+ interpreted_fields, a
+    # list never shown to users. It is trimmed; each item is still checked.
+    reply = {
+        "summary": "Özet.", "analyst_note": "", "key_findings": [],
+        "prioritized_recommendations": [], "ai_confidence": 0.5,
+        "requires_human_review": False, "why_malicious": [], "why_benign": [],
+        field: [f"Provider.field_{i}" for i in range(analyzer.REPLY_MAX_FIELD_NAMES + 7)],
+    }
+    out = analyzer._validated_reply(json.dumps(reply))
+    assert out[field] == [f"Provider.field_{i}" for i in range(analyzer.REPLY_MAX_FIELD_NAMES)]
+
+
+def test_bookkeeping_items_are_still_validated():
+    reply = {
+        "summary": "Özet.", "analyst_note": "", "key_findings": [],
+        "prioritized_recommendations": [], "ai_confidence": 0.5,
+        "requires_human_review": False, "why_malicious": [], "why_benign": [],
+        "interpreted_fields": ["x" * (analyzer.REPLY_FIELD_NAME_MAX_LEN + 1)],
+    }
+    with pytest.raises(analyzer._InvalidReply):
+        analyzer._validated_reply(json.dumps(reply))

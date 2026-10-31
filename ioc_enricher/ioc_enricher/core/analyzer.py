@@ -369,6 +369,12 @@ def _reply_text_list(value: Any, field: str, max_items: int, max_len: int) -> Li
     return [_reply_text(item, f"{field} item", max_len) for item in value]
 
 
+def _trimmed(value: Any, max_items: int) -> Any:
+    """First *max_items* of a list; any other value is passed on unchanged
+    (so a non-list is still rejected by the validator)."""
+    return value[:max_items] if isinstance(value, list) else value
+
+
 def _reply_enum(value: Any, field: str, allowed: frozenset) -> str:
     text = _reply_text(value, field, 32).lower()
     if text not in allowed:
@@ -453,13 +459,15 @@ def _validated_reply(raw: Any) -> Dict[str, Any]:
             )
             for s in signals
         ],
+        # Bookkeeping lists (never shown to users): an overlong list is
+        # trimmed instead of costing the whole reply; items are still checked.
         "interpreted_fields": _reply_text_list(
-            data.get("interpreted_fields", []), "interpreted_fields",
-            REPLY_MAX_FIELD_NAMES, REPLY_FIELD_NAME_MAX_LEN,
+            _trimmed(data.get("interpreted_fields", []), REPLY_MAX_FIELD_NAMES),
+            "interpreted_fields", REPLY_MAX_FIELD_NAMES, REPLY_FIELD_NAME_MAX_LEN,
         ),
         "skipped_fields": _reply_text_list(
-            data.get("skipped_fields", []), "skipped_fields",
-            REPLY_MAX_FIELD_NAMES, REPLY_FIELD_NAME_MAX_LEN,
+            _trimmed(data.get("skipped_fields", []), REPLY_MAX_FIELD_NAMES),
+            "skipped_fields", REPLY_MAX_FIELD_NAMES, REPLY_FIELD_NAME_MAX_LEN,
         ),
         "recommendations": _reply_text_list(
             data.get("recommendations", []), "recommendations",
@@ -540,7 +548,12 @@ LANGUAGE — Türkçe çıktı zorunlu:
     detection ratio, detection confidence, AI confidence, MITRE ATT&CK,
     tactic, technique, EICAR, VirusTotal, AbuseIPDB, AlienVault OTX, OTX,
     GreyNoise, Shodan, ZeroBounce, RIOT, Tor, ASN, CVE, sinkhole, SOC,
-    block, allowlist, blocklist, proxy, DNS, process tree.
+    block, allowlist, blocklist, proxy, DNS, process tree, engine
+    (VirusTotal "motor" DEĞİL), malicious, suspicious, benign, harmless,
+    pulse, abuse confidence score, reputation, classification, scanner,
+    evidence strength, coverage, risk level, open port.
+- "kötü amaçlı"/"zararlı" yerine verdict olarak "malicious", "şüpheli" yerine
+  "suspicious" yaz (ör. "VirusTotal'da 14/92 engine malicious işaretlemiş").
 - JSON field adlarını ÇEVİRME. Risk level değerleri "LOW" | "MEDIUM" |
   "HIGH" | "CRITICAL" olarak kalır.
 - Provider adları, MITRE technique ID ve isimleri, IOC type isimleri,
@@ -927,7 +940,17 @@ class AIAnalyzer:
     Security: the API key is held only in memory and only placed on the
     outgoing ``Authorization`` header at call time. It is never logged,
     never placed in the audit trail, and never returned to API callers.
+
+    Rate limits: an HTTP 429 gets exactly one retry after the server's
+    ``Retry-After`` (capped at :attr:`RATE_LIMIT_MAX_WAIT_SECONDS`), so a
+    short burst does not cost the AI analysis while a request never waits
+    long. Any other error, or a second 429, falls back as before.
     """
+
+    #: Upper bound on the wait before the single 429 retry.
+    RATE_LIMIT_MAX_WAIT_SECONDS: float = 5.0
+    #: Wait when ``Retry-After`` is missing or unusable.
+    RATE_LIMIT_DEFAULT_WAIT_SECONDS: float = 2.0
 
     def __init__(
         self,
@@ -941,6 +964,8 @@ class AIAnalyzer:
         self._temperature: float = float(creds["temperature"])
         self._base_url: Optional[str] = creds["base_url"]  # type: ignore[assignment]
         self._timeout: int = int(creds.get("timeout", 30) or 30)
+        # Injectable for tests; used only for the single 429 retry wait.
+        self._sleep = time.sleep
 
         # Held in memory only — never logged, never serialised.
         self._api_key: str = api_key or str(creds["api_key"])
@@ -978,6 +1003,42 @@ class AIAnalyzer:
     # Groq HTTP transport
     # ------------------------------------------------------------------
 
+    def _post(self, url: str, headers: Dict[str, str], payload: Dict[str, Any]) -> Any:
+        """One HTTP POST; transport failures become :class:`_ModelCallError`."""
+        try:
+            return requests.post(
+                url,
+                headers=headers,
+                json=payload,
+                timeout=(10, self._timeout),
+            )
+        except requests.exceptions.Timeout as exc:
+            raise _ModelCallError(
+                f"Groq request timed out after {self._timeout}s."
+            ) from exc
+        except requests.exceptions.RequestException as exc:
+            # str(exc) can echo the request URL but never the Authorization
+            # header; still, only surface the exception class name.
+            raise _ModelCallError(
+                f"Groq request failed ({type(exc).__name__})."
+            ) from exc
+
+    def _retry_wait(self, headers: Any) -> float:
+        """Seconds to wait before the 429 retry: ``Retry-After`` (delta
+        seconds), capped; a missing or unusable value uses the default."""
+        raw = None
+        try:
+            raw = headers.get("Retry-After") if headers is not None else None
+        except Exception:  # noqa: BLE001 — odd header objects are just "missing"
+            raw = None
+        try:
+            value = float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            value = None
+        if value is None or not math.isfinite(value) or value <= 0:
+            return self.RATE_LIMIT_DEFAULT_WAIT_SECONDS
+        return min(value, self.RATE_LIMIT_MAX_WAIT_SECONDS)
+
     def _chat_completion(self, messages: List[Dict[str, str]]) -> Dict[str, Any]:
         """
         POST a chat-completions request to the Groq API and return the parsed
@@ -1007,23 +1068,12 @@ class AIAnalyzer:
             "max_tokens": self._max_tokens,
         }
 
-        try:
-            resp = requests.post(
-                url,
-                headers=headers,
-                json=payload,
-                timeout=(10, self._timeout),
-            )
-        except requests.exceptions.Timeout as exc:
-            raise _ModelCallError(
-                f"Groq request timed out after {self._timeout}s."
-            ) from exc
-        except requests.exceptions.RequestException as exc:
-            # str(exc) can echo the request URL but never the Authorization
-            # header; still, only surface the exception class name.
-            raise _ModelCallError(
-                f"Groq request failed ({type(exc).__name__})."
-            ) from exc
+        resp = self._post(url, headers, payload)
+        if resp.status_code == 429:
+            wait = self._retry_wait(getattr(resp, "headers", None))
+            log.info("Groq rate limited (HTTP 429); retrying once in %.1fs.", wait)
+            self._sleep(wait)
+            resp = self._post(url, headers, payload)
 
         if resp.status_code != 200:
             # Do NOT include resp.text — a provider error body could echo

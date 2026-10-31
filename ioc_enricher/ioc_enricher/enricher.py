@@ -62,6 +62,10 @@ class IOCEnricher:
         ai_enabled:   Force-enable or force-disable AI analysis.
     """
 
+    #: After a failed AI-only upgrade of a cached result, cache hits for that
+    #: entry skip the AI step for this long (no waiting on a failing service).
+    AI_UPGRADE_RETRY_SECONDS: float = 600.0
+
     def __init__(
         self,
         config: type = Config,
@@ -79,6 +83,10 @@ class IOCEnricher:
 
         # AI layer (optional)
         self._ai = AIAnalyzer(enabled=ai_enabled)
+        # Cache hits without an AI narrative get one AI-only upgrade attempt;
+        # a failed attempt is not repeated for AI_UPGRADE_RETRY_SECONDS.
+        self._clock = time.monotonic
+        self._ai_upgrade_blocked_until: Dict[str, float] = {}
 
         # Aggregator
         self._aggregator = ProviderAggregator(
@@ -146,11 +154,15 @@ class IOCEnricher:
 
         # 3. Cache lookup
         if use_cache:
-            cached = self._cache.get(_cache_key(ioc.value, cache_namespace))
+            cache_key = _cache_key(ioc.value, cache_namespace)
+            cached = self._cache.get(cache_key)
             if cached:
                 result = self._from_cache(cached, ioc.value, ioc.ioc_type)
                 if result is not None:
                     log.info("Cache hit — returning cached result for %s", ref)
+                    if self._upgrade_narrative(result, ioc.value, ioc.ioc_type, cache_key):
+                        self._cache.set(cache_key, result.to_dict())
+                        log.info("Cached result for %s upgraded with an AI analysis", ref)
                     return result
 
         # 4. Query providers
@@ -287,6 +299,39 @@ class IOCEnricher:
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _upgrade_narrative(
+        self, result: EnrichmentResult, ioc_value: str, ioc_type: IOCType, cache_key: str
+    ) -> bool:
+        """
+        Give a cached result without an AI narrative one AI-only attempt on
+        its cached provider data (no provider is queried). Returns ``True``
+        when the result now carries an AI narrative and should be re-cached.
+        """
+        narrative = result.ai_analysis
+        if not self._ai.enabled or (narrative is not None and narrative.ai_provider != "none"):
+            return False
+        now = self._clock()
+        if now < self._ai_upgrade_blocked_until.get(cache_key, 0.0):
+            return False
+        try:
+            serialised = {n: r.to_dict() for n, r in result.provider_results.items()}
+            upgraded = self._ai.analyse(ioc_value, ioc_type, serialised, result.risk_score)
+        except Exception as exc:  # noqa: BLE001 — advisory layer, never fails a hit
+            log.warning("AI upgrade of a cached result raised %s.", type(exc).__name__)
+            upgraded = None
+        if upgraded is None or upgraded.ai_provider == "none":
+            if len(self._ai_upgrade_blocked_until) > 1000:
+                self._ai_upgrade_blocked_until = {
+                    k: v for k, v in self._ai_upgrade_blocked_until.items() if v > now
+                }
+            self._ai_upgrade_blocked_until[cache_key] = now + self.AI_UPGRADE_RETRY_SECONDS
+            if upgraded is not None:
+                result.ai_analysis = upgraded
+            return False
+        self._ai_upgrade_blocked_until.pop(cache_key, None)
+        result.ai_analysis = upgraded
+        return True
 
     def _provider_candidates(self) -> list:
         """(provider id, server key, class) for every known provider."""

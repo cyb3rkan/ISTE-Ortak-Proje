@@ -17,7 +17,7 @@ import copy
 import importlib
 import json
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, List, Optional
 
 import pytest
 import requests
@@ -447,3 +447,109 @@ class TestTerminalReportAttribution:
         text = self._render("none")
         assert "Why malicious:" in text
         assert "AI narrative" not in text
+
+
+# ---------------------------------------------------------------------------
+# Rate limits (HTTP 429): one short, bounded retry
+# ---------------------------------------------------------------------------
+#
+# Groq rate limits (HTTP 429) get one short, bounded retry.
+#
+# Seen live: back-to-back analyses hit Groq's 429 and the AI analysis was
+# silently replaced by the deterministic fallback. One retry after the
+# server's ``Retry-After`` (capped, so a request never waits long) recovers
+# the common burst case; a second 429, or any other error, still falls back
+# — the enrichment never fails because of the AI layer.
+#
+# No network: ``requests.post`` is a fake transport, sleeping is recorded.
+
+
+class _Resp:
+    def __init__(self, status_code: int, body: Any = None, headers: Optional[Dict[str, str]] = None):
+        self.status_code = status_code
+        self._body = body
+        self.headers = headers or {}
+
+    def json(self) -> Any:
+        return self._body
+
+
+def _rate_limited(retry_after: Optional[str] = None) -> _Resp:
+    return _Resp(429, {"error": "rate limited"}, {"Retry-After": retry_after} if retry_after else {})
+
+
+class _Sequence:
+    """Fake ``requests.post`` returning the given responses in order."""
+
+    def __init__(self, responses: List[Any]) -> None:
+        self.responses = list(responses)
+        self.calls = 0
+
+    def __call__(self, url: str, **kwargs: Any) -> Any:
+        self.calls += 1
+        return self.responses.pop(0)
+
+
+@pytest.fixture
+def setup(groq, monkeypatch):
+    import requests
+
+    analyzer, _ = groq
+    sleeps: List[float] = []
+    analyzer._sleep = sleeps.append
+
+    def use(responses: List[Any]) -> _Sequence:
+        seq = _Sequence(responses)
+        monkeypatch.setattr(requests, "post", seq)
+        return seq
+
+    return analyzer, use, sleeps
+
+
+def _ok():
+    return _chat(json.dumps(_valid_reply()))
+
+
+def test_429_then_success_uses_the_ai_reply(setup):
+    analyzer, use, sleeps = setup
+    seq = use([_rate_limited("2"), _ok()])
+    out = _analyse(analyzer)
+    assert out.ai_provider == "groq"
+    assert seq.calls == 2
+    assert sleeps == [2.0]
+
+
+def test_retry_after_is_capped(setup):
+    analyzer, use, sleeps = setup
+    use([_rate_limited("600"), _ok()])
+    _analyse(analyzer)
+    assert sleeps == [analyzer.RATE_LIMIT_MAX_WAIT_SECONDS]
+    assert analyzer.RATE_LIMIT_MAX_WAIT_SECONDS <= 5
+
+
+@pytest.mark.parametrize("header", [None, "soon", "-3"])
+def test_missing_or_bad_retry_after_uses_a_short_default(setup, header):
+    analyzer, use, sleeps = setup
+    use([_rate_limited(header), _ok()])
+    _analyse(analyzer)
+    assert sleeps == [analyzer.RATE_LIMIT_DEFAULT_WAIT_SECONDS]
+    assert 0 < analyzer.RATE_LIMIT_DEFAULT_WAIT_SECONDS <= analyzer.RATE_LIMIT_MAX_WAIT_SECONDS
+
+
+def test_only_one_retry_then_deterministic_fallback(setup):
+    analyzer, use, sleeps = setup
+    seq = use([_rate_limited("1"), _rate_limited("1")])
+    out = _analyse(analyzer)
+    assert out.ai_provider == "none"
+    assert seq.calls == 2
+    assert len(sleeps) == 1
+
+
+@pytest.mark.parametrize("status", [400, 401, 500, 503])
+def test_other_errors_are_not_retried(setup, status):
+    analyzer, use, sleeps = setup
+    seq = use([_Resp(status, {})])
+    out = _analyse(analyzer)
+    assert out.ai_provider == "none"
+    assert seq.calls == 1
+    assert sleeps == []

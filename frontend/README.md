@@ -39,14 +39,13 @@ rewrite `package-lock.json`, which CI and the Docker build install from.
 
 ## Environment
 
-Three **non-secret** variables (anything `VITE_`-prefixed is inlined into the
+Two **non-secret** variables (anything `VITE_`-prefixed is inlined into the
 public bundle):
 
 | Variable             | Values                  | Purpose                         |
 |----------------------|-------------------------|---------------------------------|
 | `VITE_API_BASE_URL`  | URL, or empty           | Backend base URL. Empty = use relative `/api` (Docker/nginx same-origin). |
 | `VITE_AUTH_MODE`     | `disabled` \| `jwt`     | UI auth mode (see below).       |
-| `VITE_PROTOTYPE_MODE` | `true` \| `1` \| empty | Enables the mock multi-user UI prototype under `/demo` (own demo shell and session; no backend calls; independent of `VITE_AUTH_MODE`). Off by default — keep it off for production builds. |
 
 > ⚠️ **Security.** Never put an API key, admin key, or any secret in `.env`,
 > `.env.local`, or this file — the browser never holds an API key. The access

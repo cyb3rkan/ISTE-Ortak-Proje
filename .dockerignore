@@ -51,7 +51,6 @@ coverage.xml
 .idea/
 .vscode/
 docs/
-legacy/
 tests/
 *.md
 !README.md

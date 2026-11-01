@@ -198,7 +198,7 @@ python -m ioc_enricher --status
 Raporlar `ioc_enricher/reports/` altına `ioc_<tür>_<UTC zaman>_<rastgele>.<uzantı>`
 adıyla yazılır (üzerine yazılmaz, otomatik budanmaz). Tüm bayraklar, biçimler
 ve çıkış kodları: [CLI Kullanımı](tr/cli/usage.md). Eski `python main.py`
-çağrısı `legacy/` altındadır ve desteklenmez.
+çağrısı kaldırıldı; `python -m ioc_enricher` kullanın.
 
 ### Örnek Çıktı
 
@@ -254,7 +254,6 @@ ioc-enricher-agent/
 ├── frontend/                  # React + Vite + TypeScript arayüz
 ├── docker/                    # Dockerfile'lar, docker-compose.yml, nginx.conf
 ├── docs/                      # belgeler (en/, tr/ ve rehberler)
-├── legacy/                    # kullanımdan kalkmış prototip (kullanmayın)
 ├── requirements/              # hash'li lock dosyaları (runtime, test, build, tools)
 ├── example_iocs.txt           # örnek IOC listesi (dokümantasyon değerleri)
 ├── requirements.txt           # = requirements/test.txt

@@ -14,12 +14,6 @@
  *
  * Bu ayar yalnızca UI davranışını değiştirir; bir güvenlik kontrolü değildir.
  * Gerçek yetkilendirme backend tarafından zorunlu olarak uygulanır.
- *
- * `VITE_PROTOTYPE_MODE`:
- *   - kapalı (varsayılan) — `/demo` rotaları tanımlanmaz, 404'e düşer.
- *   - "true" veya "1" — çok kullanıcılı arayüz prototipini `/demo` altında
- *     açar. Demo alanı tamamen mock'tur; backend'e istek atmaz ve
- *     `VITE_AUTH_MODE` / gerçek JWT oturumundan bağımsızdır.
  */
 
 const DEFAULT_BASE_URL = "http://127.0.0.1:8000";
@@ -50,11 +44,6 @@ function normalizeAuthMode(raw: string | undefined): AuthMode {
     : "disabled";
 }
 
-function normalizeFlag(raw: string | undefined): boolean {
-  const value = (raw ?? "").trim().toLowerCase();
-  return value === "true" || value === "1";
-}
-
 export const config = {
   apiBaseUrl: normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL),
   apiPrefix: "/api/v1",
@@ -66,7 +55,6 @@ export const config = {
   enrichTimeoutMs: 150_000,
   batchTimeoutMs: 300_000,
   authMode: normalizeAuthMode(import.meta.env.VITE_AUTH_MODE),
-  prototypeMode: normalizeFlag(import.meta.env.VITE_PROTOTYPE_MODE),
 } as const;
 
 export function apiUrl(path: string): string {

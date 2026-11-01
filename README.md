@@ -11,7 +11,7 @@ A cybersecurity tool that aggregates data from multiple threat-intelligence prov
 
 ---
 
-## 📦 Package layout (canonical vs. legacy)
+## 📦 Package layout
 
 The supported, canonical Python package lives under:
 
@@ -45,9 +45,8 @@ result = IOCEnricher().enrich("203.0.113.7")
 print(result.risk_score.score, result.risk_score.level.value)
 ```
 
-> ⚠️ **Legacy notice.** The original prototype that lived under root `src/` and
-> was invoked via `python main.py` is now **deprecated** and has been moved
-> under [`legacy/`](legacy/README.md). Do not import from `src.*` in new code.
+> ⚠️ The original prototype (root `src/`, `python main.py`) has been removed;
+> `ioc_enricher` is the only supported package.
 
 ### Web adapter (framework-free service layer)
 
@@ -124,6 +123,10 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
   `DELETE /cache` (1/min), `/auth/login` (10/min) and `/auth/refresh`
   (30/min). In-memory by default; **Redis-backed when `IOC_WEB_REDIS_URL` is
   set** — required for correct limiting across multiple workers.
+- IOC units protect provider quotas: `/enrich` costs 1, `/enrich/batch` 1 per
+  unique IOC — at most `IOC_WEB_IOC_RATE_LIMIT_PER_MIN` (60) per client per
+  minute and `IOC_WEB_DAILY_IOC_QUOTA` (500) per principal per day. A batch
+  that does not fit is refused whole with 429 before any provider call.
 - Structured JSON access logging — never logs request bodies, credential or
   cookie headers, API keys, tokens, or raw client IPs. The client IP is
   logged as a keyed HMAC pseudonym: with `IOC_WEB_ACCESS_LOG_IP_KEY` set it
@@ -143,6 +146,7 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
 `IOC_WEB_DEBUG`, `IOC_WEB_API_PREFIX`, `IOC_WEB_ENABLE_DOCS`,
 `IOC_WEB_CORS_ALLOWED_ORIGINS`, `IOC_WEB_RATE_LIMIT_ENABLED`,
 `IOC_WEB_RATE_LIMIT_PER_MIN`, `IOC_WEB_BATCH_RATE_LIMIT_PER_MIN`,
+`IOC_WEB_IOC_RATE_LIMIT_PER_MIN`, `IOC_WEB_DAILY_IOC_QUOTA`,
 `IOC_WEB_CLEAR_CACHE_PER_MIN`, `IOC_WEB_LOGIN_RATE_LIMIT_PER_MIN`,
 `IOC_WEB_REFRESH_RATE_LIMIT_PER_MIN`, `IOC_WEB_MAX_BODY_BYTES`,
 `IOC_WEB_BATCH_DEADLINE_SECONDS`, `IOC_WEB_TRUST_PROXY_HEADERS`,
@@ -743,8 +747,8 @@ Reports go to `ioc_enricher/reports/` as `ioc_<type>_<UTC time>_<random>.<ext>`
 (never overwritten, not pruned automatically). All flags, formats and exit
 codes: [CLI Usage](docs/en/cli/usage.md).
 
-> The historic `python main.py` invocation now lives at `legacy/main.py` and
-> is no longer supported.
+> The historic `python main.py` invocation has been removed; use
+> `python -m ioc_enricher`.
 
 ### Python API
 
@@ -827,7 +831,6 @@ ioc-enricher-agent/
 ├── frontend/                  # React + Vite + TypeScript dashboard
 ├── docker/                    # Dockerfiles, docker-compose.yml, nginx.conf
 ├── docs/                      # documentation (en/, tr/ and guides)
-├── legacy/                    # deprecated prototype (do not use)
 ├── requirements/              # hash-pinned locks (runtime, test, build, tools)
 ├── .github/workflows/ci.yml   # CI
 ├── example_iocs.txt           # sample IOC list (documentation values)

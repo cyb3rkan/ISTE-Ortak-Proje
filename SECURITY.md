@@ -215,14 +215,29 @@ in-memory) before issuing a new pair, so a replayed or concurrently reused
 refresh token is rejected with 401. Logout adds the current `jti` to the same
 denylist.
 
+Every token of one login and its rotations shares a **family** id (`fam`
+claim). A refresh token presented a second time means two parties hold the
+chain (stolen or replayed cookie); the server cannot tell which one is
+legitimate, so it revokes the whole family: both holders' refresh **and**
+access tokens stop working and the user signs in again (a new family).
+Logout ends its family the same way, so older access tokens of that session
+die with it.
+
 - **Redis outage:** the claim fails **closed** — `/auth/refresh` returns 503
   and issues nothing. Login does not use the store and keeps working; logout
   still clears the cookies (server-side revoke is best effort).
-- **Without Redis:** guarantees hold within one process only. With several
-  workers the same refresh token could be rotated once per worker, and
-  revocations are lost on restart. Use Redis for multi-worker deployments.
-- Access tokens are not revocable one by one; their 15-minute lifetime bounds
-  exposure. All tokens of an account end together when its credentials
+- **Without Redis:** the denylist is a SQLite file next to the account
+  database (`token_denylist.db`). It survives restarts and the file lock
+  makes the claim atomic for every worker on the same host; an unusable file
+  fails closed like Redis. Use Redis when the backend runs on several hosts.
+  Only with neither Redis nor an account database (API-key-only setups) is
+  it process memory: one process, lost on restart.
+- Logout also revokes the **access token** presented in its `Authorization`
+  header (the browser client always sends it): its `jti` joins the denylist
+  for the token's remaining lifetime, and every access-token check consults
+  the denylist. That check fails **closed** — during a Redis outage access
+  tokens are refused (401), like refresh. Other sessions of the same account
+  are unaffected. All tokens of an account end together when its credentials
   change: each token carries an HMAC fingerprint of the username and
   password hash (keyed with the JWT secret), and protected routes and
   `/auth/refresh` compare it with the configured account. A new password
@@ -270,6 +285,20 @@ fail, so a 429 never reveals whether a password guess was right. In-memory by
 default; Redis-backed when `IOC_WEB_REDIS_URL` is set (required for correct
 limits across workers). On a Redis error the limiter degrades to per-process
 in-memory counters rather than failing open.
+
+Provider quotas are protected by IOC units on top of the request limits:
+`/enrich` costs 1 unit and `/enrich/batch` 1 unit per *unique* IOC, from a
+per-client budget of `IOC_WEB_IOC_RATE_LIMIT_PER_MIN` (default 60/min) and a
+per-principal (signed-in users by account; each API key separately, under a
+SHA-256 prefix of the key — never the key itself) daily quota of `IOC_WEB_DAILY_IOC_QUOTA` (default 500/day, the VirusTotal
+public-API daily quota). A request that does not fit either is refused whole
+with the same 429 problem response and `Retry-After`, before any provider is
+called — a batch is never run partially. Cached results are counted too.
+Without Redis (`IOC_WEB_REDIS_URL`) both counters live in process memory:
+they restart from zero when the backend restarts and each worker counts on
+its own, so the effective daily quota is per worker. Use Redis wherever the
+daily quota must hold.
+`0` disables either limit; both are off when `IOC_WEB_RATE_LIMIT_ENABLED=false`.
 
 Client identity is the direct peer address. `X-Forwarded-For` is honoured
 only when `IOC_WEB_TRUST_PROXY_HEADERS=true` **and** the peer is listed in
@@ -364,10 +393,42 @@ evidence are the only basis of the risk result.
   retention or about legal compliance; set `AI_PROVIDER=disabled` where that
   transfer is not acceptable.
 
+### Administrator two-factor sign-in (TOTP)
+
+`IOC_WEB_REQUIRE_ADMIN_MFA` is **on by default**: every admin route
+(`/admin/*`, the user path of `DELETE /cache`) needs an account with a TOTP
+second factor *and* a session that passed it (the `mfa` claim of the access /
+refresh token, carried over on refresh); otherwise 403 `mfa-required`. The
+enrollment routes (`/me/mfa/*`) stay open so an admin can set it up.
+
+- An account with MFA gets no session from `/auth/login`, only a 5-minute,
+  single-use `mfa_token` (own type and audience — never accepted as a session
+  token). `/auth/login/mfa` takes a TOTP code (RFC 6238: SHA-1, 30 s, 6 digits,
+  ±1 step) or a recovery code.
+- A code is accepted once: its time step must be newer than the last one used
+  (stored per account; for the bootstrap admin in the shared token denylist).
+  Recovery codes (10, ~50 bits each) are single use and stored as HMAC
+  digests. After 5 failures in 15 minutes, or 20 in a day, an account's
+  attempts all fail (an `mfa-throttled` audit record marks the first time).
+  Setting up a second factor requires the current password.
+- Secrets are stored AES-GCM-encrypted with the provider-key encryption key
+  and an account-bound AAD; without that key MFA cannot be set up (503), never
+  stored in clear. The env bootstrap admin uses
+  `IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET` (`python -m
+  ioc_enricher.web.api.security.totp`); without it, it cannot reach admin
+  routes while MFA is required. It has no recovery codes — replace the secret.
+- Every admin change and MFA enable/disable is written to a persistent audit
+  log (`GET /admin/audit`) in the same transaction as the change — never an
+  e-mail, password, code or secret. Deleting an account holds its username for
+  24 h.
+
 ### Production checklist
 
 - Strong, unique `IOC_WEB_JWT_SECRET_KEY` (32+ chars) from a secret manager.
 - Strong admin password; store only the Argon2 hash.
+- Keep `IOC_WEB_REQUIRE_ADMIN_MFA=true`; set
+  `IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET` and
+  `IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY` so administrators can sign in.
 - Serve over HTTPS; set `IOC_WEB_REFRESH_COOKIE_SECURE=true` and
   `IOC_WEB_HSTS_ENABLED=true`.
 - `IOC_WEB_REDIS_URL` set for multi-worker rate limiting + token revocation.
@@ -447,7 +508,7 @@ described in detail in the sections above:
 | Without Redis: rate limits and token revocation are per process and lost on restart | Configuration | Set `IOC_WEB_REDIS_URL` for multi-worker deployments. |
 | Redis outage: refresh fails closed (503); requests that touch Redis get slower while it is down | Accepted (fail-closed by design) | Monitor Redis; users can sign in again once it recovers. |
 | Without HTTPS (non-localhost) or localStorage: cross-tab refresh coordination degrades | Configuration | Serve over HTTPS. |
-| Reports have no per-user ownership; any authenticated principal can read a report by ID | Accepted (single-tenant design) | Report IDs are random UUID4s; revisit before multi-tenant use. |
+| Reports had no per-user ownership; any authenticated principal could read a report by ID | Fixed | A saved report is bound to its creator (`user:<account id>`, `bootstrap:<name>`, or `api_key` shared by all API keys) and anyone else — administrators included — gets 404. Reports saved before this change have no owner and are no longer served over HTTP. |
 | Quoted provider text can still mislead the AI narrative (prompt injection is narrowed, not prevented) | Inherent to LLM use | The narrative is schema-validated, advisory, cannot change the score or clear a required review; set `AI_PROVIDER=disabled` where this is unacceptable. |
 | Weak web API keys are accepted when `IOC_WEB_REQUIRE_STRONG_API_KEYS_IN_PROD=false` | Configuration | Keep the default (`true`); placeholders are refused regardless. Generate keys (e.g. `secrets.token_urlsafe(32)`). |
 | IOCs and derived data leave the system | Inherent to enrichment | Every configured provider receives the IOC; Groq receives it when the AI layer is on. No statement is made about third-party retention or legal compliance; disable providers or the AI layer where policy requires. |

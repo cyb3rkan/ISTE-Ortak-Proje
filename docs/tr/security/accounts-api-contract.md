@@ -78,8 +78,12 @@ Yanıt — **202**:
 { "status": "verification_pending", "email_delivery": "configured" | "not_configured" }
 ```
 - E-posta zaten kayıtlıysa **aynı 202** döner (hesap oluşturulmaz; e-posta
-  yapılandırılmışsa adres sahibine bilgilendirme gönderilir). Böylece e-posta
-  varlığı sızmaz.
+  yapılandırılmışsa adres sahibine bilgilendirme gönderilir — aynı adrese 24 saatte
+  en fazla bir kez, böylece tekrar kayıt denenerek adrese e-posta yağdırılamaz). Böylece e-posta
+  varlığı sızmaz. Bu durumda istenen **kullanıcı adı da** doğrulanmamış bir
+  hesabın tutacağı kadar (24 saat) ayrılır: aynı kullanıcı adıyla başka bir
+  e-postayla tekrar denemek, e-posta kayıtlı olsun olmasın aynı
+  `409 username-taken` yanıtını alır (iki adımlı çıkarım kapalı).
 - `email_delivery: "not_configured"` ise hesap oluşturulur ama **kod
   gönderilmemiştir**; UI "gönderildi" dememeli. Giriş, doğrulama yapılana kadar
   `403 email-not-verified` döner.
@@ -100,6 +104,40 @@ Yanıt — **202**:
 İstek: `{ "username": str, "password": str }` — `username` alanı kullanıcı adı **veya** e-posta kabul eder.
 - **200** mevcut `TokenResponse` (`access_token`, `token_type`, `expires_in`, `user: UserInfo`) + refresh ve CSRF cookie'leri (değişmedi).
 - Hatalar: 401 (genel), 403 `email-not-verified`, 404, 422, 429, 503.
+- **İki aşamalı doğrulamalı hesap:** parola doğruysa **200**
+  `{ "mfa_required": true, "mfa_token": str, "expires_in": 300 }` döner;
+  `access_token` ve cookie **verilmez**. İstemci kodu `/auth/login/mfa`'ya gönderir.
+
+### `POST /auth/login/mfa`
+İstek: `{ "mfa_token": str, "code": "6 haneli" }` veya `{ "mfa_token": str, "recovery_code": str }` (tam olarak biri).
+- **200** `TokenResponse` + cookie'ler; oturum "MFA'dan geçti" olarak işaretlenir
+  (token `mfa` claim'i, refresh'te korunur).
+- **401** `authentication-required` — her hata için tek yanıt (yanlış/kullanılmış kod,
+  süresi dolmuş veya kullanılmış `mfa_token`, parola o arada değişti).
+- Bir kod bir kez geçer (zaman adımı kaydedilir, eskisi de geçmez); ±30 sn tolerans.
+  Kurtarma kodları birer kez. Hesap başına 15 dakikada 5 veya 24 saatte 20 başarısız
+  denemeden sonra doğru kod da reddedilir; 15 dakikalık sınıra ilk ulaşıldığında
+  denetim kaydına `mfa-throttled` yazılır. `mfa_token` 5 dakika geçerli ve tek kullanımlıktır.
+- Hız sınırı: `auth_code` kovası (`IOC_WEB_CODE_RATE_LIMIT_PER_MIN`).
+
+### İki aşamalı doğrulama kurulumu — `/me/mfa`
+Kullanıcı JWT'si gerekir; yönetici MFA zorunluluğu bu rotalara uygulanmaz.
+
+| Uç nokta | İstek | Yanıt |
+|----------|-------|-------|
+| `GET /me/mfa` | — | **200** `{ "enabled", "pending", "recovery_codes_left" }` |
+| `POST /me/mfa/setup` | `{ "password" }` | **200** `{ "secret": base32, "otpauth_uri" }` (bekleyen kurulum; parola istenir, çalınmış bir access token tek başına yetmez) |
+| `POST /me/mfa/activate` | `{ "code" }` | **200** `{ "recovery_codes": [10 kod] }` — bir kez gösterilir |
+| `POST /me/mfa/disable` | `{ "password", "code" \| "recovery_code" }` | **200** `{ "enabled": false }` |
+
+- Secret yalnızca şifreli saklanır (AES-GCM, hesaba bağlı AAD;
+  `IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY`). Anahtar yoksa 503 `mfa-unavailable` —
+  düz metne düşülmez. Kurtarma kodlarının yalnızca HMAC özeti tutulur.
+- Hatalar: 400 `invalid-code`, 403 `invalid-current-password`, 403
+  `stored-account-required` (bootstrap admin), 409 `mfa-state` (zaten etkin /
+  bekleyen kurulum yok / etkin değil), 503 `mfa-unavailable`.
+- Etkinleştirmeden önce açılmış oturum MFA'dan geçmemiş sayılır: yönetici,
+  yönetim sayfaları için yeniden giriş yapmalıdır.
 
 ### `POST /auth/forgot-password`
 İstek: `{ "email": str }`
@@ -111,7 +149,39 @@ Yanıt — **202**:
 - **200** `{ "password_reset": true }`. Hesabın tüm mevcut oturumları geçersiz olur; e-posta doğrulanmış sayılır. Kullanıcı yeniden giriş yapmalıdır.
 - Hatalar: 400 `invalid-code`, 404, 422, 429, 503.
 
-`/auth/refresh`, `/auth/logout`, `/auth/me` davranışı değişmedi.
+### Hesap sahibinin kendi hesabı — `/me`
+
+Tümü geçerli bir access token (`Authorization: Bearer …`) ve **kayıtlı** bir
+hesap ister; env başlangıç yöneticisi 403 `stored-account-required` alır.
+Mevcut parola yanlışsa **403** `invalid-current-password` döner (401 değil:
+istemci bunu oturumun düştüğü sanmamalı). Parola soran uçlar `login` hız
+sınırı kovasını, `/me/email/confirm` kod kovasını kullanır.
+
+| Uç | İstek | Başarı |
+|---|---|---|
+| `POST /me/password` | `{ "current_password": str, "new_password": str }` (parola politikası kayıtla aynı) | **200** `TokenResponse` — diğer tüm oturumlar düşer, bu cihaz yeni token alır (yeni oturum ailesi) |
+| `POST /me/email` | `{ "new_email": str, "current_password": str }` | **202** `{ "status": "accepted" }` — her durumda aynı; adres başka hesaptaysa e-posta gönderilmez. Kod YENİ adrese gider (8 hane, 30 dk) |
+| `POST /me/email/confirm` | `{ "code": "8 haneli rakam" }` | **200** `{ "done": true }` — adres değişir; eski adrese kod içermeyen bilgilendirme gider |
+| `POST /me/sessions/revoke` | — | **200** `{ "done": true }` — bu cihaz dahil tüm oturumlar düşer; cookie'ler temizlenir |
+| `DELETE /me` | `{ "current_password": str }` | **200** `{ "done": true }` — hesap, kodları ve provider key'leri silinir; kullanıcı adı 24 saat rezerve kalır. Yönetici hesabı kendini silemez (403 `admin-protected`) |
+
+Hatalar: 400 `invalid-code` (yalnız confirm), 401, 403 (yukarıdakiler),
+422 `request-validation` (alan sebepleri `errors[]` içinde), 429, 503
+(e-posta gönderimi yapılandırılmamışsa `/me/email`).
+
+`POST /me/email` yeni kod üretemezse (son 60 sn içinde bu hesaba bir kod
+gitmişse ya da günlük kod hakkı dolmuşsa) **429** + `Retry-After` döner;
+202 yalnızca kod gerçekten gönderilmek üzereyse (veya adres başka bir
+hesaptaysa) döner.
+
+Not: e-posta değişikliği kodu, e-posta doğrulama koduyla aynı amaçla
+saklanır ve aynı günlük 10 kod hakkından düşer; bu yüzden `/auth/verify-email` bu kodu tüketebilir. Bu yalnızca
+kullanıcının yeni kod istemesine yol açar, adres değiştirmez.
+
+`/auth/refresh` ve `/auth/me` davranışı değişmedi. `/auth/logout`, refresh
+token'a ek olarak `Authorization: Bearer …` başlığında sunulan access token'ı
+da iptal eder (kalan ömrü boyunca 401); başlık yoksa yalnızca refresh token
+iptal edilir.
 
 ## Kodlar ve süreler
 
@@ -128,8 +198,9 @@ Yanıt — **202**:
 - Hesap **kilitlenmez**: yanlış tahminler, sahibinin aldığı geçerli kodu asla
   engellemez (kimlik doğrulamasız hesap kilitleme saldırısına kapalı).
 - **Hiç doğrulanmamış hesaplar oluşturulduktan 24 saat sonra** yeni doğrulama
-  kodu almaz ve son kodlarının süresi dolunca silinir; kullanıcı adı ve e-posta
-  yeniden kayda açılır. Süre uzatılamaz (başkasının e-postasını işgal etmeyi önler).
+  kodu almaz; bu sınırdan önce gönderilen kodlar da en geç bu sınırda geçersiz
+  olur. Hesap tam olarak 24. saatte silinir; kullanıcı adı ve e-posta yeniden
+  kayda açılır. Süre uzatılamaz (başkasının e-postasını işgal etmeyi önler).
 - `IOC_WEB_SMTP_SECURITY=none` (şifresiz SMTP) debug dışında yalnızca yerel
   adreslere izin verir (`localhost`, `127.0.0.1`, `::1`, `host.docker.internal`).
 
@@ -147,6 +218,15 @@ Yanıt — **202**:
   `IOC_WEB_SMTP_PASSWORD`, `IOC_WEB_SMTP_FROM`, `IOC_WEB_SMTP_SECURITY`
   (`starttls` | `ssl` | `none`), `IOC_WEB_SMTP_TIMEOUT_SECONDS` (10).
   `HOST` ve `FROM` yoksa e-posta `not_configured` sayılır.
+- `IOC_WEB_REQUIRE_ADMIN_MFA` — varsayılan `true`: yönetici rotaları
+  (`/admin/*`, `DELETE /cache` kullanıcı yolu) MFA'dan geçmiş oturum ister;
+  aksi halde 403 `mfa-required`. `false` iken MFA isteğe bağlıdır (açan hesap
+  yine girişte kod girer).
+- `IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET` — env bootstrap admin'in base32 TOTP
+  secret'ı (`python -m ioc_enricher.web.api.security.totp` üretir). Yoksa veya
+  geçersizse (128 bitten kısa) bootstrap admin MFA'sız sayılır; zorunluluk
+  açıkken yönetim rotalarına giremez. Bootstrap admin için kurtarma kodu yoktur:
+  kayıp cihazda secret env'de değiştirilir.
 
 ## Yönetici kullanıcı yönetimi — `/admin/users`
 
@@ -169,8 +249,23 @@ Env tabanlı başlangıç (bootstrap) admin listede yer almaz.
 | `POST /admin/users/{id}/role` | `{ "role": "user" \| "analyst" \| "admin" }` | **200** `AdminUser` (bekleyen talep kapanır) |
 | `POST /admin/users/{id}/role-request` | `{ "decision": "approve" \| "reject" }` | **200** `AdminUser` |
 | `POST /admin/users/{id}/status` | `{ "is_active": bool }` | **200** `AdminUser` |
+| `DELETE /admin/users/{id}` | — | **200** `{ "deleted": true, "id": 7 }` |
+| `GET /admin/audit?limit=50&offset=0` | — | **200** `{ "entries": [...], "total", "limit", "offset" }` (en yeni önce; `limit` 1–200) |
+
+Silme: aynı kurallar (kendi hesabı yok, admin hesaplarını yalnızca bootstrap
+admin siler; kontrol `DELETE` ifadesinin içinde). Kodlar, provider key'leri ve
+MFA kayıtları da silinir; oturumlar sona erer; kullanıcı adı 24 saat ayrılır
+(başkası hemen aynı adla kayıt olup hesabı taklit edemez).
+
+Denetim kaydı satırı: `{ "id", "at", "actor", "actor_account_id" (bootstrap için
+null), "target_id", "action", "detail" }`. `action`: `role` (`user->analyst`),
+`role-request` (`approve: user->analyst` | `reject`), `status`
+(`active->inactive`), `delete` (`username=… role=…`), `mfa-enable`,
+`mfa-disable`. Değişiklikle aynı transaction'da yazılır; reddedilen değişiklik
+yazılmaz. E-posta, parola, kod veya secret içermez.
 
 Hatalar:
+- 403 `mfa-required` — yönetici MFA zorunlu ve oturum MFA'dan geçmedi.
 - 403 `self-action-forbidden` — yönetici kendi hesabını değiştiremez.
 - 403 `admin-protected` — admin hesaplarını değiştirmek ve `admin` rolünü vermek yalnızca bootstrap admin'e açık.
 - 404 `http-404` — kullanıcı bulunamadı. 409 `no-pending-request` — bekleyen talep yok. 422 — geçersiz gövde veya `id`.

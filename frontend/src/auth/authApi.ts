@@ -15,7 +15,7 @@
 
 import { apiUrl } from "@/lib/config";
 import { problemCode } from "./accountApi";
-import type { AuthUser, LoginRequest, TokenResponse } from "./authTypes";
+import type { AuthUser, LoginRequest, MfaProof, TokenResponse } from "./authTypes";
 
 /** Name of the readable CSRF cookie the backend sets on login. */
 const CSRF_COOKIE_NAME = "ioc_csrf_token";
@@ -30,6 +30,31 @@ export class AuthApiError extends Error {
     this.status = status;
     this.code = code;
   }
+}
+
+/**
+ * The password was right but the account has a second factor: `login` did
+ * not sign in. Carries the short-lived token for `POST /auth/login/mfa`
+ * (kept in memory only, like the access token).
+ */
+export class MfaChallenge extends Error {
+  readonly mfaToken: string;
+  readonly expiresIn: number;
+  constructor(mfaToken: string, expiresIn: number) {
+    super("A second factor is required.");
+    this.name = "MfaChallenge";
+    this.mfaToken = mfaToken;
+    this.expiresIn = expiresIn;
+  }
+}
+
+function asMfaChallenge(body: unknown): MfaChallenge | null {
+  if (!body || typeof body !== "object") return null;
+  const rec = body as Record<string, unknown>;
+  if (rec.mfa_required !== true || typeof rec.mfa_token !== "string" || !rec.mfa_token) {
+    return null;
+  }
+  return new MfaChallenge(rec.mfa_token, typeof rec.expires_in === "number" ? rec.expires_in : 300);
 }
 
 /** Read the (non-httpOnly) CSRF cookie. Returns null when absent. */
@@ -76,7 +101,10 @@ async function parseJsonOrThrow(
   return (await response.json()) as TokenResponse;
 }
 
-/** POST /auth/login — returns the access token; sets cookies as a side effect. */
+/**
+ * POST /auth/login — returns the access token; sets cookies as a side effect.
+ * Throws `MfaChallenge` when the account needs a second factor.
+ */
 export async function loginRequest(
   credentials: LoginRequest,
 ): Promise<TokenResponse> {
@@ -89,7 +117,24 @@ export async function loginRequest(
     },
     body: JSON.stringify(credentials),
   });
-  return parseJsonOrThrow(response, "Invalid username or password.");
+  const body = await parseJsonOrThrow(response, "Invalid username or password.");
+  const challenge = asMfaChallenge(body);
+  if (challenge) throw challenge;
+  return body;
+}
+
+/** POST /auth/login/mfa — second step; sets the session cookies on success. */
+export async function mfaLoginRequest(mfaToken: string, proof: MfaProof): Promise<TokenResponse> {
+  const response = await fetch(apiUrl("/auth/login/mfa"), {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ mfa_token: mfaToken, ...proof }),
+  });
+  return parseJsonOrThrow(response, "Doğrulama kodu geçersiz.");
 }
 
 /**
@@ -133,8 +178,11 @@ export async function fetchMe(accessToken: string): Promise<AuthUser> {
   return (await response.json()) as AuthUser;
 }
 
-/** POST /auth/logout — clears cookies + revokes the refresh token. */
-export async function logoutRequest(): Promise<void> {
+/**
+ * POST /auth/logout — clears cookies and revokes the refresh token, plus the
+ * access token when one is given (it would otherwise stay valid until expiry).
+ */
+export async function logoutRequest(accessToken: string | null = null): Promise<void> {
   const csrf = readCsrfToken();
   try {
     await fetch(apiUrl("/auth/logout"), {
@@ -143,6 +191,7 @@ export async function logoutRequest(): Promise<void> {
       headers: {
         Accept: "application/json",
         ...(csrf ? { "X-CSRF-Token": csrf } : {}),
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       },
     });
   } catch {

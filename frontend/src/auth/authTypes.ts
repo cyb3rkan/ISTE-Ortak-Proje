@@ -4,10 +4,6 @@
  * Mirrors the backend `/auth/*` DTOs (see web/api/routers/auth.py).
  */
 
-// NOTE: also imported by the `/demo` prototype; the real app keeps
-// `AuthUser.role` a plain string (backend roles: user, analyst, admin).
-export type UserRole = "admin" | "analyst";
-
 /**
  * `UserInfo` from the backend. `email` / `email_verified` are additive fields
  * (see docs/tr/security/accounts-api-contract.md): present for registered
@@ -47,8 +43,21 @@ export interface AuthState {
   user: AuthUser | null;
 }
 
+/** Second step of a two-factor sign-in: a TOTP code or a recovery code. */
+export type MfaProof = { code: string } | { recovery_code: string };
+
+/** POST /auth/login when the account has a second factor: no session yet. */
+export interface MfaChallengeResponse {
+  mfa_required: true;
+  mfa_token: string;
+  expires_in: number;
+}
+
 export interface AuthContextValue extends AuthState {
+  /** Throws `MfaChallenge` (authApi) when a second factor is needed. */
   login: (credentials: LoginRequest) => Promise<void>;
+  /** Completes a two-factor sign-in started by `login`. */
+  completeMfaLogin?: (mfaToken: string, proof: MfaProof) => Promise<void>;
   logout: () => Promise<void>;
   /** Returns the current in-memory access token, or null. */
   getAccessToken: () => string | null;
@@ -117,4 +126,39 @@ export interface ResetPasswordRequest {
   email: string;
   code: string;
   new_password: string;
+}
+
+// ---------------------------------------------------------------------------
+// Two-factor sign-in and the admin audit log
+// ---------------------------------------------------------------------------
+
+/** GET /me/mfa */
+export interface MfaStatus {
+  enabled: boolean;
+  pending: boolean;
+  recovery_codes_left: number;
+}
+
+/** POST /me/mfa/setup — shown once; never stored by the client. */
+export interface MfaSetup {
+  secret: string;
+  otpauth_uri: string;
+}
+
+/** One row of GET /admin/audit. */
+export interface AuditEntry {
+  id: number;
+  at: string;
+  actor: string;
+  actor_account_id: number | null;
+  target_id: number | null;
+  action: string;
+  detail: string | null;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
 }

@@ -8,7 +8,7 @@
  */
 
 import { ApiError, apiRequest } from "@/lib/api";
-import type { AdminUser, AssignableRole } from "./authTypes";
+import type { AdminUser, AssignableRole, AuditEntry, AuditPage } from "./authTypes";
 
 function isAdminUser(value: unknown): value is AdminUser {
   if (!value || typeof value !== "object") return false;
@@ -42,10 +42,14 @@ export async function listAdminUsers(signal?: AbortSignal): Promise<AdminUser[]>
   return users.map(expectUser);
 }
 
-function userPath(userId: number, action: string): string {
+function checkId(userId: number): void {
   if (!Number.isSafeInteger(userId) || userId < 1) {
     throw new ApiError("Geçersiz kullanıcı kimliği.", 0, null);
   }
+}
+
+function userPath(userId: number, action: string): string {
+  checkId(userId);
   return `/admin/users/${userId}/${action}`;
 }
 
@@ -77,4 +81,45 @@ export async function setUserActive(userId: number, isActive: boolean): Promise<
       body: { is_active: isActive },
     }),
   );
+}
+
+/** DELETE /admin/users/{id} — the username is held for a day afterwards. */
+export async function deleteUser(userId: number): Promise<void> {
+  checkId(userId);
+  await apiRequest<unknown>(`/admin/users/${userId}`, { method: "DELETE" });
+}
+
+function isAuditEntry(value: unknown): value is AuditEntry {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  const nullableNumber = (x: unknown) => x === null || typeof x === "number";
+  return (
+    typeof v.id === "number" &&
+    typeof v.at === "string" &&
+    typeof v.actor === "string" &&
+    nullableNumber(v.actor_account_id) &&
+    nullableNumber(v.target_id) &&
+    typeof v.action === "string" &&
+    (v.detail === null || typeof v.detail === "string")
+  );
+}
+
+/** GET /admin/audit — newest first. */
+export async function listAudit(
+  limit: number,
+  offset: number,
+  signal?: AbortSignal,
+): Promise<AuditPage> {
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  const result = await apiRequest<unknown>(`/admin/audit?${query.toString()}`, { signal });
+  const v = (result ?? {}) as Record<string, unknown>;
+  if (!Array.isArray(v.entries) || !v.entries.every(isAuditEntry) || typeof v.total !== "number") {
+    throw new ApiError("Sunucudan beklenmeyen bir denetim kaydı yanıtı alındı.", 200, null);
+  }
+  return {
+    entries: v.entries as AuditEntry[],
+    total: v.total,
+    limit: typeof v.limit === "number" ? v.limit : limit,
+    offset: typeof v.offset === "number" ? v.offset : offset,
+  };
 }

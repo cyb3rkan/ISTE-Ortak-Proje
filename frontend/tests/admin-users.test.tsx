@@ -160,6 +160,7 @@ describe("AdminUsersPage — yönetim", () => {
 
     responses.push(json(user({ id: 3, username: "plain1", role: "analyst", is_active: false })));
     await userEvent.click(within(row).getByRole("button", { name: "Hesabı pasifleştir" }));
+    await userEvent.click(within(row).getByRole("button", { name: "Evet, pasifleştir" }));
     expect(JSON.parse(String(call(2)[1].body))).toEqual({ is_active: false });
     expect(await within(screen.getByTestId("admin-user-plain1")).findByText("Pasif")).toBeInTheDocument();
   });
@@ -170,8 +171,45 @@ describe("AdminUsersPage — yönetim", () => {
     const row = await screen.findByTestId("admin-user-plain1");
     responses.push(problem("admin-protected", 403, "Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir."));
     await userEvent.click(within(row).getByRole("button", { name: "Hesabı pasifleştir" }));
+    await userEvent.click(within(row).getByRole("button", { name: "Evet, pasifleştir" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("yalnızca başlangıç yöneticisi");
     expect(within(row).getByText("Etkin")).toBeInTheDocument();
+  });
+
+  it("pasifleştirme onay ister; Vazgeç istek göndermez", async () => {
+    responses.push(json({ users: [user({ id: 6, username: "plain1" })] }));
+    renderWith(BOOTSTRAP);
+    const row = await screen.findByTestId("admin-user-plain1");
+    const callsBefore = fetchMock.mock.calls.length;
+    await userEvent.click(within(row).getByRole("button", { name: "Hesabı pasifleştir" }));
+    expect(within(row).getByTestId("admin-deactivate-confirm")).toHaveTextContent("plain1 pasifleştirilsin mi?");
+    await userEvent.click(within(row).getByRole("button", { name: "Vazgeç" }));
+    expect(fetchMock.mock.calls.length).toBe(callsBefore);
+    expect(within(row).getByText("Etkin")).toBeInTheDocument();
+  });
+
+  it("kullanıcı adı/e-posta ile arar ve duruma göre filtreler", async () => {
+    responses.push(json({ users: [
+      user({ id: 7, username: "ayse", email: "ayse@example.com" }),
+      user({ id: 8, username: "mehmet", email: "m.kaya@example.com", is_active: false }),
+      user({ id: 9, username: "zeynep", email: "zeynep@example.com", requested_role: "analyst" }),
+    ] }));
+    renderWith(BOOTSTRAP);
+    await screen.findByTestId("admin-user-ayse");
+
+    await userEvent.type(screen.getByTestId("admin-users-search"), "KAYA");
+    expect(screen.getByTestId("admin-user-mehmet")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-user-ayse")).not.toBeInTheDocument();
+    expect(screen.getByTestId("admin-users-filtered")).toHaveTextContent("1 / 3 hesap");
+
+    await userEvent.clear(screen.getByTestId("admin-users-search"));
+    await userEvent.selectOptions(screen.getByTestId("admin-users-filter"), "pending");
+    expect(screen.getByTestId("admin-user-zeynep")).toBeInTheDocument();
+    expect(screen.queryByTestId("admin-user-mehmet")).not.toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByTestId("admin-users-filter"), "inactive");
+    await userEvent.type(screen.getByTestId("admin-users-search"), "ayse");
+    expect(screen.getByText("Aramaya uyan hesap yok.")).toBeInTheDocument();
   });
 
   it("kendi hesabını ve diğer admin hesaplarını kilitler; Yönetici rolünü yalnızca başlangıç yöneticisine sunar", async () => {

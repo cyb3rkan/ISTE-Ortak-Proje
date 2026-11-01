@@ -12,8 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { config } from "@/lib/config";
-import { fetchMe, loginRequest, logoutRequest } from "./authApi";
-import type { AuthContextValue, AuthUser, LoginRequest } from "./authTypes";
+import { fetchMe, loginRequest, logoutRequest, mfaLoginRequest } from "./authApi";
+import type { AuthContextValue, AuthUser, LoginRequest, MfaProof } from "./authTypes";
 import {
   clearAccessToken,
   getAccessToken,
@@ -85,8 +85,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("authenticated");
   }, []);
 
+  const completeMfaLogin = useCallback(async (mfaToken: string, proof: MfaProof) => {
+    const result = await mfaLoginRequest(mfaToken, proof);
+    setAccessToken(result.access_token);
+    setUser(result.user);
+    setStatus("authenticated");
+  }, []);
+
   const logout = useCallback(async () => {
-    await logoutRequest();
+    await logoutRequest(getAccessToken());
     goAnonymous();
   }, [goAnonymous]);
 
@@ -95,10 +102,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       status,
       user,
       login,
+      completeMfaLogin,
       logout,
       getAccessToken,
     }),
-    [status, user, login, logout],
+    [status, user, login, completeMfaLogin, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

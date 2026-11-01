@@ -220,6 +220,7 @@ describe("RegisterPage", () => {
 
     const notice = await screen.findByTestId("verify-arrival-notice");
     expect(notice).toHaveTextContent("ayse@example.com");
+    expect(notice).toHaveTextContent(/gelen 8 haneli/);
     expect(screen.getByTestId("verify-email")).toHaveValue("ayse@example.com");
     const sent = JSON.parse(String(lastCall(fetchMock, "/auth/register")[1].body));
     expect(sent).not.toHaveProperty("role");

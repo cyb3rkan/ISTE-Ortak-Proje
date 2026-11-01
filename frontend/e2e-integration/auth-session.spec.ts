@@ -47,7 +47,7 @@ test.describe("session lifecycle against the real backend", () => {
     await expect(page.getByRole("button", { name: /Çıkış Yap/ }).first()).toBeVisible();
 
     // The renewed access token works for a protected API call.
-    await page.getByLabel(/Gösterge \(IOC\)/i).fill("evil.example.com");
+    await page.getByLabel(/IOC \(indicator\)/i).fill("evil.example.com");
     await page.getByRole("button", { name: /^Analiz Et$/ }).click();
     await expect(page.getByText("CRITICAL").first()).toBeVisible();
   });

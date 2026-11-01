@@ -67,7 +67,7 @@ test.describe("refresh races", () => {
     }
   });
 
-  test("a stolen, already-consumed token never yields credentials", async ({ page, context, request }) => {
+  test("a stolen, already-consumed token never yields credentials and ends the session", async ({ page, context, request }) => {
     await login(page);
     const stolen = (await cookieValue(context, "ioc_refresh_token"))!;
     const csrf = (await cookieValue(context, "ioc_csrf_token"))!;
@@ -84,8 +84,13 @@ test.describe("refresh races", () => {
     expect(await attack.text()).not.toContain("access_token");
     expect(attack.headers()["set-cookie"] ?? "").not.toContain("ioc_refresh_token=ey");
 
-    // The legitimate user is unaffected.
-    await expect(signedIn(page)).toBeVisible();
+    // A consumed token presented again means two parties hold the chain; the
+    // server cannot tell which is legitimate, so it ends the whole token
+    // family (tests/security/test_refresh_family_revocation.py). The
+    // legitimate session therefore ends too and its user is sent to sign in
+    // again — never left with a session the attacker's chain shares.
+    await page.goto("/providers");
+    await expect(page).toHaveURL(/\/login$/);
   });
 
   test("revocation-store outage (503) fails closed without hanging", async ({ page }) => {

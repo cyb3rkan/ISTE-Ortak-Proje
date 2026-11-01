@@ -167,14 +167,44 @@ describe("ApiKeysPage — key yönetimi", () => {
     expect(screen.getByTestId("api-keys-notice")).toHaveTextContent(label);
   });
 
-  it("key'i siler", async () => {
+  it("key'i onaydan sonra siler", async () => {
     responses.push(json(list(true, { otx: { status: "verified" } })));
     renderWith(STORED);
     const otx = await screen.findByTestId("provider-key-otx");
-    responses.push(json(key("otx")));
     await userEvent.click(within(otx).getByRole("button", { name: "Sil" }));
+    const confirm = within(otx).getByTestId("provider-key-delete-confirm");
+    expect(confirm).toHaveTextContent(/key'i silinsin mi\? Analizlerde sunucunun key'i kullanılır \(varsa\)\./);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    responses.push(json(key("otx")));
+    await userEvent.click(within(confirm).getByRole("button", { name: "Evet, key'i sil" }));
     expect(call(1)[1].method).toBe("DELETE");
     expect(await within(otx).findByText("Key eklenmemiş")).toBeInTheDocument();
+  });
+
+  it("silme onayında Vazgeç istek göndermez", async () => {
+    responses.push(json(list(true, { virustotal: { status: "verified", last4: "cdef" } })));
+    renderWith(STORED);
+    const vt = await screen.findByTestId("provider-key-virustotal");
+    await userEvent.click(within(vt).getByRole("button", { name: "Sil" }));
+    const confirm = within(vt).getByTestId("provider-key-delete-confirm");
+    expect(confirm).toHaveTextContent("VirusTotal key'i silinsin mi?");
+    const cancel = within(confirm).getByRole("button", { name: "Vazgeç" });
+    expect(cancel).toHaveFocus();
+    await userEvent.click(cancel);
+    expect(within(vt).queryByTestId("provider-key-delete-confirm")).not.toBeInTheDocument();
+    expect(within(vt).getByRole("button", { name: "Sil" })).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("silme onayı Esc ile kapanır", async () => {
+    responses.push(json(list(true, { otx: { status: "verified" } })));
+    renderWith(STORED);
+    const otx = await screen.findByTestId("provider-key-otx");
+    await userEvent.click(within(otx).getByRole("button", { name: "Sil" }));
+    await userEvent.keyboard("{Escape}");
+    expect(within(otx).queryByTestId("provider-key-delete-confirm")).not.toBeInTheDocument();
+    expect(within(otx).getByRole("button", { name: "Sil" })).toHaveFocus();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("şifreleme yapılandırılmamışsa kaydetmeyi kapatır", async () => {

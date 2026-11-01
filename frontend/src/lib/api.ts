@@ -277,9 +277,39 @@ export function apiRequest<T>(
   return request<T>(path, opts);
 }
 
+function waitText(seconds: number): string {
+  if (seconds >= 2 * 3600) return `${Math.ceil(seconds / 3600)} saat`;
+  if (seconds >= 120) return `${Math.ceil(seconds / 60)} dakika`;
+  return `${seconds} saniye`;
+}
+
+/** 429: backend metni İngilizce olabilir; kullanıcıya Türkçe ve bekleme süreli mesaj. */
+function rateLimitMessage(err: ApiError): string {
+  const seconds = err.problem?.retry_after_seconds;
+  const daily = /daily/i.test(err.problem?.detail ?? "");
+  const what = daily ? "Günlük IOC analiz kotanız doldu." : "Çok fazla istek gönderildi.";
+  return typeof seconds === "number" && seconds > 0
+    ? `${what} ${waitText(Math.ceil(seconds))} sonra tekrar deneyin.`
+    : `${what} Lütfen biraz bekleyip tekrar deneyin.`;
+}
+
+/** 422 request-validation: genel mesaj yerine alan bazlı sebepler (Pydantic öneki atılır). */
+function validationMessage(err: ApiError): string | null {
+  const reasons = (err.problem?.errors ?? [])
+    .map((e) => (typeof e.msg === "string" ? e.msg.replace(/^Value error,\s*/i, "").trim() : ""))
+    .filter(Boolean);
+  if (reasons.length === 0) return null;
+  return Array.from(new Set(reasons)).join(" · ").slice(0, 500);
+}
+
 /** Herhangi bir throw edilen değeri UI için güvenli ve okunabilir mesaja çevirir. */
 export function describeError(err: unknown): string {
-  if (err instanceof ApiError || err instanceof NetworkError) {
+  if (err instanceof ApiError) {
+    if (err.status === 429) return rateLimitMessage(err);
+    if (err.status === 422) return validationMessage(err) ?? err.message;
+    return err.message;
+  }
+  if (err instanceof NetworkError) {
     return err.message;
   }
 

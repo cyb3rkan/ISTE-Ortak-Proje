@@ -23,6 +23,7 @@ import { AuthProvider } from "@/auth/AuthProvider";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
 import { LoginPage } from "@/pages/LoginPage";
 import { getAccessToken } from "@/auth/tokenStore";
+import { useAuth } from "@/auth/useAuth";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -157,6 +158,40 @@ describe("auth flow", () => {
       ),
     ].join(" ");
     expect(dump).not.toContain("access-token-abc123");
+  });
+
+  it("sends the in-memory access token on logout so the server can revoke it", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(LOGIN_OK, 200)) // /auth/refresh
+      .mockResolvedValueOnce(jsonResponse({ username: "admin", role: "admin" }, 200)) // /auth/me
+      .mockResolvedValueOnce(jsonResponse({ logged_out: true }, 200)); // /auth/logout
+
+    function LogoutButton() {
+      const { logout } = useAuth();
+      return (
+        <button type="button" onClick={() => void logout()}>
+          sign out
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <LogoutButton />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(getAccessToken()).toBe("access-token-abc123"));
+
+    await userEvent.click(screen.getByRole("button", { name: "sign out" }));
+
+    await waitFor(() => expect(getAccessToken()).toBeNull());
+    const logoutCall = fetchMock.mock.calls.find(([url]) =>
+      String(url).endsWith("/auth/logout"),
+    );
+    expect(logoutCall).toBeDefined();
+    const headers = (logoutCall?.[1] as RequestInit).headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer access-token-abc123");
   });
 
   it("hydrates the session from a valid refresh cookie on mount", async () => {

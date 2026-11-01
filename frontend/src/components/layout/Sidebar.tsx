@@ -6,6 +6,9 @@ import { useAuth } from "@/auth/useAuth";
 export const ADMIN_NAV_ITEM = { to: "/admin/users", label: "Kullanıcılar", end: false };
 /** Oturum açmış her kullanıcının kendi provider API key'leri. */
 export const API_KEYS_NAV_ITEM = { to: "/settings/api-keys", label: "API Key'lerim", end: false };
+export const ACCOUNT_NAV_ITEM = { to: "/settings/account", label: "Hesabım", end: false };
+/** İki aşamalı doğrulama (TOTP) kurulumu. */
+export const MFA_NAV_ITEM = { to: "/settings/mfa", label: "Güvenlik", end: false };
 
 const NAV_ITEMS = [
   { to: "/", label: "Kontrol Paneli", end: true },
@@ -20,7 +23,7 @@ export function Sidebar() {
   const signedIn = status === "authenticated" && !!user;
   const items = [
     ...NAV_ITEMS,
-    ...(signedIn ? [API_KEYS_NAV_ITEM] : []),
+    ...(signedIn ? [API_KEYS_NAV_ITEM, ACCOUNT_NAV_ITEM, MFA_NAV_ITEM] : []),
     ...(signedIn && user?.role === "admin" ? [ADMIN_NAV_ITEM] : []),
   ];
   return (

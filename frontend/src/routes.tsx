@@ -3,8 +3,8 @@ import { Outlet, Route, Routes } from "react-router";
 import { AuthProvider } from "@/auth/AuthProvider";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
 import { AppShell } from "@/components/layout/AppShell";
-import { DemoArea } from "@/demo/DemoArea";
-import { config } from "@/lib/config";
+import { AccountSettingsPage } from "@/pages/AccountSettingsPage";
+import { MfaSettingsPage } from "@/pages/MfaSettingsPage";
 import { AdminUsersPage } from "@/pages/AdminUsersPage";
 import { AnalyzePage } from "@/pages/AnalyzePage";
 import { ApiKeysPage } from "@/pages/ApiKeysPage";
@@ -14,6 +14,7 @@ import { DashboardPage } from "@/pages/DashboardPage";
 import { ForgotPasswordPage } from "@/pages/ForgotPasswordPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { NotFoundPage } from "@/pages/NotFoundPage";
+import { ProviderGuidePage } from "@/pages/ProviderGuidePage";
 import { ProvidersPage } from "@/pages/ProvidersPage";
 import { RegisterPage } from "@/pages/RegisterPage";
 import { ReportPage } from "@/pages/ReportPage";
@@ -34,12 +35,8 @@ import { VerifyEmailPage } from "@/pages/VerifyEmailPage";
  * real-app layout route, which mounts `<AuthProvider>` (silent refresh in
  * "jwt" mode) and `<AppShell>` (sidebar, backend health badge).
  *
- * `/demo/*` (mock multi-user UI prototype) is only registered when
- * `VITE_PROTOTYPE_MODE` is enabled; otherwise it falls through to the 404
- * route. It sits OUTSIDE the real-app layout: neither `AuthProvider` nor
- * `AppShell` is mounted for it, so it never triggers `/auth/refresh`, the
- * health check or any other backend request. It has its own demo shell and
- * demo session and is NOT wrapped in `<ProtectedRoute>`.
+ * The former mock `/demo/*` prototype has been removed; `/demo` is an
+ * ordinary unknown path (404).
  */
 function RealAppLayout() {
   return (
@@ -54,9 +51,6 @@ function RealAppLayout() {
 export function AppRoutes() {
   return (
     <Routes>
-      {config.prototypeMode ? (
-        <Route path="/demo/*" element={<DemoArea />} />
-      ) : null}
       <Route element={<RealAppLayout />}>
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
@@ -108,6 +102,30 @@ export function AppRoutes() {
           element={
             <ProtectedRoute>
               <ApiKeysPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/settings/api-keys/guides/:providerId"
+          element={
+            <ProtectedRoute>
+              <ProviderGuidePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/settings/account"
+          element={
+            <ProtectedRoute>
+              <AccountSettingsPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/settings/mfa"
+          element={
+            <ProtectedRoute>
+              <MfaSettingsPage />
             </ProtectedRoute>
           }
         />

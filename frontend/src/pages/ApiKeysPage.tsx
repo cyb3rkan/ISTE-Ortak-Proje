@@ -11,8 +11,9 @@
  *    yalnızca provider'a yapılan gerçek bir kontrolün sonucudur.
  */
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import { Link } from "react-router";
 
 import {
   checkProviderKey,
@@ -26,9 +27,9 @@ import { useAuth } from "@/auth/useAuth";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
-import { DEMO_PROVIDERS } from "@/demo/demoProviders";
 import { describeError } from "@/lib/api";
 import { config } from "@/lib/config";
+import { findProvider } from "@/lib/providerCatalog";
 
 type Tone = "ok" | "warn" | "error" | "neutral";
 
@@ -82,9 +83,33 @@ interface KeyCardProps {
 }
 
 function KeyCard({ item, canStore, onChange }: KeyCardProps) {
-  const info = DEMO_PROVIDERS.find((p) => p.id === item.provider);
+  const info = findProvider(item.provider);
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
+  // Two-step delete: "Sil" arms a confirmation; Esc / Vazgeç disarm it.
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const restoreDeleteFocus = useRef(false);
+
+  useEffect(() => {
+    if (confirmingDelete) {
+      cancelDeleteRef.current?.focus();
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === "Escape") {
+          restoreDeleteFocus.current = true;
+          setConfirmingDelete(false);
+        }
+      };
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }
+    if (restoreDeleteFocus.current) {
+      restoreDeleteFocus.current = false;
+      deleteRef.current?.focus();
+    }
+    return undefined;
+  }, [confirmingDelete]);
   const [error, setError] = useState<string | null>(null);
   const badge = STATUS_BADGE[item.status];
   const hasKey = item.status !== "not_configured";
@@ -136,6 +161,16 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
             <p className="text-xs text-slate-400">{PROVIDER_DESCRIPTIONS[item.provider]}</p>
           ) : null}
           {info ? <p className="text-xs text-slate-500">IOC type: {info.iocTypes}</p> : null}
+          {info ? (
+            <p className="mt-1 flex flex-wrap gap-x-3 text-xs" data-testid="provider-key-links">
+              <Link to={`/settings/api-keys/guides/${info.id}`} className="text-accent hover:underline">
+                Key nasıl alınır?
+              </Link>
+              <a href={info.docsUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+                API dokümantasyonu<span className="sr-only"> (yeni sekmede açılır)</span>
+              </a>
+            </p>
+          ) : null}
         </div>
         <span
           data-testid="provider-key-status"
@@ -200,14 +235,53 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
             >
               Doğrula
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => deleteProviderKey(item.provider), `${item.name}: key silindi.`)}
-              className="min-h-9 rounded-md border border-risk-critical/40 px-3 text-xs text-risk-critical disabled:opacity-50"
-            >
-              Sil
-            </button>
+            {confirmingDelete ? (
+              <div
+                role="group"
+                aria-label={`${item.name} key silme onayı`}
+                data-testid="provider-key-delete-confirm"
+                className="flex w-full flex-wrap items-center gap-2 rounded-md border border-risk-critical/40 bg-risk-critical/5 px-3 py-2"
+              >
+                <p className="text-xs text-slate-200">
+                  {item.name} key'i silinsin mi? Analizlerde sunucunun key'i kullanılır (varsa).
+                </p>
+                <div className="ml-auto flex gap-2">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmingDelete(false);
+                      void run(() => deleteProviderKey(item.provider), `${item.name}: key silindi.`);
+                    }}
+                    className="min-h-9 rounded-md bg-risk-critical/80 px-3 text-xs font-medium text-white disabled:opacity-50"
+                  >
+                    Evet, key'i sil
+                  </button>
+                  <button
+                    ref={cancelDeleteRef}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      restoreDeleteFocus.current = true;
+                      setConfirmingDelete(false);
+                    }}
+                    className="min-h-9 rounded-md border border-surface-border px-3 text-xs text-slate-200"
+                  >
+                    Vazgeç
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                ref={deleteRef}
+                type="button"
+                disabled={busy}
+                onClick={() => setConfirmingDelete(true)}
+                className="min-h-9 rounded-md border border-risk-critical/40 px-3 text-xs text-risk-critical disabled:opacity-50"
+              >
+                Sil
+              </button>
+            )}
           </>
         ) : null}
       </form>

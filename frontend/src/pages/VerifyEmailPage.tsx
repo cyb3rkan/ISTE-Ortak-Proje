@@ -10,7 +10,7 @@
  *  - Başarılı doğrulama oturum açmaz; kullanıcı giriş ekranına yönlendirilir.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation } from "react-router";
 
@@ -22,6 +22,7 @@ import {
   validateEmail,
 } from "@/auth/accountValidation";
 import type { EmailDelivery } from "@/auth/authTypes";
+import { useCountdown } from "@/hooks/useCountdown";
 import {
   AuthCard,
   FormAlert,
@@ -53,7 +54,7 @@ function ArrivalNotice({ notice, email }: { notice: VerifyEmailLocationState["no
   if (notice === "registered") {
     return (
       <FormAlert tone="info" testId="verify-arrival-notice">
-        Kayıt isteğiniz alındı. {email ? <strong>{email}</strong> : "E-posta"} adresine gelen 6
+        Kayıt isteğiniz alındı. {email ? <strong>{email}</strong> : "E-posta"} adresine gelen 8
         haneli doğrulama kodunu girin. Kod birkaç dakika içinde gelmezse yeniden
         isteyebilirsiniz.
       </FormAlert>
@@ -79,6 +80,11 @@ function ArrivalNotice({ notice, email }: { notice: VerifyEmailLocationState["no
   return null;
 }
 
+/** Backend: no new code for the same purpose within 60 s (CODE_RESEND_COOLDOWN_SECONDS). */
+const RESEND_COOLDOWN_SECONDS = 60;
+const RESEND_WAIT_ANNOUNCEMENT = `Yeni kodu ${RESEND_COOLDOWN_SECONDS} saniye sonra isteyebilirsiniz.`;
+const RESEND_READY_ANNOUNCEMENT = "Artık yeni kod isteyebilirsiniz.";
+
 function resendMessage(delivery: EmailDelivery): string {
   return delivery === "configured"
     ? "İsteğiniz alındı. Bu adrese ait doğrulama bekleyen bir hesap varsa yeni bir kod gönderilir. Önceki kodlar geçersiz olur; 60 saniye içinde tekrar istenirse yeni kod üretilmez."
@@ -99,6 +105,21 @@ export function VerifyEmailPage() {
 
   const [resending, setResending] = useState(false);
   const [resendResult, setResendResult] = useState<{ tone: "info" | "warning" | "error"; message: string } | null>(null);
+  // A code was just sent (registration or a resend): the backend issues no
+  // new one for 60 s, so the button waits. Announced only at start and end.
+  const justSent = arrival.notice === "registered";
+  const cooldown = useCountdown(justSent ? RESEND_COOLDOWN_SECONDS : 0);
+  const [resendAnnouncement, setResendAnnouncement] = useState(justSent ? RESEND_WAIT_ANNOUNCEMENT : "");
+  const wasCounting = useRef(justSent);
+
+  useEffect(() => {
+    if (cooldown.remaining > 0) {
+      wasCounting.current = true;
+    } else if (wasCounting.current) {
+      wasCounting.current = false;
+      setResendAnnouncement(RESEND_READY_ANNOUNCEMENT);
+    }
+  }, [cooldown.remaining]);
 
   async function handleVerify(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -135,6 +156,8 @@ export function VerifyEmailPage() {
         tone: result.email_delivery === "configured" ? "info" : "warning",
         message: resendMessage(result.email_delivery),
       });
+      cooldown.start(RESEND_COOLDOWN_SECONDS);
+      setResendAnnouncement(RESEND_WAIT_ANNOUNCEMENT);
     } catch (err) {
       setResendResult({ tone: "error", message: describeAccountError(err) });
     } finally {
@@ -222,13 +245,21 @@ export function VerifyEmailPage() {
         <button
           type="button"
           onClick={() => void handleResend()}
-          disabled={resending}
+          disabled={resending || cooldown.remaining > 0}
           aria-busy={resending || undefined}
           data-testid="verify-resend"
           className="w-full rounded-md border border-surface-border bg-surface px-4 py-2 text-sm text-slate-200 hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {resending ? "Gönderiliyor…" : "Yeni kod gönder"}
         </button>
+        {cooldown.remaining > 0 ? (
+          <p className="text-xs text-slate-400" data-testid="verify-resend-wait">
+            Yeni kodu {cooldown.remaining} sn sonra isteyebilirsiniz.
+          </p>
+        ) : null}
+        <p className="sr-only" aria-live="polite" data-testid="verify-resend-live">
+          {resendAnnouncement}
+        </p>
         {resendResult ? (
           <FormAlert tone={resendResult.tone} testId="verify-resend-result">
             {resendResult.message}

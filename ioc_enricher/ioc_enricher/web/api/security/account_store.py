@@ -700,7 +700,8 @@ class AccountStore:
         return bool(self._run(op, default=False))
 
     def confirm_email_change(
-        self, user_id: int, code_hash: str, *, max_attempts: int
+        self, user_id: int, code_hash: str, *, max_attempts: int,
+        expected_pending: Optional[str] = None,
     ) -> Optional[str]:
         """Consume the code sent to the pending address and switch to it.
         Returns the *old* address on success, ``None`` otherwise (wrong or
@@ -711,6 +712,10 @@ class AccountStore:
                 "SELECT email, pending_email FROM users WHERE id = ?", (user_id,)
             ).fetchone()
             if row is None or not row[1]:
+                return None
+            # The code is bound to the address it was sent to: a pending
+            # address switched since then is not the one being confirmed.
+            if expected_pending is not None and row[1] != expected_pending:
                 return None
             if not self._consume(
                 conn, user_id, PURPOSE_EMAIL_VERIFICATION, code_hash, max_attempts

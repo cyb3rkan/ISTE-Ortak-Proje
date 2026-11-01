@@ -144,6 +144,16 @@ def _check_current(record: AccountRecord, password: str) -> None:
         raise CurrentPasswordInvalidError("Mevcut parola hatalı.")
 
 
+def _email_change_hash(settings: WebSettings, user_id: int, code: str, address: str) -> str:
+    """Digest of an e-mail change code, bound to the address it was sent to:
+    the code proves control of *that* address only (a later switch of the
+    pending address voids it), and it can never pass as a registration
+    verification code although it shares that purpose and allowance."""
+    return _code_hash(
+        _code_key(settings), PURPOSE_EMAIL_VERIFICATION, user_id, f"{code}:email-change:{address}"
+    )
+
+
 def _unavailable(exc: AccountStoreUnavailable) -> AuthUnavailableError:
     return AuthUnavailableError("Hesap işlemleri geçici olarak kullanılamıyor.")
 
@@ -222,7 +232,7 @@ def change_email(
         code = _new_code()
         issued = store.issue_code(
             record.id, PURPOSE_EMAIL_VERIFICATION,
-            _code_hash(_code_key(settings), PURPOSE_EMAIL_VERIFICATION, record.id, code),
+            _email_change_hash(settings, record.id, code, payload.new_email),
             ttl_seconds=settings.email_verification_ttl_minutes * 60,
             cooldown_seconds=CODE_RESEND_COOLDOWN_SECONDS,
         )
@@ -263,11 +273,14 @@ def confirm_email(
     user: AuthenticatedUser = Depends(require_user),
 ) -> DoneResponse:
     store, record = _own_record(request, user)
+    if not record.pending_email:
+        raise InvalidCodeError("Kod geçersiz, süresi dolmuş veya kullanılmış.")
     try:
         old = store.confirm_email_change(
             record.id,
-            _code_hash(_code_key(settings), PURPOSE_EMAIL_VERIFICATION, record.id, payload.code),
+            _email_change_hash(settings, record.id, payload.code, record.pending_email),
             max_attempts=CODE_MAX_ATTEMPTS,
+            expected_pending=record.pending_email,
         )
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc

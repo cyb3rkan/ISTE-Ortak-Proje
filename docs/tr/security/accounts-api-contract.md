@@ -174,9 +174,10 @@ gitmişse ya da günlük kod hakkı dolmuşsa) **429** + `Retry-After` döner;
 202 yalnızca kod gerçekten gönderilmek üzereyse (veya adres başka bir
 hesaptaysa) döner.
 
-Not: e-posta değişikliği kodu, e-posta doğrulama koduyla aynı amaçla
-saklanır ve aynı günlük 10 kod hakkından düşer; bu yüzden `/auth/verify-email` bu kodu tüketebilir. Bu yalnızca
-kullanıcının yeni kod istemesine yol açar, adres değiştirmez.
+Not: e-posta değişikliği kodu, e-posta doğrulama koduyla aynı günlük 10
+kod hakkından düşer. Kodun özeti gönderildiği **adrese bağlıdır**: bekleyen
+adres sonradan değiştirilirse eski kod geçersiz olur (doğrulanmamış bir
+adrese geçiş yapılamaz) ve bu kod `/auth/verify-email` ile kullanılamaz.
 
 `/auth/refresh` ve `/auth/me` davranışı değişmedi. `/auth/logout`, refresh
 token'a ek olarak `Authorization: Bearer …` başlığında sunulan access token'ı

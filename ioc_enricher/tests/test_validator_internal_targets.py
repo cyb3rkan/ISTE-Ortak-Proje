@@ -135,3 +135,27 @@ def test_ipv4_embedded_in_ipv6_is_checked(value: str) -> None:
 def test_embedded_public_addresses_still_validate(value: str) -> None:
     ioc, error = IOCValidator.validate(value)
     assert error is None and ioc is not None
+
+
+@pytest.mark.parametrize("value", [
+    "http://127.0.0.1./",             # trailing dot on an IP host
+    "http://10.0.0.1../admin",        # several trailing dots
+    "http://nas.local./",             # trailing dot on a special-use name
+    "http://127.0.0.1\@example.com/",  # WHATWG: "\" ends the authority
+    "http://example.com\@10.0.0.1/",   # either reading is checked
+    "::7f00:1",                       # IPv4-compatible IPv6 (::/96)
+    "http://[::a00:1]/",
+])
+def test_parser_differentials_do_not_bypass_the_filter(value: str) -> None:
+    ioc, error = IOCValidator.validate(value)
+    assert ioc is None and "internal" in error.lower()
+
+
+@pytest.mark.parametrize("value", [
+    "http://user@example.com/login",   # userinfo is a legitimate IOC shape
+    "http://example.com./",
+    "::808:808",                       # IPv4-compatible form of 8.8.8.8
+])
+def test_parser_differential_fixes_keep_public_values(value: str) -> None:
+    ioc, error = IOCValidator.validate(value)
+    assert error is None and ioc is not None

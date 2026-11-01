@@ -272,3 +272,33 @@ def test_cooldown_answer_does_not_reveal_a_taken_address(env) -> None:
                         json={"new_email": "baska@example.com", "current_password": _PW})
     assert free.status_code == taken.status_code == 429
     assert not [m for m in mailer.sent if m[0] == "baska@example.com"]
+
+
+def test_code_is_bound_to_the_address_it_was_sent_to(env) -> None:
+    # Code goes to A; within the cooldown the pending address is switched to
+    # B (429, no code for B). A's code must not move the account to B, an
+    # address nobody proved they control.
+    client, store, mailer = env
+    rec = _user(store)
+    token = _login(client)
+    assert client.post("/api/v1/me/email", headers=_auth(token),
+                       json={"new_email": "a@example.com", "current_password": _PW}).status_code == 202
+    code_a = _code_for(mailer, "a@example.com")
+    assert client.post("/api/v1/me/email", headers=_auth(token),
+                       json={"new_email": "b@example.com", "current_password": _PW}).status_code == 429
+    r = client.post("/api/v1/me/email/confirm", headers=_auth(token), json={"code": code_a})
+    assert r.status_code == 400
+    assert store.get_by_id(rec.id).email == "ayse@example.com"
+
+
+def test_email_change_code_cannot_be_spent_on_verify_email(env) -> None:
+    client, store, mailer = env
+    rec = _user(store)
+    token = _login(client)
+    client.post("/api/v1/me/email", headers=_auth(token),
+                json={"new_email": "a@example.com", "current_password": _PW})
+    code_a = _code_for(mailer, "a@example.com")
+    client.post("/api/v1/auth/verify-email", json={"email": "ayse@example.com", "code": code_a})
+    r = client.post("/api/v1/me/email/confirm", headers=_auth(token), json={"code": code_a})
+    assert r.status_code == 200
+    assert store.get_by_id(rec.id).email == "a@example.com"

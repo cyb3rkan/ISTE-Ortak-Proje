@@ -15,7 +15,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from ..models.ioc import IOC, IOCType
@@ -226,6 +226,9 @@ def _embedded_ipv4(ip: ipaddress.IPv6Address) -> Optional[ipaddress.IPv4Address]
     """The IPv4 address an IPv6 address carries (mapped, 6to4, NAT64)."""
     if ip.ipv4_mapped is not None:
         return ip.ipv4_mapped
+    # Deprecated IPv4-compatible form ::a.b.c.d (::/96, apart from :: and ::1).
+    if int(ip) >> 32 == 0 and int(ip) > 1:
+        return ipaddress.IPv4Address(int(ip))
     if ip.sixtofour is not None:
         return ip.sixtofour
     if ip in _NAT64:
@@ -281,16 +284,34 @@ def _is_internal_name(host: str) -> bool:
     return any(name == s or name.endswith("." + s) for s in _INTERNAL_SUFFIXES)
 
 
-def _url_host(value: str) -> Optional[str]:
-    try:
-        host = urlsplit(value).hostname
-    except ValueError:
+def _normal_host(host: Optional[str]) -> Optional[str]:
+    if not host:
         return None
-    if host:
-        # http://2130706433/, http://0x7f000001/, http://127.1/ … are all
-        # 127.0.0.1 to a client; check the address they resolve to.
-        return _loose_ipv4(host) or host
-    return host
+    # A trailing dot is the same host ("127.0.0.1." is 127.0.0.1).
+    host = host.rstrip(".")
+    if not host:
+        return None
+    # http://2130706433/, http://0x7f000001/, http://127.1/ … are all
+    # 127.0.0.1 to a client; check the address they resolve to.
+    return _loose_ipv4(host) or host
+
+
+def _url_hosts(value: str) -> List[str]:
+    r"""
+    Every host a client could take *value* to name. urllib (RFC 3986) keeps a
+    backslash inside the authority while browsers (WHATWG) treat it as "/",
+    so ``http://127.0.0.1\@example.com/`` is example.com to one and
+    127.0.0.1 to the other: both readings are checked.
+    """
+    hosts: List[str] = []
+    for candidate in (value, value.replace("\\", "/")):
+        try:
+            host = _normal_host(urlsplit(candidate).hostname)
+        except ValueError:
+            continue
+        if host and host not in hosts:
+            hosts.append(host)
+    return hosts
 
 
 def _is_internal_target(value: str, ioc_type: IOCType) -> bool:
@@ -298,8 +319,7 @@ def _is_internal_target(value: str, ioc_type: IOCType) -> bool:
     if ioc_type in (IOCType.IPV4, IOCType.IPV6):
         return _is_internal_ip(value)
     if ioc_type == IOCType.URL:
-        host = _url_host(value)
-        return bool(host) and (_is_internal_ip(host) or _is_internal_name(host))
+        return any(_is_internal_ip(h) or _is_internal_name(h) for h in _url_hosts(value))
     if ioc_type == IOCType.DOMAIN:
         return _is_internal_name(value)
     if ioc_type == IOCType.EMAIL:

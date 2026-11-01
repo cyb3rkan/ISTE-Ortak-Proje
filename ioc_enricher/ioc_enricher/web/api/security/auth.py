@@ -30,11 +30,15 @@ from typing import Iterable, Optional
 class Principal:
     """The successful result of an auth check."""
 
-    auth_type: str  # "api_key" | "anonymous"
-    scope: str      # "api" | "admin" | "public"
+    auth_type: str  # "user" | "api_key" | "anonymous"
+    scope: str      # "api" | "admin" | "public" | a user role
+    # Stable identity of the caller, used to own resources such as saved
+    # reports: "user:<account id>", "bootstrap:<username>", "api_key" or
+    # "anonymous". Never a secret.
+    subject: Optional[str] = None
 
 
-_ANONYMOUS = Principal(auth_type="anonymous", scope="public")
+_ANONYMOUS = Principal(auth_type="anonymous", scope="public", subject="anonymous")
 
 
 def anonymous() -> Principal:
@@ -132,6 +136,14 @@ class StoredAccountRequiredError(AuthForbiddenError):
     err_type = "stored-account-required"
 
 
+class CurrentPasswordInvalidError(AuthForbiddenError):
+    """Self-service change: the current password given does not match. A 403,
+    not a 401, so the client does not mistake it for an expired session."""
+
+    title = "Mevcut parola hatalı"
+    err_type = "invalid-current-password"
+
+
 class ProviderKeyNotConfiguredError(AuthError):
     """No own API key is stored for this provider."""
 
@@ -146,6 +158,32 @@ class NoPendingRequestError(AuthError):
     status_code = 409
     title = "Çakışma"
     err_type = "no-pending-request"
+
+
+# --- administrator two-factor sign-in ---------------------------------------
+
+class MfaRequiredError(AuthForbiddenError):
+    """Admin MFA is enforced and this session has not passed a second factor
+    (or the account has none). The client sends the user to MFA setup."""
+
+    title = "İki aşamalı doğrulama gerekli"
+    err_type = "mfa-required"
+
+
+class MfaStateError(AuthError):
+    """The MFA change does not fit the account's state (already enabled, no
+    pending setup, not enabled)."""
+
+    status_code = 409
+    title = "Çakışma"
+    err_type = "mfa-state"
+
+
+class MfaUnavailableError(AuthUnavailableError):
+    """MFA secrets cannot be stored: no encryption key is configured. Never
+    falls back to storing a secret in clear."""
+
+    err_type = "mfa-unavailable"
 
 
 # ---------------------------------------------------------------------------

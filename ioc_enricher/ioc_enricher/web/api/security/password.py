@@ -15,9 +15,11 @@ Security notes:
 CLI usage (prints an Argon2 hash, suitable for
 ``IOC_WEB_BOOTSTRAP_ADMIN_PASSWORD_HASH``)::
 
-    python -m ioc_enricher.web.api.security.password "YourStrongPassword"
+    python -m ioc_enricher.web.api.security.password
 
-If no argument is given the password is read interactively (never echoed).
+On a terminal the password is prompted for (never echoed); otherwise it is
+read from the first line of stdin. It is never taken as a command-line
+argument: argv ends up in shell history and process listings.
 """
 from __future__ import annotations
 
@@ -65,14 +67,41 @@ def verify_password(password: str, stored_hash: str) -> bool:
         return False
 
 
+def needs_rehash(stored_hash: str) -> bool:
+    """
+    Return ``True`` iff *stored_hash* was made with parameters other than the
+    current ones (e.g. an older, weaker library default), so it should be
+    replaced after the next successful verification.
+
+    An unparseable hash returns ``False``: it never verifies, so there is
+    nothing to upgrade.
+    """
+    if not stored_hash:
+        return False
+    try:
+        return _hasher.check_needs_rehash(stored_hash)
+    except Exception:  # noqa: BLE001 — malformed hash: nothing to upgrade
+        return False
+
+
 def _cli(argv: list[str]) -> int:
     """Hash-generation helper. Prints only the hash; never the password."""
     if len(argv) > 1:
-        password = argv[1]
-    else:
+        print(
+            "error: do not pass the password as an argument (it would be kept in "
+            "shell history); run without arguments to be prompted, or pipe it "
+            "on stdin",
+            file=sys.stderr,
+        )
+        return 2
+
+    if sys.stdin is not None and sys.stdin.isatty():
         import getpass
 
         password = getpass.getpass("Password to hash: ")
+    else:
+        line = sys.stdin.readline() if sys.stdin is not None else ""
+        password = line.rstrip("\r\n")
 
     if not password:
         print("error: empty password", file=sys.stderr)

@@ -23,6 +23,7 @@ Nothing here logs a password, token, or JWT secret.
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import hmac
 import logging
@@ -33,10 +34,12 @@ from fastapi import Depends, Request
 
 from ...settings import WebSettings
 from ..deps import get_settings
+from . import totp
 from .auth import (
     AuthForbiddenError,
     AuthRequiredError,
     AuthUnavailableError,
+    MfaRequiredError,
     Principal,
     anonymous,
 )
@@ -48,8 +51,10 @@ from .jwt_tokens import (
     decode_token,
 )
 from .account_store import AccountRecord, AccountStore, AccountStoreUnavailable
-from .password import hash_password, verify_password
+from ..middleware.logging import _client_ip_hash
+from .password import hash_password, needs_rehash, verify_password
 from .policies import _extract_header, dev_auth_bypass_active
+from .token_store import family_key
 from .secret_strength import (
     accepted_api_keys,
     api_key_problem,
@@ -86,6 +91,10 @@ class AuthenticatedUser:
     role_request: Optional[str] = None
     # Database id of a stored account; None for the env bootstrap admin.
     account_id: Optional[int] = None
+    # A TOTP second factor is set up (stored account, or the bootstrap
+    # admin's env secret) / this session passed it (token ``mfa`` claim).
+    mfa_enabled: bool = False
+    mfa_authenticated: bool = False
 
 
 class EmailNotVerified(Exception):
@@ -267,8 +276,16 @@ def authenticate_bootstrap_user(
         return None
 
     return AuthenticatedUser(
-        username=expected_username, role=_bootstrap_role(settings)
+        username=expected_username, role=_bootstrap_role(settings),
+        mfa_enabled=bootstrap_mfa_secret(settings) is not None,
     )
+
+
+def bootstrap_mfa_secret(settings: WebSettings) -> Optional[str]:
+    """The bootstrap admin's TOTP secret, or ``None`` when unset or unusable
+    (not base32, or under 128 bits) — never a weak second factor."""
+    secret = settings.bootstrap_admin_totp_secret
+    return secret if secret and totp.is_valid_secret(secret) else None
 
 
 # Verified against when no stored account matches, so a login for an unknown
@@ -292,6 +309,7 @@ def _stored_user(record: AccountRecord) -> AuthenticatedUser:
         email_verified=record.email_verified,
         role_request=record.requested_role,
         account_id=record.id,
+        mfa_enabled=record.mfa_enabled,
     )
 
 
@@ -338,7 +356,21 @@ def authenticate_user(
         return None
     if not record.email_verified:
         raise EmailNotVerified()
+    _upgrade_hash(store, record, password)
     return _stored_user(record)
+
+
+def _upgrade_hash(store: AccountStore, record: AccountRecord, password: str) -> None:
+    """After a correct password: re-hash one made with older Argon2
+    parameters. Best effort — a failure never blocks the login. The new hash
+    changes the credential fingerprint, so the account's other sessions end
+    once (as after a password change)."""
+    if not needs_rehash(record.password_hash):
+        return
+    try:
+        store.upgrade_password_hash(record.id, record.password_hash, hash_password(password))
+    except AccountStoreUnavailable:
+        log.warning("password-rehash-skipped: account store unavailable")
 
 
 def _bootstrap_role(settings: WebSettings) -> str:
@@ -368,7 +400,10 @@ def _resolve_account(
     if expected_username and username == expected_username:
         if not settings.bootstrap_admin_password_hash:
             return None
-        user = AuthenticatedUser(username=expected_username, role=_bootstrap_role(settings))
+        user = AuthenticatedUser(
+            username=expected_username, role=_bootstrap_role(settings),
+            mfa_enabled=bootstrap_mfa_secret(settings) is not None,
+        )
         return user, None
     if store is None or not username or is_reserved_username(settings, username):
         return None
@@ -411,6 +446,10 @@ def stored_credential_fingerprint(record: AccountRecord, secret: str) -> Optiona
         f"ioc-enricher-account-credential:{record.id}:{len(record.username)}:"
         f"{record.username}:{record.password_hash}"
     )
+    # "Sign out everywhere" moves this timestamp: every token issued before
+    # it stops matching. Absent (never used) keeps older tokens valid.
+    if record.sessions_valid_after:
+        message += f":sessions-after:{record.sessions_valid_after}"
     digest = hmac.new(secret.encode("utf-8"), message.encode("utf-8"), hashlib.sha256)
     return digest.hexdigest()[:32]
 
@@ -475,7 +514,7 @@ def _extract_bearer(request: Request) -> Optional[str]:
     return token
 
 
-def _decode_access_from_request(
+def decode_access_from_request(
     request: Request, settings: WebSettings
 ) -> Optional[DecodedToken]:
     """
@@ -518,12 +557,24 @@ def get_current_user(
     """
     if not settings.user_auth_enabled:
         return None
-    decoded = _decode_access_from_request(request, settings)
+    decoded = decode_access_from_request(request, settings)
     if decoded is None:
         return None
+    # A token ended by logout authenticates nothing for the rest of its life.
+    # The denylist fails closed: an unanswerable check counts as revoked.
+    denylist = getattr(request.app.state, "token_denylist", None)
+    if denylist is not None and denylist.is_revoked(decoded.jti):
+        return None
+    # Nor does any token of a family ended by logout or a refresh reuse.
+    if denylist is not None and decoded.family and denylist.is_revoked(family_key(decoded.family)):
+        return None
     # The token must belong to the account as it is now; its role is the
-    # account's current one.
-    return account_for_token(settings, decoded, account_store(request))
+    # account's current one. Whether the session passed a second factor
+    # comes from the token.
+    user = account_for_token(settings, decoded, account_store(request))
+    if user is None:
+        return None
+    return dataclasses.replace(user, mfa_authenticated=decoded.mfa)
 
 
 def account_store(request: Request) -> Optional[AccountStore]:
@@ -550,7 +601,31 @@ def require_admin_user(
     user = require_user(request, settings)
     if user.role != ROLE_ADMIN:
         raise AuthForbiddenError("Administrator privileges are required.")
+    require_admin_mfa(settings, user)
     return user
+
+
+def require_admin_mfa(settings: WebSettings, user: AuthenticatedUser) -> None:
+    """
+    With ``require_admin_mfa`` an admin route needs an account with a second
+    factor *and* a session that passed it: a session from before enrollment
+    (or one whose factor was since removed) must sign in again.
+    """
+    if settings.require_admin_mfa and not (user.mfa_enabled and user.mfa_authenticated):
+        raise MfaRequiredError(
+            "Yönetici işlemleri için iki aşamalı doğrulama gerekli: "
+            "kurun ve yeniden giriş yapın."
+        )
+
+
+def user_subject(user: AuthenticatedUser) -> str:
+    """
+    The stable identity a signed-in user owns resources under: the account's
+    database id (never reused: AUTOINCREMENT), or the bootstrap admin's name.
+    """
+    if user.account_id is not None:
+        return f"user:{user.account_id}"
+    return f"bootstrap:{user.username.casefold()}"
 
 
 # --- combined API-key OR user-JWT policies ---------------------------------
@@ -578,7 +653,7 @@ def require_api_key_or_user(
     if user_active:
         user = get_current_user(request, settings)
         if user is not None:
-            return Principal(auth_type="user", scope=user.role)
+            return Principal(auth_type="user", scope=user.role, subject=user_subject(user))
 
     # Then the API-key path.
     if api_key_active:
@@ -587,7 +662,13 @@ def require_api_key_or_user(
             from .auth import match_api_key
 
             if match_api_key(candidate, accepted_api_keys(settings.api_keys, settings)):
-                return Principal(auth_type="api_key", scope="api")
+                # Every API key is one server-to-server client (keys rotate
+                # without orphaning that client's reports). The daily IOC
+                # quota is per key, under a hash prefix — never the key.
+                request.state.quota_subject = (
+                    "api_key:" + hashlib.sha256(candidate.encode("utf-8")).hexdigest()[:16]
+                )
+                return Principal(auth_type="api_key", scope="api", subject="api_key")
             _log_invalid(request, scope="api")
             raise AuthForbiddenError("Invalid or insufficient API key.")
 
@@ -618,6 +699,7 @@ def require_admin_api_key_or_admin_user(
         user = get_current_user(request, settings)
         if user is not None:
             if user.role == ROLE_ADMIN:
+                require_admin_mfa(settings, user)
                 return Principal(auth_type="user", scope=ROLE_ADMIN)
             _log_invalid(request, scope="admin")
             raise AuthForbiddenError("Administrator privileges are required.")
@@ -644,7 +726,9 @@ def require_admin_api_key_or_admin_user(
 def _log_invalid(request: Request, *, scope: str) -> None:
     """Emit a safe audit line — never includes the candidate credential."""
     rid = getattr(request.state, "request_id", None)
-    client = request.client.host if request.client else "unknown"
+    # The access log's HMAC pseudonym, never the raw address.
+    key = getattr(request.app.state, "ip_hash_key", None)
+    client = _client_ip_hash(request, key.encode("utf-8")) if key else "unknown"
     log.warning(
         "invalid-auth-attempt rid=%s scope=%s client=%s path=%s",
         rid,

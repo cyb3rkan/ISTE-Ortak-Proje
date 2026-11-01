@@ -71,6 +71,25 @@ class ProviderKeyVault:
             raise VaultError("provider key does not decrypt") from exc
         return plaintext.decode("utf-8")
 
+    # TOTP secrets of administrator two-factor sign-in: same key, separate
+    # AAD, so a provider-key ciphertext never decrypts as an MFA secret (or
+    # one account's secret as another's).
+
+    def encrypt_mfa_secret(self, user_id: int, secret: str) -> Tuple[bytes, bytes]:
+        nonce = os.urandom(_NONCE_BYTES)
+        return nonce, self._aead.encrypt(nonce, secret.encode("utf-8"), _mfa_aad(user_id))
+
+    def decrypt_mfa_secret(self, user_id: int, nonce: bytes, ciphertext: bytes) -> str:
+        try:
+            plaintext = self._aead.decrypt(nonce, ciphertext, _mfa_aad(user_id))
+        except (InvalidTag, ValueError) as exc:
+            raise VaultError("MFA secret does not decrypt") from exc
+        return plaintext.decode("utf-8")
+
+
+def _mfa_aad(user_id: int) -> bytes:
+    return f"ioc-enricher-mfa:v1:{user_id}".encode("utf-8")
+
 
 def build_vault(settings: WebSettings) -> Optional[ProviderKeyVault]:
     """The configured vault, or ``None`` (feature off) — never a weak one."""

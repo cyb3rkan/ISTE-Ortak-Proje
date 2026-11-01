@@ -9,6 +9,7 @@ JWT'si ile):
 - ``POST /admin/users/{id}/role``               — rol atar (``user`` | ``analyst`` | ``admin``).
 - ``POST /admin/users/{id}/role-request``       — bekleyen SOC talebini onaylar / reddeder.
 - ``POST /admin/users/{id}/status``             — hesabı etkinleştirir / pasifleştirir.
+- ``DELETE /admin/users/{id}``                   — hesabı siler (kullanıcı adı 24 saat ayrılır).
 
 Yetki kuralları (sunucu tarafında zorlanır):
 
@@ -18,8 +19,9 @@ Yetki kuralları (sunucu tarafında zorlanır):
 - Rol ve durum değişiklikleri mevcut oturumlara hemen yansır: her istek hesabın
   güncel rolünü / durumunu okur.
 
-Her değişiklik bir denetim log satırı üretir (aktör, hedef kimliği, işlem);
-e-posta, parola veya token loglanmaz.
+Her değişiklik, değişiklikle aynı transaction'da kalıcı denetim kaydına
+(``GET /admin/audit``) ve bir log satırına yazılır (aktör, hedef kimliği,
+işlem, kısa ayrıntı); e-posta, parola, kod veya token yazılmaz.
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from ..security.account_store import (
     AccountRecord,
     AccountStore,
     AccountStoreUnavailable,
+    AuditEntry,
 )
 from ..security.auth import (
     AdminProtectedError,
@@ -85,6 +88,11 @@ class RoleRequestDecision(_Strict):
 
 class StatusUpdate(_Strict):
     is_active: bool
+
+
+class Deleted(_Strict):
+    deleted: bool = True
+    id: int
 
 
 def _view(record: AccountRecord) -> AdminUser:
@@ -172,11 +180,22 @@ def _refused(
     raise HTTPException(status_code=409, detail="Hesap bu sırada değişti; yeniden deneyin.")
 
 
+def _entry(actor: AuthenticatedUser, action: str, detail: str) -> AuditEntry:
+    """The persistent audit record of a change (written with the change)."""
+    return AuditEntry(
+        actor=actor.username, actor_account_id=actor.account_id, action=action, detail=detail
+    )
+
+
 def _audit(request: Request, actor: AuthenticatedUser, target: AccountRecord, action: str) -> None:
     log.info(
         "account-admin-change rid=%s actor=%s target_id=%s %s",
         getattr(request.state, "request_id", None), actor.username, target.id, action,
     )
+
+
+def _activity(active: bool) -> str:
+    return "active" if active else "inactive"
 
 
 def _unavailable(exc: AccountStoreUnavailable) -> AuthUnavailableError:
@@ -210,7 +229,10 @@ def set_role(
     try:
         target = _target(store, user_id)
         _guard(settings, actor, target, grants_admin=payload.role == ROLE_ADMIN)
-        updated = store.set_role(target.id, payload.role, **_guards(settings, actor))
+        updated = store.set_role(
+            target.id, payload.role, **_guards(settings, actor),
+            audit=_entry(actor, "role", f"{target.role}->{payload.role}"),
+        )
         if updated is None:
             _refused(store, settings, actor, user_id)
     except AccountStoreUnavailable as exc:
@@ -237,10 +259,16 @@ def decide_role_request(
         if not target.requested_role:
             raise NoPendingRequestError("Bu hesap için bekleyen bir rol talebi yok.")
         if payload.decision == "approve":
-            updated = store.approve_role_request(target.id, **_guards(settings, actor))
+            updated = store.approve_role_request(
+                target.id, **_guards(settings, actor),
+                audit=_entry(
+                    actor, "role-request", f"approve: {target.role}->{target.requested_role}"
+                ),
+            )
         else:
             updated = store.clear_role_request(
-                target.id, require_pending=True, **_guards(settings, actor)
+                target.id, require_pending=True, **_guards(settings, actor),
+                audit=_entry(actor, "role-request", "reject"),
             )
         if updated is None:
             _refused(store, settings, actor, user_id, pending_required=True)
@@ -264,10 +292,43 @@ def set_status(
     try:
         target = _target(store, user_id)
         _guard(settings, actor, target)
-        updated = store.set_active(target.id, payload.is_active, **_guards(settings, actor))
+        updated = store.set_active(
+            target.id, payload.is_active, **_guards(settings, actor),
+            audit=_entry(
+                actor, "status",
+                f"{_activity(target.is_active)}->{_activity(payload.is_active)}",
+            ),
+        )
         if updated is None:
             _refused(store, settings, actor, user_id)
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
     _audit(request, actor, updated, f"active={str(payload.is_active).lower()}")
     return _view(updated)
+
+
+@router.delete("/{user_id}", response_model=Deleted, summary="Hesabı sil")
+def delete_user(
+    request: Request,
+    user_id: int = UserId,
+    actor: AuthenticatedUser = Depends(_admin_actor),
+    settings: WebSettings = Depends(get_settings),
+) -> Deleted:
+    """Delete an account (its codes, provider keys and MFA go with it). The
+    same rules as any other change; the username is held for a day so nobody
+    can take it over at once."""
+    store = _store(request)
+    try:
+        target = _target(store, user_id)
+        _guard(settings, actor, target)
+        deleted = store.delete_user(
+            target.id, **_guards(settings, actor),
+            audit=_entry(actor, "delete", f"username={target.username} role={target.role}"),
+        )
+        if deleted is None:
+            _refused(store, settings, actor, user_id)
+    except AccountStoreUnavailable as exc:
+        raise _unavailable(exc) from exc
+    _audit(request, actor, deleted, "deleted")
+    return Deleted(id=deleted.id)
+

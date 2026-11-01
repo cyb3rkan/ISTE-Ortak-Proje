@@ -56,6 +56,8 @@ def _build(
     with_db: bool = True,
 ) -> Tuple[TestClient, FakeMailer]:
     settings = WebSettings(
+        # Admin MFA has its own tests (test_admin_mfa_api); off here.
+        require_admin_mfa=False,
         user_auth_enabled=True,
         jwt_secret_key=_JWT_SECRET,
         bootstrap_admin_username=_ADMIN_USER,
@@ -168,6 +170,38 @@ def test_register_existing_email_same_response_no_new_account(client_and_mailer)
     assert not re.search(r"\b\d{8}\b", mailer.sent[1][2])
     resp = client.post(f"{_PREFIX}/login", json={"username": "mallory", "password": _PASSWORD})
     assert resp.status_code == 401
+
+
+def test_duplicate_registration_notice_is_sent_once_a_day(client_and_mailer):
+    """Re-registering a known address cannot be used to flood its owner."""
+    client, mailer = client_and_mailer
+    assert _register(client).status_code == 202
+    for n in range(4):
+        resp = _register(client, username=f"probe{n}", email="ayse@example.com")
+        assert resp.status_code == 202
+    notices = [m for m in mailer.sent if m[0] == "ayse@example.com" and "kayıt denemesi" in m[1]]
+    assert len(notices) == 1
+
+
+def test_username_retry_does_not_reveal_whether_an_email_is_registered(client_and_mailer):
+    """
+    The two-step probe: register (fresh username, target e-mail), then retry
+    the username with another e-mail. It answers the same whether or not the
+    target e-mail already had an account.
+    """
+    client, _ = client_and_mailer
+    assert _register(client).status_code == 202          # ayse@example.com is registered
+
+    def probe(username: str, target: str) -> tuple:
+        first = _register(client, username=username, email=target)
+        retry = _register(client, username=username, email=f"{username}-2@example.com")
+        kind = _err(retry) if retry.status_code >= 400 else None
+        return first.status_code, first.json(), retry.status_code, kind
+
+    registered = probe("probe1", "ayse@example.com")
+    unknown = probe("probe2", "nobody@example.com")
+    assert registered == unknown
+    assert registered[2] == 409
 
 
 @pytest.mark.parametrize(

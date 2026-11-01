@@ -48,6 +48,8 @@ def admin_hash() -> str:
 @pytest.fixture()
 def env(tmp_path, admin_hash):
     settings = WebSettings(
+        # Admin MFA has its own tests (test_admin_mfa_api); off here.
+        require_admin_mfa=False,
         user_auth_enabled=True,
         jwt_secret_key=_JWT_SECRET,
         bootstrap_admin_username=_ADMIN_USER,

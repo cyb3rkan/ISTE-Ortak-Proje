@@ -29,6 +29,10 @@ import jwt
 
 ACCESS_TOKEN_TYPE = "access"
 REFRESH_TOKEN_TYPE = "refresh"
+# Password verified, second factor pending: presented only to
+# ``POST /auth/login/mfa``, never accepted as a session token.
+MFA_TOKEN_TYPE = "mfa"
+MFA_TOKEN_TTL = timedelta(minutes=5)
 
 _ISSUER = "ioc-enricher"
 
@@ -38,10 +42,15 @@ _ISSUER = "ioc-enricher"
 # own type, so neither type is accepted where the other is expected.
 ACCESS_TOKEN_AUDIENCE = "ioc-enricher-api"
 REFRESH_TOKEN_AUDIENCE = "ioc-enricher-auth-refresh"
+MFA_TOKEN_AUDIENCE = "ioc-enricher-auth-mfa"
 _AUDIENCE_BY_TYPE = {
     ACCESS_TOKEN_TYPE: ACCESS_TOKEN_AUDIENCE,
     REFRESH_TOKEN_TYPE: REFRESH_TOKEN_AUDIENCE,
+    MFA_TOKEN_TYPE: MFA_TOKEN_AUDIENCE,
 }
+# What a decode that names no type accepts: session tokens only. An MFA
+# token is decoded only where it is asked for by name.
+_SESSION_AUDIENCES = [ACCESS_TOKEN_AUDIENCE, REFRESH_TOKEN_AUDIENCE]
 
 # Shared-secret HMAC algorithms only (see user_auth.resolve_jwt_config).
 ALLOWED_ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})
@@ -69,6 +78,12 @@ class DecodedToken:
     # ``None`` for a token minted without one. Checked against the current
     # account by user_auth, not here.
     credential: Optional[str] = None
+    # Session family (``fam``): shared by every token of one login and its
+    # rotations, so a detected refresh reuse can end them all at once.
+    family: Optional[str] = None
+    # The session passed a second factor (``mfa`` claim) — required for
+    # administrator routes when admin MFA is enforced.
+    mfa: bool = False
 
 
 def _now() -> datetime:
@@ -83,6 +98,8 @@ def create_access_token(
     algorithm: str = "HS256",
     ttl_minutes: int = 15,
     credential: Optional[str] = None,
+    family: Optional[str] = None,
+    mfa: bool = False,
 ) -> tuple[str, str]:
     """
     Mint an access token. Returns ``(token, jti)``.
@@ -97,6 +114,8 @@ def create_access_token(
         token_type=ACCESS_TOKEN_TYPE,
         ttl=timedelta(minutes=max(1, ttl_minutes)),
         credential=credential,
+        family=family,
+        mfa=mfa,
     )
 
 
@@ -108,6 +127,8 @@ def create_refresh_token(
     algorithm: str = "HS256",
     ttl_days: int = 7,
     credential: Optional[str] = None,
+    family: Optional[str] = None,
+    mfa: bool = False,
 ) -> tuple[str, str]:
     """
     Mint a refresh token. Returns ``(token, jti)``.
@@ -122,6 +143,31 @@ def create_refresh_token(
         token_type=REFRESH_TOKEN_TYPE,
         ttl=timedelta(days=max(1, ttl_days)),
         credential=credential,
+        family=family,
+        mfa=mfa,
+    )
+
+
+def create_mfa_token(
+    *,
+    subject: str,
+    role: str,
+    secret: str,
+    algorithm: str = "HS256",
+    credential: Optional[str] = None,
+) -> tuple[str, str]:
+    """
+    Mint the short-lived token that proves the password step of a two-factor
+    sign-in. Returns ``(token, jti)``; the jti makes it single-use.
+    """
+    return _create_token(
+        subject=subject,
+        role=role,
+        secret=secret,
+        algorithm=algorithm,
+        token_type=MFA_TOKEN_TYPE,
+        ttl=MFA_TOKEN_TTL,
+        credential=credential,
     )
 
 
@@ -134,6 +180,8 @@ def _create_token(
     token_type: str,
     ttl: timedelta,
     credential: Optional[str] = None,
+    family: Optional[str] = None,
+    mfa: bool = False,
 ) -> tuple[str, str]:
     if not secret:
         raise TokenError("JWT secret is not configured.")
@@ -156,6 +204,10 @@ def _create_token(
     }
     if credential:
         payload["cfp"] = credential
+    if family:
+        payload["fam"] = family
+    if mfa:
+        payload["mfa"] = True
     token = jwt.encode(payload, secret, algorithm=algorithm)
     # PyJWT >= 2 returns str already; normalise just in case.
     if isinstance(token, bytes):  # pragma: no cover
@@ -182,7 +234,7 @@ def decode_token(
         raise TokenError("Missing token or signing secret.")
     _check_algorithm(algorithm)
     if expected_type is None:
-        audience = list(_AUDIENCE_BY_TYPE.values())
+        audience = list(_SESSION_AUDIENCES)
     elif expected_type in _AUDIENCE_BY_TYPE:
         audience = _AUDIENCE_BY_TYPE[expected_type]
     else:
@@ -220,6 +272,7 @@ def decode_token(
     exp_ts = claims.get("exp")
     expires_at = datetime.fromtimestamp(float(exp_ts), tz=timezone.utc)
     credential = claims.get("cfp")
+    family = claims.get("fam")
 
     return DecodedToken(
         subject=str(subject),
@@ -228,6 +281,8 @@ def decode_token(
         jti=str(jti),
         expires_at=expires_at,
         credential=credential if isinstance(credential, str) else None,
+        family=family if isinstance(family, str) and family else None,
+        mfa=claims.get("mfa") is True,
     )
 
 

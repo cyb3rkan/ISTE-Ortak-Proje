@@ -8,9 +8,11 @@ app isteyen testler singleton'ı yeniden kullanmak yerine kendileri
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import secrets
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import AsyncIterator
 
 from fastapi import FastAPI
@@ -32,11 +34,14 @@ from .middleware import (
 )
 from .routers import (
     accounts,
+    admin_audit,
     admin_users,
     auth,
     cache,
     enrich,
     health,
+    me,
+    mfa,
     provider_keys,
     providers,
     reports,
@@ -78,8 +83,27 @@ def _docs_enabled(settings: WebSettings) -> bool:
     return enabled
 
 
+#: How often never-verified accounts past their TTL are removed.
+ACCOUNT_CLEANUP_INTERVAL_SECONDS = 3600.0
+
+
+async def _account_cleanup_loop(store, *, interval_seconds: float) -> None:
+    """Remove expired never-verified accounts on a schedule (they were only
+    removed when someone else registered). Errors are logged, never fatal."""
+    while True:
+        try:
+            removed = await asyncio.to_thread(store.purge_expired)
+            if removed:
+                log.info("account-cleanup: removed %d never-verified account(s)", removed)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            log.warning("account-cleanup-failed error=%s", type(exc).__name__)
+        await asyncio.sleep(interval_seconds)
+
+
 @asynccontextmanager
-async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Runtime directories are created when the server starts, never on import.
     failed = Config.create_directories()
     if failed:
@@ -88,7 +112,22 @@ async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
             "that use them will fail until this is fixed.",
             ", ".join(failed),
         )
-    yield
+    store = getattr(app.state, "account_store", None)
+    task = (
+        asyncio.create_task(
+            _account_cleanup_loop(store, interval_seconds=ACCOUNT_CLEANUP_INTERVAL_SECONDS)
+        )
+        if store is not None else None
+    )
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 def create_app(settings: WebSettings | None = None) -> FastAPI:
@@ -157,6 +196,26 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         limiter = build_rate_limiter(settings.redis_url)
         limiter.configure("enrich", settings.rate_limit_per_minute)
         limiter.configure("enrich_batch", settings.batch_rate_limit_per_minute)
+        # Provider quotas: every unique IOC costs one unit, per client per
+        # minute and per principal per day (charged by the enrich router).
+        from .middleware.rate_limit import (
+            DAILY_WINDOW_SECONDS,
+            IOC_DAILY_ROUTE_KEY,
+            IOC_UNITS_ROUTE_KEY,
+        )
+        from ..schemas import _MAX_BATCH_SIZE
+
+        limiter.configure(IOC_UNITS_ROUTE_KEY, settings.ioc_rate_limit_per_minute)
+        limiter.configure(
+            IOC_DAILY_ROUTE_KEY, settings.daily_ioc_quota,
+            window_seconds=DAILY_WINDOW_SECONDS,
+        )
+        if 0 < settings.ioc_rate_limit_per_minute < _MAX_BATCH_SIZE:
+            log.warning(
+                "config: IOC_WEB_IOC_RATE_LIMIT_PER_MIN=%d is below the batch "
+                "size limit (%d); larger batches will always be rejected.",
+                settings.ioc_rate_limit_per_minute, _MAX_BATCH_SIZE,
+            )
         limiter.configure("clear_cache", settings.clear_cache_per_minute)
         # Auth endpoints: throttle password guessing (and the Argon2 CPU it
         # costs) and refresh-token hammering, per client identity.
@@ -180,6 +239,8 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     # One client-IP key for the app's access log and uvicorn's: configured,
     # or random for this app instance (see middleware/logging.py).
     ip_hash_key = settings.access_log_ip_key or secrets.token_hex(32)
+    # Same pseudonym in the auth audit lines (security.user_auth._log_invalid).
+    app.state.ip_hash_key = ip_hash_key
     app.add_middleware(RequestLoggingMiddleware, ip_hash_key=ip_hash_key)
     install_uvicorn_access_scrubber(ip_hash_key)
     app.add_middleware(
@@ -199,7 +260,10 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     app.include_router(auth.router, prefix=settings.api_prefix)
     app.include_router(accounts.router, prefix=settings.api_prefix)
     app.include_router(admin_users.router, prefix=settings.api_prefix)
+    app.include_router(admin_audit.router, prefix=settings.api_prefix)
     app.include_router(provider_keys.router, prefix=settings.api_prefix)
+    app.include_router(me.router, prefix=settings.api_prefix)
+    app.include_router(mfa.router, prefix=settings.api_prefix)
     app.include_router(enrich.router, prefix=settings.api_prefix)
     app.include_router(providers.router, prefix=settings.api_prefix)
     app.include_router(cache.router, prefix=settings.api_prefix)
@@ -214,10 +278,17 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     # Stash settings so test code can introspect.
     app.state.settings = settings
 
-    # Refresh-token revocation store. Redis-backed when IOC_WEB_REDIS_URL is
-    # set and the redis package is importable; otherwise a process-local
-    # in-memory denylist (see token_store.build_token_denylist).
-    app.state.token_denylist = build_token_denylist(settings.redis_url)
+    # Token revocation store. Redis-backed when IOC_WEB_REDIS_URL is set and
+    # the redis package is importable; otherwise a SQLite file next to the
+    # account database (survives restarts, shared by local workers); with no
+    # account database, process-local memory (see build_token_denylist).
+    denylist_path = (
+        Path(settings.accounts_db_path).with_name("token_denylist.db")
+        if settings.accounts_db_path else None
+    )
+    app.state.token_denylist = build_token_denylist(
+        settings.redis_url, sqlite_path=denylist_path
+    )
 
     # Registered accounts (SQLite; created on the first registration, schema
     # migrated on open — see account_store). None: bootstrap admin only.

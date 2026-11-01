@@ -59,6 +59,8 @@ def _build(
 ) -> tuple[TestClient, FakeService]:
     fake = FakeService()
     settings = WebSettings(
+        # Admin MFA has its own tests (test_admin_mfa_api); off here.
+        require_admin_mfa=False,
         debug=debug,
         enable_docs=enable_docs,
         user_auth_enabled=user_auth_enabled,

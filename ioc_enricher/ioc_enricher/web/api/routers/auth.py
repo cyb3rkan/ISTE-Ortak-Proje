@@ -6,7 +6,8 @@ Rotalar (tümü ``{api_prefix}/auth`` altında):
 - ``POST /auth/login``   — kullanıcı adı/şifre -> erişim token'ı + yenileme cookie'si
                            + CSRF cookie.
 - ``POST /auth/refresh`` — yenileme cookie'si + CSRF header -> yeni erişim token'ı.
-- ``POST /auth/logout``  — cookie'leri temizler, refresh token jti'sini iptal eder.
+- ``POST /auth/logout``  — cookie'leri temizler; refresh token'ı ve ``Authorization``
+                           başlığında sunulan access token'ı iptal eder.
 - ``GET  /auth/me``      — geçerli kullanıcıyı döner (Bearer erişim token'ı).
 
 Kayıt, e-posta doğrulama ve parola sıfırlama uçları :mod:`.accounts` içindedir.
@@ -28,11 +29,12 @@ secret eksik/zayıf ise rotalar güvenli bir 503 döner.
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional, Union
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ....web.settings import WebSettings
 from ..deps import get_settings
@@ -45,13 +47,17 @@ from ..security.auth import (
 )
 from ..security.csrf import create_csrf_token, verify_csrf
 from ..security.jwt_tokens import (
+    MFA_TOKEN_TTL,
+    MFA_TOKEN_TYPE,
     REFRESH_TOKEN_TYPE,
     TokenError,
     create_access_token,
+    create_mfa_token,
     create_refresh_token,
     decode_token,
 )
-from ..security.token_store import TokenDenylist, TokenStoreUnavailable
+from ..security.mfa import verify_second_factor
+from ..security.token_store import TokenDenylist, TokenStoreUnavailable, family_key
 from ..security.user_auth import (
     AuthConfigError,
     AuthenticatedUser,
@@ -60,6 +66,7 @@ from ..security.user_auth import (
     account_for_token,
     account_store,
     authenticate_user,
+    decode_access_from_request,
     fingerprint_for,
     require_user,
     resolve_jwt_config,
@@ -113,6 +120,33 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserInfo
+
+
+class MfaChallengeResponse(BaseModel):
+    """Password verified; the account has a second factor. No session yet:
+    send ``mfa_token`` with a code to ``POST /auth/login/mfa``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mfa_required: Literal[True] = True
+    mfa_token: str
+    expires_in: int
+
+
+class MfaLoginRequest(BaseModel):
+    """The second step: the ``mfa_token`` and exactly one proof."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mfa_token: str = Field(..., min_length=1, max_length=4096)
+    code: Optional[str] = Field(None, pattern=r"^[0-9]{6}$")
+    recovery_code: Optional[str] = Field(None, min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def _one_proof(self) -> "MfaLoginRequest":
+        if (self.code is None) == (self.recovery_code is None):
+            raise ValueError("send exactly one of code or recovery_code")
+        return self
 
 
 class LogoutResponse(BaseModel):
@@ -211,8 +245,13 @@ def _issue_tokens(
     settings: WebSettings,
     config: JwtConfig,
     user: AuthenticatedUser,
+    family: Optional[str] = None,
+    *,
+    mfa: bool = False,
 ) -> TokenResponse:
     username, role = user.username, user.role
+    # One family per login; rotations carry it on (see /refresh reuse check).
+    family = family or uuid.uuid4().hex
     # Both tokens name the credential they were issued for, so a changed
     # password (or username) ends the session at its next use.
     credential = fingerprint_for(settings, username, config.secret, account_store(request))
@@ -225,6 +264,8 @@ def _issue_tokens(
         algorithm=config.algorithm,
         ttl_minutes=settings.access_token_ttl_minutes,
         credential=credential,
+        family=family,
+        mfa=mfa,
     )
     refresh_token, _ = create_refresh_token(
         subject=username,
@@ -233,6 +274,8 @@ def _issue_tokens(
         algorithm=config.algorithm,
         ttl_days=settings.refresh_token_ttl_days,
         credential=credential,
+        family=family,
+        mfa=mfa,
     )
     csrf_token = create_csrf_token()
     _set_auth_cookies(
@@ -251,15 +294,15 @@ def _issue_tokens(
 # ---------------------------------------------------------------------------
 
 @router.post(
-    "/login", response_model=TokenResponse, response_model_exclude_none=True,
-    summary="Kullanıcı girişi",
+    "/login", response_model=Union[TokenResponse, MfaChallengeResponse],
+    response_model_exclude_none=True, summary="Kullanıcı girişi",
 )
 def login(
     payload: LoginRequest,
     request: Request,
     response: Response,
     settings: WebSettings = Depends(get_settings),
-) -> TokenResponse:
+) -> Union[TokenResponse, MfaChallengeResponse]:
     _ensure_user_auth_enabled(settings)
     config = _ensure_jwt_config(settings)
 
@@ -281,7 +324,69 @@ def login(
         # Tekdüze, genel mesaj — hangi alanın hatalı olduğu asla açığa çıkarılmaz.
         raise AuthRequiredError("Geçersiz kullanıcı adı veya şifre.")
 
+    if user.mfa_enabled:
+        # The password is not enough: no session, no cookie — only a
+        # short-lived proof of this step for /auth/login/mfa.
+        credential = fingerprint_for(settings, user.username, config.secret, account_store(request))
+        if credential is None:
+            raise AuthRequiredError("Geçersiz kullanıcı adı veya şifre.")
+        mfa_token, _ = create_mfa_token(
+            subject=user.username, role=user.role, secret=config.secret,
+            algorithm=config.algorithm, credential=credential,
+        )
+        return MfaChallengeResponse(
+            mfa_token=mfa_token, expires_in=int(MFA_TOKEN_TTL.total_seconds())
+        )
+
     return _issue_tokens(request, response, settings, config, user)
+
+
+_MFA_FAILED = "Doğrulama kodu geçersiz veya süresi dolmuş. Yeniden giriş yapın."
+
+
+@router.post(
+    "/login/mfa", response_model=TokenResponse, response_model_exclude_none=True,
+    summary="İki aşamalı girişi tamamla",
+)
+def login_mfa(
+    payload: MfaLoginRequest,
+    request: Request,
+    response: Response,
+    settings: WebSettings = Depends(get_settings),
+) -> TokenResponse:
+    _ensure_user_auth_enabled(settings)
+    config = _ensure_jwt_config(settings)
+    try:
+        decoded = decode_token(
+            payload.mfa_token, secret=config.secret, algorithm=config.algorithm,
+            expected_type=MFA_TOKEN_TYPE,
+        )
+    except TokenError as exc:
+        raise AuthRequiredError(_MFA_FAILED) from exc
+    # The account as it is now: a password change since the first step (the
+    # credential fingerprint) or a removed second factor voids the token.
+    user = account_for_token(settings, decoded, account_store(request))
+    if user is None or not user.mfa_enabled:
+        raise AuthRequiredError(_MFA_FAILED)
+    try:
+        # Already completed with this token? (checked first, claimed only
+        # after a valid proof, so a typo does not cost the password step).
+        if _denylist(request).is_revoked(decoded.jti):
+            raise AuthRequiredError(_MFA_FAILED)
+        ok = verify_second_factor(
+            settings, request, user, code=payload.code, recovery_code=payload.recovery_code,
+        )
+        if not ok:
+            log.warning("mfa-login-failed rid=%s", getattr(request.state, "request_id", None))
+            raise AuthRequiredError(_MFA_FAILED)
+        remaining = max(1, int((decoded.expires_at - datetime.now(timezone.utc)).total_seconds()))
+        if not _denylist(request).consume(decoded.jti, remaining):
+            raise AuthRequiredError(_MFA_FAILED)
+    except TokenStoreUnavailable as exc:
+        raise AuthUnavailableError("Kimlik doğrulama geçici olarak kullanılamıyor.") from exc
+    except AccountStoreUnavailable as exc:
+        raise AuthUnavailableError("Kimlik doğrulama geçici olarak kullanılamıyor.") from exc
+    return _issue_tokens(request, response, settings, config, user, mfa=True)
 
 
 @router.post(
@@ -337,13 +442,29 @@ def refresh(
             "Kimlik doğrulama geçici olarak kullanılamıyor."
         ) from exc
     if not first_use:
+        # Two parties hold this chain (stolen or replayed cookie) and we
+        # cannot tell which is legitimate: end the whole family, so the
+        # other holder's refresh and access tokens stop working too.
+        if decoded.family:
+            _denylist(request).revoke(
+                family_key(decoded.family), settings.refresh_token_ttl_days * 24 * 3600
+            )
         log.warning(
-            "refresh-token-reuse-rejected rid=%s",
+            "refresh-token-reuse-rejected rid=%s family_revoked=%s",
             getattr(request.state, "request_id", None),
+            bool(decoded.family),
         )
         raise AuthRequiredError("Yenileme token'ı iptal edilmiş.")
 
-    return _issue_tokens(request, response, settings, config, account)
+    # A family ended by a detected reuse (or logout) refreshes nothing. Checked
+    # after the claim, so an unreachable store answers 503 above, not 401.
+    if decoded.family and _denylist(request).is_revoked(family_key(decoded.family)):
+        raise AuthRequiredError("Yenileme token'ı iptal edilmiş.")
+
+    # The session keeps whether it passed a second factor.
+    return _issue_tokens(
+        request, response, settings, config, account, decoded.family, mfa=decoded.mfa
+    )
 
 
 @router.post("/logout", response_model=LogoutResponse, summary="Kullanıcı çıkışı")
@@ -379,9 +500,24 @@ def logout(
             )
             ttl = settings.refresh_token_ttl_days * 24 * 3600
             _denylist(request).revoke(decoded.jti, ttl)
+            # The whole session ends: earlier access tokens of it included.
+            if decoded.family:
+                _denylist(request).revoke(family_key(decoded.family), ttl)
         except TokenError:
             # Already invalid — nothing to revoke. Still clear the cookie.
             pass
+
+    # The access token this session used ends now too, not when it expires.
+    # Only a token the caller presents (and so already holds) is revoked.
+    access = decode_access_from_request(request, settings)
+    if access is not None:
+        remaining = int((access.expires_at - datetime.now(timezone.utc)).total_seconds())
+        if remaining > 0:
+            _denylist(request).revoke(access.jti, remaining + 1)
+        if access.family:
+            _denylist(request).revoke(
+                family_key(access.family), settings.refresh_token_ttl_days * 24 * 3600
+            )
 
     _clear_auth_cookies(response, settings)
     return LogoutResponse(logged_out=True)

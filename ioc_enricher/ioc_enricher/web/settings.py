@@ -18,7 +18,21 @@ Ortam değişkenleri (tümü opsiyoneldir):
   sadece localhost geliştirme kökenleri. **Asla** ``*`` ile yedeklenmez.
 - ``IOC_WEB_RATE_LIMIT_ENABLED``     — varsayılan true.
 - ``IOC_WEB_RATE_LIMIT_PER_MIN``     — varsayılan 30 (tek IOC enrich için).
-- ``IOC_WEB_BATCH_RATE_LIMIT_PER_MIN`` — varsayılan 5.
+- ``IOC_WEB_BATCH_RATE_LIMIT_PER_MIN`` — varsayılan 5 (batch *istek* sayısı).
+- ``IOC_WEB_IOC_RATE_LIMIT_PER_MIN`` — varsayılan 60. İstemci başına dakikalık
+  IOC bütçesi: ``/enrich`` 1, ``/enrich/batch`` benzersiz IOC başına 1 birim
+  harcar (istek limitlerine ek olarak). Bütçeye sığmayan batch, provider'a
+  hiç gitmeden bütünüyle 429 ile reddedilir. 50'den (batch üst sınırı) küçük
+  bir değer tam boy batch'i her zaman reddeder; 0 = kapalı.
+- ``IOC_WEB_DAILY_IOC_QUOTA``        — varsayılan 500. Principal
+  (``Principal.subject``) başına günlük IOC kotası, aynı birimlerle; tüm
+  API-key istemcileri tek bir ``api_key`` principal'ını paylaşır. 500, yaygın
+  ücretsiz provider katmanlarının en dar günlük kotasıdır (ör. VirusTotal
+  public API 500/gün); tek bir hesabın bir günde bunu aşmasını engeller.
+  0 = kapalı (yalnızca kotayı provider tarafında yöneten dağıtımlar için).
+  Pencere 24 saattir (Redis: UTC günü; in-memory: ilk kullanımdan itibaren).
+  Rate limiting kapalıysa (``IOC_WEB_RATE_LIMIT_ENABLED=false``) iki limit de
+  uygulanmaz.
 - ``IOC_WEB_CLEAR_CACHE_PER_MIN``    — varsayılan 1.
 - ``IOC_WEB_MAX_BODY_BYTES``         — varsayılan 262144 (256 KiB).
 - ``IOC_WEB_LOGIN_RATE_LIMIT_PER_MIN``   — varsayılan 10 (``POST /auth/login``, istemci başına).
@@ -122,12 +136,15 @@ OpenAPI şemasında gösterilmez.
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
 from typing import List, Optional
 
 from .. import __version__ as _PKG_VERSION
 from ..utils.config import Config
+
+log = logging.getLogger(__name__)
 
 
 _DEFAULT_CORS_ORIGINS: List[str] = [
@@ -160,6 +177,9 @@ def _env_int(name: str, default: int) -> int:
     try:
         return int(v)
     except ValueError:
+        # Named, never echoed: the value may be a mistyped secret.
+        log.warning("config-invalid: %s is not a valid integer; using the default %s.",
+                    name, default)
         return default
 
 
@@ -221,6 +241,10 @@ class WebSettings:
     rate_limit_enabled: bool = True
     rate_limit_per_minute: int = 30
     batch_rate_limit_per_minute: int = 5
+    # IOC units (one per unique IOC) per client per minute, shared by
+    # /enrich and /enrich/batch; and per principal per day. 0 = no limit.
+    ioc_rate_limit_per_minute: int = 60
+    daily_ioc_quota: int = 500
     clear_cache_per_minute: int = 1
 
     login_rate_limit_per_minute: int = 10
@@ -268,6 +292,22 @@ class WebSettings:
     bootstrap_admin_role: str = "admin"
     require_strong_jwt_secret_in_prod: bool = True
 
+    # ----- Administrator two-factor sign-in (TOTP, RFC 6238) ---------------
+    # On by default: an administrator session must have passed a TOTP
+    # second factor to use any admin route (403 ``mfa-required`` otherwise;
+    # the /me/mfa/* enrollment routes stay open so it can be set up). An
+    # admin account holds every other account, so a stolen password alone
+    # must not be enough. Turning it off makes MFA optional — accounts that
+    # enabled it still need it to sign in. Registered accounts enroll at
+    # /settings/mfa (needs IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY: the secret is
+    # stored encrypted). The env bootstrap admin uses
+    # IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET instead (generate one with
+    # ``python -m ioc_enricher.web.api.security.totp``); without it, it
+    # cannot reach admin routes while this is on.
+    require_admin_mfa: bool = True
+    # Base32 TOTP secret of the env bootstrap admin. A secret: never in repr().
+    bootstrap_admin_totp_secret: Optional[str] = field(default=None, repr=False)
+
     # ----- Phase 5b: Redis (rate limiting + token revocation) -------------
     redis_url: Optional[str] = None
 
@@ -304,6 +344,8 @@ def load_settings() -> WebSettings:
         rate_limit_enabled=_env_bool("IOC_WEB_RATE_LIMIT_ENABLED", True),
         rate_limit_per_minute=_env_int("IOC_WEB_RATE_LIMIT_PER_MIN", 30),
         batch_rate_limit_per_minute=_env_int("IOC_WEB_BATCH_RATE_LIMIT_PER_MIN", 5),
+        ioc_rate_limit_per_minute=_env_int("IOC_WEB_IOC_RATE_LIMIT_PER_MIN", 60),
+        daily_ioc_quota=_env_int("IOC_WEB_DAILY_IOC_QUOTA", 500),
         clear_cache_per_minute=_env_int("IOC_WEB_CLEAR_CACHE_PER_MIN", 1),
         login_rate_limit_per_minute=_env_int("IOC_WEB_LOGIN_RATE_LIMIT_PER_MIN", 10),
         refresh_rate_limit_per_minute=_env_int(
@@ -363,6 +405,8 @@ def load_settings() -> WebSettings:
         require_strong_jwt_secret_in_prod=_env_bool(
             "IOC_WEB_REQUIRE_STRONG_JWT_SECRET_IN_PROD", True
         ),
+        require_admin_mfa=_env_bool("IOC_WEB_REQUIRE_ADMIN_MFA", True),
+        bootstrap_admin_totp_secret=_env_str("IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET"),
         redis_url=_env_str("IOC_WEB_REDIS_URL"),
         registration_enabled=_env_bool("IOC_WEB_REGISTRATION_ENABLED", False),
         accounts_db_path=_env_str("IOC_WEB_ACCOUNTS_DB_PATH")

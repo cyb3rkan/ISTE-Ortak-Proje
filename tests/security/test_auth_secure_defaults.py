@@ -60,7 +60,8 @@ _PROTECTED = [
 
 def _build(**overrides) -> tuple[TestClient, FakeService]:
     fake = FakeService()
-    fake.add_report(_REPORT_ID, {"report_id": _REPORT_ID})
+    # Owned by the dev-bypass caller: these apps have no other principal.
+    fake.add_report(_REPORT_ID, {"report_id": _REPORT_ID}, owner="anonymous")
     app = create_app(WebSettings(rate_limit_enabled=False, **overrides))
     app.dependency_overrides[get_enrichment_service] = lambda: fake
     return TestClient(app, raise_server_exceptions=False), fake

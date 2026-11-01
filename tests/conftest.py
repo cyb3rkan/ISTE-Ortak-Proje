@@ -73,6 +73,9 @@ class FakeService:
         self.enrich_contexts: List[Dict[str, Any]] = []
         self.clear_cache_calls: int = 0
         self._reports: Dict[str, Dict[str, Any]] = {}
+        self._report_owners: Dict[str, Optional[str]] = {}
+        # The ``owner`` each enrich / batch / report call was made for.
+        self.report_owners: List[Optional[str]] = []
         self._raise_validation_for: Optional[str] = None
         self._raise_execution_for: Optional[str] = None
         self._provider_status: ProviderStatusResponse = ProviderStatusResponse(
@@ -90,8 +93,12 @@ class FakeService:
 
     # --- helpers used by tests ----------------------------------------
 
-    def add_report(self, report_id: str, payload: Dict[str, Any]) -> None:
+    def add_report(
+        self, report_id: str, payload: Dict[str, Any], owner: Optional[str] = "api_key"
+    ) -> None:
+        """Store a report owned by *owner* (default: the API-key client)."""
         self._reports[report_id] = payload
+        self._report_owners[report_id] = owner
 
     def raise_validation_for(self, ioc: str) -> None:
         self._raise_validation_for = ioc
@@ -113,7 +120,9 @@ class FakeService:
         request: EnrichRequest,
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
+        owner: Optional[str] = None,
     ) -> EnrichmentDTO:
+        self.report_owners.append(owner)
         self.enrich_contexts.append(
             {"credentials": credentials, "cache_namespace": cache_namespace}
         )
@@ -155,7 +164,9 @@ class FakeService:
         request: BatchEnrichRequest,
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
+        owner: Optional[str] = None,
     ) -> BatchEnrichResponse:
+        self.report_owners.append(owner)
         self.enrich_contexts.append(
             {"credentials": credentials, "cache_namespace": cache_namespace}
         )
@@ -213,5 +224,11 @@ class FakeService:
         self.clear_cache_calls += 1
         return {"cleared": True, "removed_entries": 3}
 
-    def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
+    def get_report(
+        self, report_id: str, owner: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
+        # Same rule as the real service: only the owner sees a report.
+        self.report_owners.append(owner)
+        if self._report_owners.get(report_id) != owner:
+            return None
         return self._reports.get(report_id)

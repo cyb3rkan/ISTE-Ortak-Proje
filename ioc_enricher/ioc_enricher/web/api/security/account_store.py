@@ -69,7 +69,10 @@ REQUESTABLE_ROLES = ("analyst",)
 #: so spamming one flow cannot starve the other.
 MAX_CODES_PER_DAY = 10
 #: A never-verified account is removed after this long, freeing its
-#: username and e-mail (prevents squatting someone else's address).
+#: username and e-mail (prevents squatting someone else's address). Its
+#: verification codes never outlive it, so it ends at exactly this age. A
+#: registration refused for a taken e-mail holds its username just as long
+#: (a reservation), so retrying the username cannot reveal the e-mail.
 UNVERIFIED_ACCOUNT_TTL_SECONDS = 86_400
 _DAY_SECONDS = 86_400
 
@@ -131,10 +134,85 @@ _MIGRATIONS = (
         PRIMARY KEY (user_id, provider)
     );
     """,
+    # v4: usernames held by registrations refused for a taken e-mail.
+    """
+    CREATE TABLE username_reservations (
+        username TEXT PRIMARY KEY COLLATE NOCASE,
+        expires_at INTEGER NOT NULL
+    );
+    """,
+    # v5: self-service — "sign out everywhere" (tokens carry a credential
+    # fingerprint that includes this) and an e-mail change awaiting its code.
+    """
+    ALTER TABLE users ADD COLUMN sessions_valid_after INTEGER;
+    ALTER TABLE users ADD COLUMN pending_email TEXT;
+    """,
+    # v6: administrator security — a persistent audit log of admin changes
+    # (no foreign keys: a record outlives the accounts it names), TOTP
+    # credentials (secret encrypted: nonce + ciphertext only) with one-time
+    # recovery codes (HMAC digests only), and failed second-factor attempts.
+    """
+    CREATE TABLE admin_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        actor TEXT NOT NULL,
+        actor_account_id INTEGER,
+        target_id INTEGER,
+        action TEXT NOT NULL,
+        detail TEXT
+    );
+    CREATE TABLE mfa_credentials (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        nonce BLOB NOT NULL,
+        ciphertext BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        enabled_at INTEGER,
+        last_step INTEGER
+    );
+    CREATE TABLE mfa_recovery_codes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        code_hash TEXT NOT NULL,
+        used_at INTEGER
+    );
+    CREATE INDEX idx_mfa_recovery_user ON mfa_recovery_codes (user_id);
+    CREATE TABLE mfa_failures (
+        subject TEXT NOT NULL,
+        at INTEGER NOT NULL
+    );
+    CREATE INDEX idx_mfa_failures ON mfa_failures (subject, at);
+    """,
+    # v7: when an account was last sent an unsolicited notice of a kind
+    # (e.g. "someone tried to register with your address"), so one cannot be
+    # used to flood the address.
+    """
+    CREATE TABLE account_notices (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL,
+        sent_at INTEGER NOT NULL,
+        PRIMARY KEY (user_id, kind)
+    );
+    """,
 )
 
 #: The schema version this code writes and understands.
 SCHEMA_VERSION = len(_MIGRATIONS)
+
+
+def _statements(script: str) -> list[str]:
+    """Split a migration script into complete SQL statements. A ';' inside a
+    string literal or a trigger body does not end a statement (sqlite3 decides
+    completeness, not a plain split)."""
+    statements, buffer = [], ""
+    for part in script.split(";"):
+        buffer += part + ";"
+        if sqlite3.complete_statement(buffer):
+            if buffer.strip().strip(";").strip():
+                statements.append(buffer.strip())
+            buffer = ""
+    if buffer.strip().strip(";").strip():
+        raise ValueError("migration script ends with an incomplete statement")
+    return statements
 
 
 class AccountStoreUnavailable(RuntimeError):
@@ -162,6 +240,13 @@ class AccountRecord:
     password_hash: str = field(repr=False)
     requested_role: Optional[str] = None
     created_at: int = 0
+    # Self-service (v5): set by "sign out everywhere"; part of the token
+    # credential fingerprint, so bumping it ends every session.
+    sessions_valid_after: Optional[int] = None
+    # An e-mail change waiting for the code sent to the new address.
+    pending_email: Optional[str] = field(default=None, repr=False)
+    # Admin security (v6): a TOTP second factor is enabled for this account.
+    mfa_enabled: bool = False
 
 
 @dataclass(frozen=True)
@@ -177,9 +262,72 @@ class ProviderKeyRecord:
     ciphertext: bytes = field(repr=False)
 
 
+#: Longest audit ``detail`` kept (a short summary such as "user->analyst").
+AUDIT_DETAIL_MAX = 200
+
+
+@dataclass(frozen=True)
+class AuditEntry:
+    """An admin change to record. Never an e-mail, password, code or secret."""
+
+    actor: str
+    actor_account_id: Optional[int]  # None for the env bootstrap admin
+    action: str
+    detail: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class AuditRecord:
+    """A stored audit row."""
+
+    id: int
+    at: int
+    actor: str
+    actor_account_id: Optional[int]
+    target_id: Optional[int]
+    action: str
+    detail: Optional[str]
+
+
+@dataclass(frozen=True)
+class MfaRecord:
+    """An account's TOTP credential: the secret is ciphertext only."""
+
+    created_at: int
+    enabled_at: Optional[int]
+    last_step: Optional[int]
+    nonce: bytes = field(repr=False)
+    ciphertext: bytes = field(repr=False)
+
+    @property
+    def enabled(self) -> bool:
+        return self.enabled_at is not None
+
+
+def _guarded_where(
+    user_id: int,
+    *,
+    protect_admin: bool = False,
+    not_username: Optional[str] = None,
+    require_pending: bool = False,
+) -> tuple[str, list]:
+    """The ``WHERE`` clause (fixed SQL, bound values) of a guarded change."""
+    where, params = "id = ?", [user_id]
+    if protect_admin:
+        where += " AND role != 'admin'"
+    if not_username is not None:
+        where += " AND username != ?"
+        params.append(not_username)
+    if require_pending:
+        where += " AND requested_role IS NOT NULL"
+    return where, params
+
+
 _USER_COLUMNS = (
     "id, username, email, role, is_active, email_verified_at, password_hash, "
-    "requested_role, created_at"
+    "requested_role, created_at, sessions_valid_after, pending_email, "
+    "EXISTS (SELECT 1 FROM mfa_credentials m WHERE m.user_id = users.id "
+    "AND m.enabled_at IS NOT NULL)"
 )
 
 
@@ -196,6 +344,9 @@ def _record(row: Optional[tuple]) -> Optional[AccountRecord]:
         password_hash=row[6],
         requested_role=row[7],
         created_at=row[8],
+        sessions_valid_after=row[9],
+        pending_email=row[10],
+        mfa_enabled=bool(row[11]),
     )
 
 
@@ -265,9 +416,8 @@ class AccountStore:
                 )
                 raise AccountStoreUnavailable("account database schema is newer")
             for number in range(version, SCHEMA_VERSION):
-                for statement in _MIGRATIONS[number].split(";"):
-                    if statement.strip():
-                        conn.execute(statement)
+                for statement in _statements(_MIGRATIONS[number]):
+                    conn.execute(statement)
                 log.info("account-store: applied schema migration v%s", number + 1)
             # PRAGMA does not take parameters; SCHEMA_VERSION is a constant.
             conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
@@ -319,25 +469,25 @@ class AccountStore:
         if requested_role is not None and requested_role not in REQUESTABLE_ROLES:
             raise ValueError("role cannot be requested")
 
-        def op(conn: sqlite3.Connection) -> AccountRecord:
+        def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
             # Never-verified accounts past their TTL (counted from creation,
             # fixed) give their names back once no code they were sent is
-            # still usable. No verification code is issued after the TTL
-            # (issue_code), so resends cannot keep a squatted account alive.
+            # still usable. No verification code is issued after the TTL, nor
+            # valid beyond it (issue_code), so resends cannot keep a squatted
+            # account alive. Expired username reservations go the same way.
             now = self._now()
-            conn.execute(
-                "DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ? "
-                "AND NOT EXISTS (SELECT 1 FROM account_codes c WHERE c.user_id = users.id "
-                "AND c.consumed_at IS NULL AND c.expires_at > ?)",
-                (now - UNVERIFIED_ACCOUNT_TTL_SECONDS, now),
-            )
+            self._purge(conn, now)
             if conn.execute(
-                "SELECT 1 FROM users WHERE username = ?", (username,)
+                "SELECT 1 FROM users WHERE username = ? UNION ALL "
+                "SELECT 1 FROM username_reservations WHERE username = ?",
+                (username, username),
             ).fetchone():
                 raise UsernameTaken()
             if conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
-                raise EmailTaken()
-            now = self._now()
+                # Hold the username as a new account would hold it, then
+                # report the e-mail (committed, so not raised in here).
+                self._reserve_username(conn, username, now)
+                return None
             cur = conn.execute(
                 "INSERT INTO users (username, email, password_hash, role, "
                 "requested_role, role_requested_at, created_at, updated_at) "
@@ -353,13 +503,44 @@ class AccountStore:
             return _record(row)
 
         try:
-            return self._run(op, create=True)
+            record = self._run(op, create=True)
         except sqlite3.IntegrityError as exc:
             # Lost a race against a concurrent registration.
             message = str(exc).lower()
             if "email" in message:
+                self._run(lambda conn: self._reserve_username(conn, username, self._now()))
                 raise EmailTaken() from exc
             raise UsernameTaken() from exc
+        if record is None:
+            raise EmailTaken()
+        return record
+
+    @staticmethod
+    def _purge(conn: sqlite3.Connection, now: int) -> int:
+        """Delete never-verified accounts past their TTL and expired username
+        reservations; returns the number of accounts removed."""
+        removed = conn.execute(
+            "DELETE FROM users WHERE email_verified_at IS NULL AND created_at < ? "
+            "AND NOT EXISTS (SELECT 1 FROM account_codes c WHERE c.user_id = users.id "
+            "AND c.consumed_at IS NULL AND c.expires_at > ?)",
+            (now - UNVERIFIED_ACCOUNT_TTL_SECONDS, now),
+        ).rowcount
+        conn.execute("DELETE FROM username_reservations WHERE expires_at < ?", (now,))
+        return removed
+
+    def purge_expired(self) -> int:
+        """Scheduled cleanup (see app._account_cleanup_loop). No database
+        file yet: nothing to do, and nothing is created."""
+        return int(self._run(lambda conn: self._purge(conn, self._now()), default=0))
+
+    @staticmethod
+    def _reserve_username(conn: sqlite3.Connection, username: str, now: int) -> None:
+        """Hold *username* for as long as a never-verified account would."""
+        conn.execute(
+            "INSERT OR IGNORE INTO username_reservations (username, expires_at) "
+            "VALUES (?, ?)",
+            (username, now + UNVERIFIED_ACCOUNT_TTL_SECONDS),
+        )
 
     def get_by_username(self, username: str) -> Optional[AccountRecord]:
         return self._run(
@@ -403,6 +584,7 @@ class AccountStore:
         protect_admin: bool = False,
         not_username: Optional[str] = None,
         require_pending: bool = False,
+        audit: Optional["AuditEntry"] = None,
     ) -> Optional[AccountRecord]:
         """
         Apply a fixed ``SET`` clause (never caller-built SQL) to one user.
@@ -411,23 +593,24 @@ class AccountStore:
         cannot be raced by a concurrent change (no read-then-write gap):
         ``protect_admin`` skips admin accounts, ``not_username`` skips the
         acting account, ``require_pending`` needs an open role request.
+        *audit* is recorded in the same transaction, only if a row changed.
         Returns ``None`` when no row matched (missing or guarded).
         """
-        where, guard_params = "id = ?", [user_id]
-        if protect_admin:
-            where += " AND role != 'admin'"
-        if not_username is not None:
-            where += " AND username != ?"
-            guard_params.append(not_username)
-        if require_pending:
-            where += " AND requested_role IS NOT NULL"
+        where, guard_params = _guarded_where(
+            user_id, protect_admin=protect_admin, not_username=not_username,
+            require_pending=require_pending,
+        )
 
         def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
             cur = conn.execute(
                 f"UPDATE users SET {assignments}, updated_at = ? WHERE {where}",
                 (*params, self._now(), *guard_params),
             )
-            return self._fetch(conn, user_id) if cur.rowcount else None
+            if not cur.rowcount:
+                return None
+            if audit is not None:
+                self._write_audit(conn, audit, user_id, self._now())
+            return self._fetch(conn, user_id)
 
         return self._run(op)
 
@@ -459,8 +642,336 @@ class AccountStore:
             user_id, "requested_role = NULL, role_requested_at = NULL", (), **guards
         )
 
+    def upgrade_password_hash(self, user_id: int, current_hash: str, new_hash: str) -> bool:
+        """Replace the hash of the *same* password (stronger parameters). Only
+        when the stored hash is still *current_hash*: a concurrent password
+        change or reset always wins."""
+        return bool(self._run(
+            lambda conn: conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?",
+                (new_hash, user_id, current_hash),
+            ).rowcount,
+            default=0,
+        ))
+
     def set_active(self, user_id: int, active: bool, **guards) -> Optional[AccountRecord]:
         return self._update(user_id, "is_active = ?", (1 if active else 0,), **guards)
+
+    # ------------------------------------------------------------------
+    # Self-service (account owner) — callers verify the current password
+    # ------------------------------------------------------------------
+
+    def change_password(self, user_id: int, current_hash: str, new_hash: str) -> bool:
+        """Replace the password, only if it is still *current_hash* (a
+        concurrent change or reset wins). Outstanding reset codes end too."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            now = self._now()
+            changed = conn.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? "
+                "WHERE id = ? AND password_hash = ?",
+                (new_hash, now, user_id, current_hash),
+            ).rowcount
+            if changed:
+                conn.execute(
+                    "UPDATE account_codes SET consumed_at = ? WHERE user_id = ? "
+                    "AND purpose = ? AND consumed_at IS NULL",
+                    (now, user_id, PURPOSE_PASSWORD_RESET),
+                )
+            return bool(changed)
+
+        return bool(self._run(op, default=False))
+
+    def set_pending_email(self, user_id: int, email: str) -> bool:
+        """Remember *email* as the address waiting for its code. ``False``
+        when another account already uses it (the caller answers the same
+        way either way, so nothing about that account is revealed)."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            if conn.execute(
+                "SELECT 1 FROM users WHERE email = ? AND id != ?", (email, user_id)
+            ).fetchone():
+                return False
+            return bool(conn.execute(
+                "UPDATE users SET pending_email = ?, updated_at = ? WHERE id = ?",
+                (email, self._now(), user_id),
+            ).rowcount)
+
+        return bool(self._run(op, default=False))
+
+    def confirm_email_change(
+        self, user_id: int, code_hash: str, *, max_attempts: int
+    ) -> Optional[str]:
+        """Consume the code sent to the pending address and switch to it.
+        Returns the *old* address on success, ``None`` otherwise (wrong or
+        expired code, nothing pending, or the address was taken meanwhile)."""
+
+        def op(conn: sqlite3.Connection) -> Optional[str]:
+            row = conn.execute(
+                "SELECT email, pending_email FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            if row is None or not row[1]:
+                return None
+            if not self._consume(
+                conn, user_id, PURPOSE_EMAIL_VERIFICATION, code_hash, max_attempts
+            ):
+                return None
+            if conn.execute(
+                "SELECT 1 FROM users WHERE email = ? AND id != ?", (row[1], user_id)
+            ).fetchone():
+                conn.execute("UPDATE users SET pending_email = NULL WHERE id = ?", (user_id,))
+                return None
+            now = self._now()
+            conn.execute(
+                "UPDATE users SET email = pending_email, pending_email = NULL, "
+                "email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? "
+                "WHERE id = ?",
+                (now, now, user_id),
+            )
+            return row[0]
+
+        return self._run(op)
+
+    def revoke_sessions(self, user_id: int) -> bool:
+        """"Sign out everywhere": moves the timestamp that is part of every
+        token's credential fingerprint, so all issued tokens stop matching."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            now = self._now()
+            return bool(conn.execute(
+                "UPDATE users SET sessions_valid_after = "
+                "MAX(?, COALESCE(sessions_valid_after, 0) + 1), updated_at = ? WHERE id = ?",
+                (now, now, user_id),
+            ).rowcount)
+
+        return bool(self._run(op, default=False))
+
+    def delete_own_account(self, user_id: int, current_hash: str) -> bool:
+        """Delete the account (codes and provider keys cascade) if the
+        password is still *current_hash* and it is not an admin. The
+        username stays reserved like a never-verified one's."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            row = conn.execute(
+                "SELECT username FROM users WHERE id = ? AND password_hash = ? "
+                "AND role != 'admin'",
+                (user_id, current_hash),
+            ).fetchone()
+            if row is None:
+                return False
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+            self._reserve_username(conn, row[0], self._now())
+            return True
+
+        return bool(self._run(op, default=False))
+
+    # ------------------------------------------------------------------
+    # Admin: audit / MFA / delete
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _write_audit(
+        conn: sqlite3.Connection, entry: "AuditEntry", target_id: Optional[int], now: int
+    ) -> None:
+        detail = entry.detail[:AUDIT_DETAIL_MAX] if entry.detail else None
+        conn.execute(
+            "INSERT INTO admin_audit (at, actor, actor_account_id, target_id, action, detail) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (now, entry.actor, entry.actor_account_id, target_id, entry.action, detail),
+        )
+
+    def record_audit(self, entry: AuditEntry, target_id: Optional[int]) -> None:
+        """Record *entry* on its own (for changes made outside this store)."""
+        self._run(
+            lambda conn: self._write_audit(conn, entry, target_id, self._now()), create=True
+        )
+
+    def list_audit(self, *, limit: int = 50, offset: int = 0) -> tuple[list[AuditRecord], int]:
+        """A page of the audit log, newest first, and the total row count."""
+        limit = min(max(int(limit), 1), 200)
+        offset = max(int(offset), 0)
+
+        def op(conn: sqlite3.Connection):
+            total = conn.execute("SELECT COUNT(*) FROM admin_audit").fetchone()[0]
+            rows = conn.execute(
+                "SELECT id, at, actor, actor_account_id, target_id, action, detail "
+                "FROM admin_audit ORDER BY id DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+            return [AuditRecord(*row) for row in rows], total
+
+        return self._run(op, default=([], 0))
+
+    def delete_user(
+        self,
+        user_id: int,
+        *,
+        protect_admin: bool = False,
+        not_username: Optional[str] = None,
+        audit: Optional[AuditEntry] = None,
+    ) -> Optional[AccountRecord]:
+        """
+        Delete an account (its codes, provider keys and MFA rows cascade) and
+        hold its username for a day, so nobody can take the name over at once.
+        The guards are part of the ``DELETE`` itself (as in :meth:`_update`);
+        *audit* is written in the same transaction. Returns the deleted
+        account, or ``None`` when no row matched (missing or guarded).
+        """
+        where, params = _guarded_where(
+            user_id, protect_admin=protect_admin, not_username=not_username
+        )
+
+        def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
+            record = self._fetch(conn, user_id)
+            if record is None:
+                return None
+            if not conn.execute(f"DELETE FROM users WHERE {where}", params).rowcount:
+                return None
+            now = self._now()
+            self._reserve_username(conn, record.username, now)
+            if audit is not None:
+                self._write_audit(conn, audit, user_id, now)
+            return record
+
+        return self._run(op)
+
+    def get_mfa(self, user_id: int) -> Optional[MfaRecord]:
+        row = self._run(lambda conn: conn.execute(
+            "SELECT created_at, enabled_at, last_step, nonce, ciphertext "
+            "FROM mfa_credentials WHERE user_id = ?", (user_id,)
+        ).fetchone())
+        return MfaRecord(*row) if row else None
+
+    def mfa_begin(self, user_id: int, nonce: bytes, ciphertext: bytes) -> bool:
+        """Store a new *pending* secret (replacing a pending one). Refused
+        (False) while a secret is enabled: it must be disabled first."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            if conn.execute(
+                "SELECT 1 FROM mfa_credentials WHERE user_id = ? AND enabled_at IS NOT NULL",
+                (user_id,),
+            ).fetchone():
+                return False
+            conn.execute("DELETE FROM mfa_credentials WHERE user_id = ?", (user_id,))
+            conn.execute(
+                "INSERT INTO mfa_credentials (user_id, nonce, ciphertext, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (user_id, nonce, ciphertext, self._now()),
+            )
+            return True
+
+        return bool(self._run(op, default=False))
+
+    def mfa_activate(
+        self,
+        user_id: int,
+        step: int,
+        recovery_hashes: list[str],
+        *,
+        audit: Optional[AuditEntry] = None,
+    ) -> bool:
+        """Enable the pending secret, proven by a code of time *step* (which
+        is thereby used), and store the recovery-code digests. One-shot."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            now = self._now()
+            if not conn.execute(
+                "UPDATE mfa_credentials SET enabled_at = ?, last_step = ? "
+                "WHERE user_id = ? AND enabled_at IS NULL",
+                (now, step, user_id),
+            ).rowcount:
+                return False
+            conn.execute("DELETE FROM mfa_recovery_codes WHERE user_id = ?", (user_id,))
+            conn.executemany(
+                "INSERT INTO mfa_recovery_codes (user_id, code_hash) VALUES (?, ?)",
+                [(user_id, h) for h in recovery_hashes],
+            )
+            if audit is not None:
+                self._write_audit(conn, audit, user_id, now)
+            return True
+
+        return bool(self._run(op, default=False))
+
+    def mfa_disable(self, user_id: int, *, audit: Optional[AuditEntry] = None) -> bool:
+        """Remove the account's TOTP secret and recovery codes."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            removed = conn.execute(
+                "DELETE FROM mfa_credentials WHERE user_id = ?", (user_id,)
+            ).rowcount
+            conn.execute("DELETE FROM mfa_recovery_codes WHERE user_id = ?", (user_id,))
+            if removed and audit is not None:
+                self._write_audit(conn, audit, user_id, self._now())
+            return bool(removed)
+
+        return bool(self._run(op, default=False))
+
+    def mfa_claim_step(self, user_id: int, step: int) -> bool:
+        """Accept a code of time *step* once: only a step newer than the last
+        one used (so neither a replay nor an older code gets in)."""
+        return bool(self._run(
+            lambda conn: conn.execute(
+                "UPDATE mfa_credentials SET last_step = ? WHERE user_id = ? "
+                "AND enabled_at IS NOT NULL AND (last_step IS NULL OR last_step < ?)",
+                (step, user_id, step),
+            ).rowcount,
+            default=0,
+        ))
+
+    def mfa_use_recovery_code(self, user_id: int, code_hash: str) -> bool:
+        """Consume one unused recovery code of this account."""
+        return bool(self._run(
+            lambda conn: conn.execute(
+                "UPDATE mfa_recovery_codes SET used_at = ? WHERE id = ("
+                "SELECT id FROM mfa_recovery_codes WHERE user_id = ? AND code_hash = ? "
+                "AND used_at IS NULL LIMIT 1)",
+                (self._now(), user_id, code_hash),
+            ).rowcount,
+            default=0,
+        ))
+
+    def mfa_recovery_codes_left(self, user_id: int) -> int:
+        return int(self._run(
+            lambda conn: conn.execute(
+                "SELECT COUNT(*) FROM mfa_recovery_codes WHERE user_id = ? AND used_at IS NULL",
+                (user_id,),
+            ).fetchone()[0],
+            default=0,
+        ))
+
+    def mfa_record_failure(self, subject: str) -> None:
+        """Count a failed second-factor attempt (old ones are pruned)."""
+
+        def op(conn: sqlite3.Connection) -> None:
+            now = self._now()
+            conn.execute("DELETE FROM mfa_failures WHERE at < ?", (now - _DAY_SECONDS,))
+            conn.execute("INSERT INTO mfa_failures (subject, at) VALUES (?, ?)", (subject, now))
+
+        self._run(op, create=True)
+
+    def claim_notice(self, user_id: int, kind: str, *, cooldown_seconds: int) -> bool:
+        """True (and recorded) when no notice of *kind* went to this account
+        within *cooldown_seconds* — one atomic statement, so concurrent
+        requests cannot both send it."""
+        now = self._now()
+        return bool(self._run(
+            lambda conn: conn.execute(
+                "INSERT INTO account_notices (user_id, kind, sent_at) VALUES (?, ?, ?) "
+                "ON CONFLICT (user_id, kind) DO UPDATE SET sent_at = excluded.sent_at "
+                "WHERE account_notices.sent_at <= ?",
+                (user_id, kind, now, now - cooldown_seconds),
+            ).rowcount,
+            create=True, default=0,
+        ))
+
+    def mfa_recent_failures(self, subject: str, *, window_seconds: int) -> int:
+        return int(self._run(
+            lambda conn: conn.execute(
+                "SELECT COUNT(*) FROM mfa_failures WHERE subject = ? AND at > ?",
+                (subject, self._now() - window_seconds),
+            ).fetchone()[0],
+            default=0,
+        ))
 
     # ------------------------------------------------------------------
     # Users' own provider API keys (ciphertext only)
@@ -559,16 +1070,21 @@ class AccountStore:
             ).fetchone()[0]
             if sent_today >= MAX_CODES_PER_DAY:
                 return False
+            expires_at = now + ttl_seconds
             if purpose == PURPOSE_EMAIL_VERIFICATION:
                 row = conn.execute(
                     "SELECT created_at, email_verified_at FROM users WHERE id = ?", (user_id,)
                 ).fetchone()
                 # Past the fixed TTL a never-verified account gets no new
-                # code: it can only expire (and be registered again).
-                if row is None or (
-                    row[1] is None and row[0] < now - UNVERIFIED_ACCOUNT_TTL_SECONDS
-                ):
+                # code: it can only expire (and be registered again). Before
+                # it, a code is valid until the TTL at the latest.
+                if row is None:
                     return False
+                if row[1] is None:
+                    deadline = row[0] + UNVERIFIED_ACCOUNT_TTL_SECONDS
+                    if deadline <= now:  # nothing usable left to send
+                        return False
+                    expires_at = min(expires_at, deadline)
             if cooldown_seconds > 0:
                 recent = conn.execute(
                     "SELECT 1 FROM account_codes WHERE user_id = ? AND purpose = ? "
@@ -585,7 +1101,7 @@ class AccountStore:
             conn.execute(
                 "INSERT INTO account_codes (user_id, purpose, code_hash, "
                 "created_at, expires_at) VALUES (?, ?, ?, ?, ?)",
-                (user_id, purpose, code_hash, now, now + ttl_seconds),
+                (user_id, purpose, code_hash, now, expires_at),
             )
             # Old codes are only history: keep the table small, but keep the
             # last day (the daily caps count it).

@@ -48,6 +48,7 @@ from ..security.account_store import (
 from ..security.auth import AuthUnavailableError, InvalidCodeError, UsernameTakenError
 from ..security.mailer import Mailer
 from ..security.password import hash_password
+from ..security.password_policy import common_password_problem
 from ..security.user_auth import (
     AuthConfigError,
     account_store,
@@ -101,6 +102,9 @@ def _check_password(password: str, *identities: Optional[str]) -> str:
     for identity in identities:
         if identity and len(identity) >= _MIN_IDENTITY_FRAGMENT and identity.casefold() in lowered:
             raise ValueError("parola kullanıcı adınızı veya e-posta adresinizi içeremez")
+    problem = common_password_problem(password)
+    if problem:
+        raise ValueError(problem)
     return password
 
 
@@ -294,6 +298,23 @@ def _send_code(
     background.add_task(_deliver, mailer, purpose, record.email, subject, body)
 
 
+DUPLICATE_NOTICE_COOLDOWN_SECONDS = 86_400
+
+
+def _claim_duplicate_notice(store: AccountStore, email: str) -> bool:
+    """May the owner of *email* be told about another registration attempt
+    now? (At most once per day; never on a store error.)"""
+    try:
+        record = store.get_by_email(email)
+        return record is not None and store.claim_notice(
+            record.id, "duplicate_registration",
+            cooldown_seconds=DUPLICATE_NOTICE_COOLDOWN_SECONDS,
+        )
+    except AccountStoreUnavailable:
+        log.warning("duplicate-registration-notice-skipped: account store unavailable")
+        return False
+
+
 def _unavailable(exc: AccountStoreUnavailable) -> AuthUnavailableError:
     return AuthUnavailableError("Hesap işlemleri geçici olarak kullanılamıyor.")
 
@@ -352,8 +373,10 @@ def register(
     except UsernameTaken as exc:
         raise UsernameTakenError("Bu kullanıcı adı kullanılamıyor.") from exc
     except EmailTaken:
-        # Aynı yanıt: e-postanın kayıtlı olduğu sızmaz. Adres sahibi bilgilendirilir.
-        if mailer.configured:
+        # Aynı yanıt: e-postanın kayıtlı olduğu sızmaz. Adres sahibi
+        # bilgilendirilir — 24 saatte en fazla bir kez, böylece tekrar tekrar
+        # kayıt denenerek adrese e-posta yağdırılamaz.
+        if mailer.configured and _claim_duplicate_notice(store, payload.email):
             background.add_task(
                 _deliver, mailer, "duplicate_registration", payload.email,
                 "IOC Enricher — kayıt denemesi",

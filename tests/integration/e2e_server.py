@@ -46,6 +46,9 @@ from ioc_enricher.models.result import (  # noqa: E402
 )
 from ioc_enricher.web.api.app import create_app  # noqa: E402
 from ioc_enricher.web.api.deps import get_enrichment_service  # noqa: E402
+from ioc_enricher.web.api.security.account_store import (  # noqa: E402
+    PURPOSE_EMAIL_VERIFICATION,
+)
 from ioc_enricher.web.api.security.password import hash_password  # noqa: E402
 from ioc_enricher.web.report_store import ReportStore  # noqa: E402
 from ioc_enricher.web.service import EnrichmentService  # noqa: E402
@@ -54,6 +57,10 @@ from ioc_enricher.web.settings import WebSettings  # noqa: E402
 # Fixed, test-only credentials (shared with the Playwright spec).
 E2E_USERNAME = "e2e-admin"
 E2E_PASSWORD = "E2E-Integration-Pass-1!"
+# A registered, verified SOC analyst: the technical report (score breakdown,
+# raw report) is shown to this role only. Same password as the admin.
+E2E_ANALYST_USERNAME = "e2e-analyst"
+E2E_ANALYST_EMAIL = "e2e-analyst@example.test"
 
 
 class _FakeCache:
@@ -185,6 +192,20 @@ def _add_refresh_response_delay(app, delay_ms: int) -> None:
         return response
 
 
+def _seed_analyst(store) -> None:
+    """Create the verified analyst account through the store's public API."""
+    record = store.create_user(
+        username=E2E_ANALYST_USERNAME,
+        email=E2E_ANALYST_EMAIL,
+        password_hash=hash_password(E2E_PASSWORD),
+        role="analyst",
+    )
+    seed = secrets.token_hex(16)
+    store.issue_code(record.id, PURPOSE_EMAIL_VERIFICATION, seed, ttl_seconds=60)
+    if not store.verify_email(record.id, seed, max_attempts=1):
+        raise RuntimeError("could not verify the E2E analyst account")
+
+
 def build_app(frontend_origin: str, refresh_delay_ms: int = 0):
     settings = WebSettings(
         debug=False,
@@ -197,8 +218,10 @@ def build_app(frontend_origin: str, refresh_delay_ms: int = 0):
         rate_limit_enabled=True,
         login_rate_limit_per_minute=60,
         refresh_rate_limit_per_minute=120,
+        accounts_db_path=str(Path(tempfile.mkdtemp(prefix="ioc-e2e-accounts-")) / "accounts.db"),
     )
     app = create_app(settings)
+    _seed_analyst(app.state.account_store)
     service = EnrichmentService(
         enricher=FakeEnricher(),
         report_store=ReportStore(base_dir=tempfile.mkdtemp(prefix="ioc-e2e-reports-")),

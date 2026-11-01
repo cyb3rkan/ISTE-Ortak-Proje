@@ -7,16 +7,19 @@ The same store makes refresh tokens *single-use*: ``/auth/refresh`` calls
 :meth:`TokenDenylist.consume`, which atomically marks the presented ``jti`` as
 used and reports whether this caller was the first to do so.
 
-Two backends:
+Three backends:
 
-* :class:`InMemoryTokenDenylist` — a process-local dict. Works for a single
-  worker; revocations are lost on restart and not shared across workers.
 * :class:`RedisTokenDenylist` — shared, TTL'd entries. The recommended choice
-  for any multi-worker / multi-process deployment.
+  for a deployment spread over several hosts.
+* :class:`SqliteTokenDenylist` — a SQLite file (next to the account
+  database). Survives restarts and is shared by every worker on one host.
+* :class:`InMemoryTokenDenylist` — a process-local dict, used only when there
+  is neither Redis nor an account database (tests, API-key-only setups);
+  revocations are lost on restart and not shared across workers.
 
 :func:`build_token_denylist` picks Redis when ``redis_url`` is set *and* the
-``redis`` package is importable; otherwise it falls back to in-memory and logs
-a single warning.
+``redis`` package is importable, else SQLite when a path is given, else
+in-memory.
 
 Failure policy (see SECURITY.md):
 
@@ -39,11 +42,21 @@ Guarantees and limits:
 from __future__ import annotations
 
 import logging
+import sqlite3
 import threading
 import time
-from typing import Optional, Protocol
+from pathlib import Path
+from typing import Callable, Optional, Protocol, Union
+
+from ....utils.fileio import private_dir
 
 log = logging.getLogger("ioc_enricher.web.auth")
+
+
+def family_key(family: str) -> str:
+    """Denylist key that ends a whole token family (one login and all of its
+    rotations). jtis are bare hex, so the prefix never collides."""
+    return f"fam:{family}"
 
 
 class TokenStoreUnavailable(Exception):
@@ -168,14 +181,125 @@ class RedisTokenDenylist:
         return "redis"
 
 
-def build_token_denylist(redis_url: Optional[str]) -> TokenDenylist:
+class SqliteTokenDenylist:
+    """
+    Revocation list in a SQLite file: survives restarts and is shared by
+    every process on the host (the file lock makes ``consume`` atomic across
+    workers). The fallback when Redis is not configured.
+
+    Same failure policy as Redis: ``consume`` raises and ``is_revoked``
+    answers ``True`` when the database cannot be used; ``revoke`` logs.
+    Reads never create the file. Only jtis are stored (no token, no user).
+    """
+
+    _SCHEMA = (
+        "CREATE TABLE IF NOT EXISTS revoked_tokens ("
+        "jti TEXT PRIMARY KEY, expires_at REAL NOT NULL)"
+    )
+
+    def __init__(
+        self,
+        path: Union[str, Path],
+        *,
+        clock: Callable[[], float] = time.time,
+        timeout_seconds: float = 5.0,
+    ) -> None:
+        self.path = Path(path)
+        self._clock = clock
+        self._timeout = timeout_seconds
+        # The table exists once any connection created it: reads then skip
+        # the CREATE (is_revoked runs on every authenticated request).
+        self._schema_ready = False
+
+    def _connect(self) -> sqlite3.Connection:
+        if not self.path.exists():
+            private_dir(self.path.parent)
+        conn = sqlite3.connect(self.path, timeout=self._timeout, isolation_level=None)
+        try:
+            conn.execute(self._SCHEMA)
+        except BaseException:
+            conn.close()
+            raise
+        self._schema_ready = True
+        return conn
+
+    def _write(self, jti: str, ttl_seconds: int, *, only_if_new: bool) -> bool:
+        now = self._clock()
+        conn = self._connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("DELETE FROM revoked_tokens WHERE expires_at < ?", (now,))
+                verb = "INSERT OR IGNORE" if only_if_new else "INSERT OR REPLACE"
+                cur = conn.execute(
+                    f"{verb} INTO revoked_tokens (jti, expires_at) VALUES (?, ?)",
+                    (jti, now + max(1, ttl_seconds)),
+                )
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
+            conn.execute("COMMIT")
+            return cur.rowcount == 1
+        finally:
+            conn.close()
+
+    def revoke(self, jti: str, ttl_seconds: int) -> None:
+        if not jti:
+            return
+        try:
+            self._write(jti, ttl_seconds, only_if_new=False)
+        except (OSError, sqlite3.Error):
+            # Logout still clears the cookie; logged, not fatal.
+            log.warning("sqlite-revoke-failed (jti suppressed)")
+
+    def consume(self, jti: str, ttl_seconds: int) -> bool:
+        if not jti:
+            return False
+        try:
+            return self._write(jti, ttl_seconds, only_if_new=True)
+        except (OSError, sqlite3.Error) as exc:
+            log.warning("sqlite-consume-failed; failing closed")
+            raise TokenStoreUnavailable("revocation store unavailable") from exc
+
+    def is_revoked(self, jti: str) -> bool:
+        if not jti:
+            return False
+        if not self.path.exists():
+            return False
+        try:
+            conn = sqlite3.connect(self.path, timeout=self._timeout)
+            try:
+                if not self._schema_ready:
+                    conn.execute(self._SCHEMA)
+                    self._schema_ready = True
+                row = conn.execute(
+                    "SELECT 1 FROM revoked_tokens WHERE jti = ? AND expires_at >= ?",
+                    (jti, self._clock()),
+                ).fetchone()
+            finally:
+                conn.close()
+        except (OSError, sqlite3.Error):
+            log.warning("sqlite-revocation-check-failed; failing closed")
+            return True
+        return row is not None
+
+    def backend_name(self) -> str:
+        return "sqlite"
+
+
+def build_token_denylist(
+    redis_url: Optional[str], sqlite_path: Optional[Union[str, Path]] = None
+) -> TokenDenylist:
     """
     Construct the best available denylist backend.
 
-    Falls back to in-memory (with a warning) when Redis is not configured or
-    the ``redis`` package is unavailable.
+    Redis when configured; otherwise a SQLite file at *sqlite_path* (survives
+    restarts, shared by local workers); otherwise in-memory. Falls back (with
+    a warning) when the ``redis`` package is unavailable.
     """
     if not redis_url:
+        if sqlite_path:
+            return SqliteTokenDenylist(sqlite_path)
         return InMemoryTokenDenylist()
     try:
         import redis  # type: ignore
@@ -185,6 +309,12 @@ def build_token_denylist(redis_url: Optional[str]) -> TokenDenylist:
         )
         return RedisTokenDenylist(client)
     except Exception:  # noqa: BLE001
+        if sqlite_path:
+            log.warning(
+                "redis package unavailable or misconfigured; "
+                "falling back to the SQLite token denylist"
+            )
+            return SqliteTokenDenylist(sqlite_path)
         log.warning(
             "redis package unavailable or misconfigured; "
             "falling back to in-memory token denylist"

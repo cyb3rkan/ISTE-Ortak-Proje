@@ -377,7 +377,10 @@ def test_v2_database_gains_provider_keys_without_data_loss(tmp_path):
     assert user is not None and store.list_provider_keys(user.id) == []
     conn = sqlite3.connect(path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 7
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'username_reservations'"
+        ).fetchone()
     finally:
         conn.close()
 
@@ -446,18 +449,33 @@ def test_unverified_accounts_expire_and_free_their_names(store, clock):
     assert again.password_hash == "h9"
 
 
-def test_unverified_account_lives_until_its_last_code_expires(store, clock):
-    """Not deleted while a code it was sent is still usable ..."""
+def test_verification_codes_never_outlive_the_unverified_ttl(store, clock):
+    """
+    A code sent just before the TTL is valid only until the TTL, so a
+    never-verified account ends at exactly created_at + TTL — resends cannot
+    stretch it (which would also tell it apart from a username reservation).
+    """
     from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
 
     user = _user(store)
     clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS - 60
-    store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600)
-    clock.now += 120                               # past the TTL, code still valid
-    with pytest.raises(EmailTaken):
+    assert store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600)
+    clock.now += 61                                # past the TTL: the code ended with it
+    store.create_user(username="ayse", email="ayse@example.com", password_hash="h2")
+    assert store.get_by_username("ayse").password_hash == "h2"
+
+
+def test_code_sent_near_the_ttl_still_verifies_before_it(store, clock):
+    from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
+
+    user = _user(store)
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS - 60
+    assert store.issue_code(user.id, PURPOSE_EMAIL_VERIFICATION, "c", ttl_seconds=600)
+    clock.now += 30
+    assert store.verify_email(user.id, "c", max_attempts=5)
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS
+    with pytest.raises(EmailTaken):                # verified: kept
         store.create_user(username="other", email="ayse@example.com", password_hash="h")
-    clock.now += 600                               # ... and goes once it has expired
-    store.create_user(username="other", email="ayse@example.com", password_hash="h")
 
 
 def test_no_verification_codes_after_the_ttl(store, clock):
@@ -491,3 +509,39 @@ def test_guarded_updates_are_atomic(store):
     # Self-protection and pending-request checks are atomic too.
     assert store.set_role(target.id, "user", not_username="target1") is None
     assert store.clear_role_request(target.id, require_pending=True) is None
+
+
+# --- username reservation (no e-mail oracle through the username) -------------
+
+def test_email_taken_still_reserves_the_username(store):
+    """
+    A registration that fails on a taken e-mail holds its username exactly
+    like one that succeeded, so retrying that username cannot tell whether
+    the e-mail was already registered.
+    """
+    _user(store)
+    with pytest.raises(EmailTaken):
+        store.create_user(username="probe", email="ayse@example.com", password_hash="h")
+    with pytest.raises(UsernameTaken):
+        store.create_user(username="PROBE", email="fresh@example.com", password_hash="h")
+
+
+def test_username_reservation_ends_with_the_unverified_ttl(store, clock):
+    from ioc_enricher.web.api.security.account_store import UNVERIFIED_ACCOUNT_TTL_SECONDS
+
+    _user(store)
+    with pytest.raises(EmailTaken):
+        store.create_user(username="probe", email="ayse@example.com", password_hash="h")
+    clock.now += UNVERIFIED_ACCOUNT_TTL_SECONDS - 1
+    with pytest.raises(UsernameTaken):
+        store.create_user(username="probe", email="fresh@example.com", password_hash="h")
+    clock.now += 2
+    store.create_user(username="probe", email="fresh@example.com", password_hash="h")
+
+
+def test_reserved_username_is_not_an_account(store):
+    _user(store)
+    with pytest.raises(EmailTaken):
+        store.create_user(username="probe", email="ayse@example.com", password_hash="h")
+    assert store.get_by_username("probe") is None
+    assert [u.username for u in store.list_users()] == ["ayse"]

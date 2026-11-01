@@ -139,6 +139,10 @@ class BatchEnrichRequest(BaseModel):
             raise ValueError(f"batch size exceeds {_MAX_BATCH_SIZE}")
         return self
 
+    def unique_iocs(self) -> List[str]:
+        """The IOCs to enrich: duplicates removed, first-seen order kept."""
+        return list(dict.fromkeys(self.iocs))
+
 
 # ---------------------------------------------------------------------------
 # Response DTOs

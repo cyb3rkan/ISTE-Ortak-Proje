@@ -113,6 +113,7 @@ class EnrichmentService:
         request: EnrichRequest,
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
+        owner: Optional[str] = None,
     ) -> EnrichmentDTO:
         """
         Tek bir IOC'yi zenginleştirir ve web için güvenli bir DTO döner.
@@ -120,7 +121,8 @@ class EnrichmentService:
         *credentials*: kullanıcının kendi provider key'leri (yalnızca o
         provider'lar için sunucu key'inin yerine geçer); *cache_namespace*
         ile birlikte verilir, böylece sonuç yalnızca o kullanıcının
-        cache'ine yazılır.
+        cache'ine yazılır. *owner*: kaydedilen raporun sahibi (çağıranın
+        kimliği); rapor yalnızca ona sunulur (bkz. :meth:`get_report`).
         """
         request_id = uuid.uuid4().hex
 
@@ -158,6 +160,7 @@ class EnrichmentService:
                 result_dto_source=result,
                 fmt=request.save_report_format,
                 request_id=request_id,
+                owner=owner,
             )
 
         return to_enrichment_dto(result, report_id=report_id, request_id=request_id)
@@ -171,6 +174,7 @@ class EnrichmentService:
         request: BatchEnrichRequest,
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
+        owner: Optional[str] = None,
     ) -> BatchEnrichResponse:
         """
         Enrich up to 50 IOCs. Partial failures are reported per-item; the
@@ -189,13 +193,9 @@ class EnrichmentService:
             else None
         )
         # Deduplicate while preserving order. Schema-level validation has
-        # already trimmed/normalised the strings.
-        seen: set[str] = set()
-        unique: List[str] = []
-        for value in request.iocs:
-            if value not in seen:
-                seen.add(value)
-                unique.append(value)
+        # already trimmed/normalised the strings. The same list is what the
+        # HTTP layer charges against the IOC rate limit / daily quota.
+        unique: List[str] = request.unique_iocs()
         duplicates_removed = len(request.iocs) - len(unique)
 
         results: List[EnrichmentDTO] = []
@@ -219,7 +219,8 @@ class EnrichmentService:
                     save_report_format=request.save_report_format,
                 )
                 dto = self.enrich_single(
-                    sub_req, credentials=credentials, cache_namespace=cache_namespace
+                    sub_req, credentials=credentials, cache_namespace=cache_namespace,
+                    owner=owner,
                 )
                 results.append(dto)
             except ValidationError as exc:
@@ -340,9 +341,16 @@ class EnrichmentService:
                 "error": sanitize_error_message(str(exc)) or "Önbellek temizleme başarısız oldu",
             }
 
-    def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
+    def get_report(
+        self, report_id: str, owner: Optional[str] = None
+    ) -> Optional[Dict[str, Any]]:
         """
         Daha önce kaydedilmiş bir raporu döner veya None.
+
+        A report is served only to its *owner*: one saved with an owner is
+        None for everyone else, and one saved without an owner (including
+        every report from before ownership) is None for any owner — so the
+        HTTP layer, which always names the caller, never serves it.
 
         Stored reports are validated again before they leave the service: the
         envelope must carry the current ``schema``, JSON content must match
@@ -354,7 +362,7 @@ class EnrichmentService:
             stored = self.report_store.get_report(report_id)
         except ReportStoreError as exc:
             raise ValidationError(str(exc)) from exc
-        if stored is None:
+        if stored is None or _report_owner(stored) != owner:
             return None
         return _servable_report(report_id, stored)
 
@@ -391,6 +399,7 @@ class EnrichmentService:
         result_dto_source: Any,
         fmt: str,
         request_id: str,
+        owner: Optional[str] = None,
     ) -> Optional[str]:
         """
         Raporu istenen formatta oluşturur ve store'a iletir.
@@ -414,6 +423,9 @@ class EnrichmentService:
                 "request_id": request_id,
                 "ioc_type": result_dto_source.ioc_type.value,
             }
+            if owner is not None:
+                # Stored, never served (not in _REPORT_METADATA_KEYS).
+                metadata[_REPORT_OWNER_KEY] = owner
             return self.report_store.save_report(
                 content=content, format=fmt, metadata=metadata
             )
@@ -431,6 +443,8 @@ class EnrichmentService:
 
 # What a served report may carry besides its content.
 _REPORT_METADATA_KEYS = frozenset({"request_id", "ioc_type"})
+# Metadata key naming the principal a report belongs to.
+_REPORT_OWNER_KEY = "owner"
 # The ``meta`` keys ``to_enrichment_dto`` writes.
 _REPORT_DTO_META_KEYS = frozenset({"from_cache", "execution_time_ms", "timestamp", "request_id"})
 
@@ -450,6 +464,13 @@ def _web_safe(result: EnrichmentResult) -> EnrichmentResult:
         for name, pr in result.provider_results.items()
     }
     return dataclasses.replace(result, provider_results=safe)
+
+
+def _report_owner(stored: Dict[str, Any]) -> Optional[str]:
+    """The owner recorded with a stored report, or None when it has none."""
+    metadata = stored.get("metadata")
+    owner = metadata.get(_REPORT_OWNER_KEY) if isinstance(metadata, dict) else None
+    return owner if isinstance(owner, str) and owner else None
 
 
 def _servable_report(report_id: str, stored: Dict[str, Any]) -> Optional[Dict[str, Any]]:

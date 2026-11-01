@@ -41,3 +41,26 @@ class TestReports:
         r = client.get("/api/v1/reports/not-a-uuid")
         # FastAPI returns 422 when a path-pattern constraint fails.
         assert r.status_code == 422
+
+    def test_report_of_another_principal_is_404(
+        self, client: TestClient, fake_service: FakeService
+    ) -> None:
+        fake_service.add_report(
+            _UUID,
+            {"report_id": _UUID, "format": "json", "content": {}, "metadata": {},
+             "created_at": None},
+            owner="user:7",
+        )
+        r = client.get(f"/api/v1/reports/{_UUID}")
+        assert r.status_code == 404
+        assert fake_service.report_owners[-1] == "api_key"
+
+    def test_enrich_saves_reports_for_the_caller(
+        self, client: TestClient, fake_service: FakeService
+    ) -> None:
+        r = client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"})
+        assert r.status_code == 200
+        assert fake_service.report_owners[-1] == "api_key"
+        r = client.post("/api/v1/enrich/batch", json={"iocs": ["8.8.8.8"]})
+        assert r.status_code == 200
+        assert "api_key" in fake_service.report_owners

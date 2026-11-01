@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, status
 from ....web.report_store import ReportStoreError
 from ....web.service import EnrichmentService, ValidationError as AdapterValidationError
 from ..deps import get_enrichment_service
+from ..security.auth import Principal
 from ..security.user_auth import require_api_key_or_user
 
 router = APIRouter(
@@ -24,9 +25,12 @@ _UUID_PATTERN = r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 def get_report(
     report_id: str = Path(..., pattern=_UUID_PATTERN),
     service: EnrichmentService = Depends(get_enrichment_service),
+    principal: Principal = Depends(require_api_key_or_user),
 ) -> dict:
+    # Only the principal that saved a report may read it; for anyone else it
+    # does not exist (404, never 403: no hint that the id is valid).
     try:
-        report = service.get_report(report_id)
+        report = service.get_report(report_id, owner=principal.subject)
     except AdapterValidationError as exc:
         # Belt-and-braces — the path regex already filters bad ids, but if
         # the report-store layer raises for any reason we surface a 422.

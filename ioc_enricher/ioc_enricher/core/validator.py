@@ -16,6 +16,7 @@ import ipaddress
 import re
 import unicodedata
 from typing import Optional, Tuple
+from urllib.parse import urlsplit
 
 from ..models.ioc import IOC, IOCType
 
@@ -101,6 +102,14 @@ class IOCValidator:
                 f"(IPv4, IPv6, domain, URL, hash, email)."
             )
 
+        # Not echoed either: an internal address is exactly what must not
+        # travel further (logs, provider requests).
+        if _is_internal_target(value, ioc_type):
+            return None, (
+                "IOC points to an internal or reserved network address/name; "
+                "it is not sent to external threat-intelligence providers."
+            )
+
         return IOC(value=value, ioc_type=ioc_type), None
 
     @classmethod
@@ -177,6 +186,125 @@ class IOCValidator:
         if cls.is_domain(value):
             return IOCType.DOMAIN
         return IOCType.UNKNOWN
+
+
+# ---------------------------------------------------------------------------
+# Internal targets (never sent to third-party providers)
+# ---------------------------------------------------------------------------
+
+# Networks that only mean something inside a private network, or are not
+# unicast destinations at all. Spelled out instead of ``is_private`` /
+# ``is_global`` on purpose: those also cover the documentation ranges
+# (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32), which
+# reveal nothing about a real network and stay usable as examples.
+_INTERNAL_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8",          # "this" network
+    "10.0.0.0/8",         # RFC 1918
+    "100.64.0.0/10",      # carrier-grade NAT (RFC 6598)
+    "127.0.0.0/8",        # loopback
+    "169.254.0.0/16",     # link-local (incl. cloud metadata)
+    "172.16.0.0/12",      # RFC 1918
+    "192.0.0.0/24",       # IETF protocol assignments
+    "192.168.0.0/16",     # RFC 1918
+    "198.18.0.0/15",      # benchmarking
+    "224.0.0.0/4",        # multicast
+    "240.0.0.0/4",        # reserved, incl. broadcast
+    "::/128",             # unspecified
+    "::1/128",            # loopback
+    "fc00::/7",           # unique local
+    "fe80::/10",          # link-local
+    "ff00::/8",           # multicast
+))
+# Special-use names (RFC 6761/6762/8375) and the ICANN-reserved ".internal".
+_INTERNAL_SUFFIXES = ("localhost", "local", "internal", "home.arpa")
+
+
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
+def _embedded_ipv4(ip: ipaddress.IPv6Address) -> Optional[ipaddress.IPv4Address]:
+    """The IPv4 address an IPv6 address carries (mapped, 6to4, NAT64)."""
+    if ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if ip.sixtofour is not None:
+        return ip.sixtofour
+    if ip in _NAT64:
+        return ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return None
+
+
+def _is_internal_ip(value: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4(ip)
+        if embedded is not None:
+            ip = embedded
+    return any(ip in net for net in _INTERNAL_NETWORKS if net.version == ip.version)
+
+
+_LOOSE_IPV4_RE = re.compile(r"^(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}$", re.IGNORECASE)
+
+
+def _loose_ipv4(host: str) -> Optional[str]:
+    """
+    The dotted-quad form of a host written the way inet_aton accepts it
+    (``0x7f000001``, ``0177.0.0.1``, ``127.1``, ``0x7f.1``) — browsers and
+    HTTP clients resolve these to an IPv4 address — or ``None``.
+    """
+    if not _LOOSE_IPV4_RE.fullmatch(host):
+        return None
+    try:
+        parts = [
+            int(p, 16) if p.lower().startswith("0x")
+            else int(p, 8) if len(p) > 1 and p.startswith("0")
+            else int(p)
+            for p in host.split(".")
+        ]
+    except ValueError:  # e.g. an "8" or "9" in an octal part
+        return None
+    # The last part fills every remaining byte (inet_aton semantics).
+    *head, last = parts
+    if any(p > 0xFF for p in head) or last >= 1 << (8 * (4 - len(head))):
+        return None
+    value = 0
+    for p in head:
+        value = (value << 8) | p
+    value = (value << (8 * (4 - len(head)))) | last
+    return str(ipaddress.IPv4Address(value))
+
+
+def _is_internal_name(host: str) -> bool:
+    name = host.rstrip(".").lower()
+    return any(name == s or name.endswith("." + s) for s in _INTERNAL_SUFFIXES)
+
+
+def _url_host(value: str) -> Optional[str]:
+    try:
+        host = urlsplit(value).hostname
+    except ValueError:
+        return None
+    if host:
+        # http://2130706433/, http://0x7f000001/, http://127.1/ … are all
+        # 127.0.0.1 to a client; check the address they resolve to.
+        return _loose_ipv4(host) or host
+    return host
+
+
+def _is_internal_target(value: str, ioc_type: IOCType) -> bool:
+    """True when *value* names an address or host of an internal network."""
+    if ioc_type in (IOCType.IPV4, IOCType.IPV6):
+        return _is_internal_ip(value)
+    if ioc_type == IOCType.URL:
+        host = _url_host(value)
+        return bool(host) and (_is_internal_ip(host) or _is_internal_name(host))
+    if ioc_type == IOCType.DOMAIN:
+        return _is_internal_name(value)
+    if ioc_type == IOCType.EMAIL:
+        return _is_internal_name(value.rsplit("@", 1)[-1])
+    return False
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ Usage:
 """
 from __future__ import annotations
 
+import logging
 import os
 import sys
 from pathlib import Path
@@ -65,22 +66,41 @@ def load_env_file(
 load_env_file()
 
 
+_log = logging.getLogger(__name__)
+
+
+def _invalid_number(name: str, default: object) -> None:
+    # The variable is named, its value never logged (it may be a mistyped secret).
+    _log.warning("config-invalid: %s is not a valid number; using the default %s.", name, default)
+
+
 def _env_int(name: str, default: int, minimum: int, maximum: int) -> int:
-    """An integer setting clamped to ``[minimum, maximum]``; unparsable -> *default*."""
+    """An integer setting clamped to ``[minimum, maximum]``; unset/blank -> *default*,
+    unparsable -> *default* with a warning."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
     try:
-        value = int(os.getenv(name, str(default)))
+        value = int(raw)
     except ValueError:
+        _invalid_number(name, default)
         return default
     return min(max(value, minimum), maximum)
 
 
 def _env_float(name: str, default: float, minimum: float, maximum: float) -> float:
-    """A numeric setting clamped to ``[minimum, maximum]``; unparsable -> *default*."""
+    """A numeric setting clamped to ``[minimum, maximum]``; unset/blank -> *default*,
+    unparsable or NaN -> *default* with a warning."""
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
     try:
-        value = float(os.getenv(name, str(default)))
+        value = float(raw)
     except ValueError:
+        _invalid_number(name, default)
         return default
     if value != value:  # NaN
+        _invalid_number(name, default)
         return default
     return min(max(value, minimum), maximum)
 
@@ -142,15 +162,15 @@ class Config:
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-    GROQ_MAX_TOKENS: int = int(os.getenv("GROQ_MAX_TOKENS", "1200"))
-    GROQ_TEMPERATURE: float = float(os.getenv("GROQ_TEMPERATURE", "0.2"))
-    GROQ_TIMEOUT_SECONDS: int = int(os.getenv("GROQ_TIMEOUT_SECONDS", "30"))
+    GROQ_MAX_TOKENS: int = _env_int("GROQ_MAX_TOKENS", 1200, 1, 32_768)
+    GROQ_TEMPERATURE: float = _env_float("GROQ_TEMPERATURE", 0.2, 0.0, 2.0)
+    GROQ_TIMEOUT_SECONDS: int = _env_int("GROQ_TIMEOUT_SECONDS", 30, 1, 300)
 
     # ------------------------------------------------------------------
     # Caching
     # ------------------------------------------------------------------
     ENABLE_CACHE: bool = os.getenv("ENABLE_CACHE", "true").lower() == "true"
-    CACHE_TTL_HOURS: int = int(os.getenv("CACHE_TTL_HOURS", "24"))
+    CACHE_TTL_HOURS: int = _env_int("CACHE_TTL_HOURS", 24, 0, 8_760)
     # Upper bound of the cache directory; the oldest entries go first.
     CACHE_MAX_SIZE_MB: int = _env_int("CACHE_MAX_SIZE_MB", 100, 1, 100_000)
 
@@ -163,10 +183,10 @@ class Config:
     # ------------------------------------------------------------------
     # HTTP / concurrency
     # ------------------------------------------------------------------
-    REQUEST_TIMEOUT: int = int(os.getenv("REQUEST_TIMEOUT", "30"))
+    REQUEST_TIMEOUT: int = _env_int("REQUEST_TIMEOUT", 30, 1, 300)
     # Provider calls in flight at once, shared by every enrichment of one
     # enricher (one bounded worker pool, not one pool per IOC).
-    MAX_CONCURRENT_REQUESTS: int = int(os.getenv("MAX_CONCURRENT_REQUESTS", "5"))
+    MAX_CONCURRENT_REQUESTS: int = _env_int("MAX_CONCURRENT_REQUESTS", 5, 1, 64)
     # Time budget for one IOC's provider phase. Providers still unanswered
     # at the deadline are reported as "timeout"; finished ones are kept.
     # 0 disables the deadline.
@@ -183,14 +203,14 @@ class Config:
     # ------------------------------------------------------------------
     # Risk score thresholds (configurable via env)
     # ------------------------------------------------------------------
-    SCORE_LOW_MAX: int = int(os.getenv("SCORE_LOW_MAX", "20"))
-    SCORE_MEDIUM_MAX: int = int(os.getenv("SCORE_MEDIUM_MAX", "50"))
-    SCORE_HIGH_MAX: int = int(os.getenv("SCORE_HIGH_MAX", "80"))
+    SCORE_LOW_MAX: int = _env_int("SCORE_LOW_MAX", 20, 0, 100)
+    SCORE_MEDIUM_MAX: int = _env_int("SCORE_MEDIUM_MAX", 50, 0, 100)
+    SCORE_HIGH_MAX: int = _env_int("SCORE_HIGH_MAX", 80, 0, 100)
     # Scores above SCORE_HIGH_MAX are CRITICAL
 
     # Human review is flagged when score falls in this ambiguous range
-    HUMAN_REVIEW_MIN: int = int(os.getenv("HUMAN_REVIEW_MIN", "35"))
-    HUMAN_REVIEW_MAX: int = int(os.getenv("HUMAN_REVIEW_MAX", "65"))
+    HUMAN_REVIEW_MIN: int = _env_int("HUMAN_REVIEW_MIN", 35, 0, 100)
+    HUMAN_REVIEW_MAX: int = _env_int("HUMAN_REVIEW_MAX", 65, 0, 100)
 
     # ------------------------------------------------------------------
     # Secure redaction (applied before sending data to AI)

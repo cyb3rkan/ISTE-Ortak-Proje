@@ -21,7 +21,11 @@ per-worker rather than global counters). See SECURITY.md.
 Design notes:
 
 * Each ``(route_key, client_ip)`` pair gets its own 60-second window.
-* Limits are configured per-route via ``configure``.
+* Limits are configured per-route via ``configure`` (optionally with another
+  window length). ``consume`` takes several units at once, all or nothing.
+* The enrich routes additionally charge IOC units (:func:`charge_ioc_units`):
+  one per unique IOC against a per-client per-minute budget and a
+  per-principal daily quota, before any provider is called.
 * Health/docs/static routes are unrestricted (the API layer never registers
   a limit for them).
 * Client identity comes from :class:`ClientIdentityResolver`: the direct peer
@@ -56,13 +60,18 @@ class InMemoryRateLimiter:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._limits: Dict[str, int] = {}
+        self._windows: Dict[str, float] = {}
         self._state: Dict[Tuple[str, str], Tuple[float, int]] = defaultdict(
             lambda: (0.0, 0)
         )
 
-    def configure(self, route_key: str, per_minute: int) -> None:
+    def configure(
+        self, route_key: str, per_minute: int, *, window_seconds: float = _WINDOW_SECONDS
+    ) -> None:
+        """*per_minute* units per *window_seconds* (60 unless given); <=0 = no limit."""
         with self._lock:
             self._limits[route_key] = max(0, int(per_minute))
+            self._windows[route_key] = float(window_seconds)
 
     def reset(self) -> None:
         with self._lock:
@@ -73,25 +82,43 @@ class InMemoryRateLimiter:
         Return ``None`` if the request is allowed, or the number of seconds
         until the current window resets if it is rejected.
         """
+        return self.consume(route_key, client_id, 1)
+
+    def consume(self, route_key: str, client_id: str, units: int = 1) -> Optional[int]:
+        """
+        Take *units* from the window, all or nothing: ``None`` when they fit,
+        otherwise the seconds until the window resets (nothing is taken).
+        """
+        units = max(1, int(units))
         with self._lock:
             limit = self._limits.get(route_key)
             if limit is None or limit <= 0:
                 return None
 
+            window = self._windows.get(route_key, _WINDOW_SECONDS)
             now = time.monotonic()
-            window_start, count = self._state[(route_key, client_id)]
+            key = (route_key, client_id)
+            current = self._state.get(key)
+            if current is None or now - current[0] >= window:
+                window_start, count = now, 0  # new window
+            else:
+                window_start, count = current
 
-            if now - window_start >= _WINDOW_SECONDS:
-                # New window.
-                self._state[(route_key, client_id)] = (now, 1)
-                return None
+            if count + units > limit:
+                self._state[key] = (window_start, count)
+                return max(1, int(window - (now - window_start)))
 
-            if count >= limit:
-                retry_after = max(1, int(_WINDOW_SECONDS - (now - window_start)))
-                return retry_after
-
-            self._state[(route_key, client_id)] = (window_start, count + 1)
+            self._state[key] = (window_start, count + units)
             return None
+
+    def release(self, route_key: str, client_id: str, units: int) -> None:
+        """Give back *units* taken by :meth:`consume` in the current window."""
+        with self._lock:
+            current = self._state.get((route_key, client_id))
+            if current is None:
+                return
+            window_start, count = current
+            self._state[(route_key, client_id)] = (window_start, max(0, count - int(units)))
 
 
 class RedisRateLimiter:
@@ -113,14 +140,23 @@ class RedisRateLimiter:
         self._client = client
         self._lock = threading.Lock()
         self._limits: Dict[str, int] = {}
+        self._windows: Dict[str, float] = {}
         # Used only while Redis is unreachable: per-process counters are a
         # weaker guarantee than global ones, but far better than no limit.
         self._fallback = InMemoryRateLimiter()
 
-    def configure(self, route_key: str, per_minute: int) -> None:
+    def configure(
+        self, route_key: str, per_minute: int, *, window_seconds: float = _WINDOW_SECONDS
+    ) -> None:
         with self._lock:
             self._limits[route_key] = max(0, int(per_minute))
-        self._fallback.configure(route_key, per_minute)
+            self._windows[route_key] = float(window_seconds)
+        self._fallback.configure(route_key, per_minute, window_seconds=window_seconds)
+
+    def _key(self, route_key: str, client_id: str) -> Tuple[str, int]:
+        window = self._windows.get(route_key, _WINDOW_SECONDS)
+        bucket = int(time.time() // window)
+        return f"{self._KEY_PREFIX}{route_key}:{client_id}:{bucket}", int(window)
 
     def reset(self) -> None:
         self._fallback.reset()
@@ -132,29 +168,51 @@ class RedisRateLimiter:
             log.warning("redis-ratelimit-reset-failed")
 
     def check(self, route_key: str, client_id: str) -> Optional[int]:
+        return self.consume(route_key, client_id, 1)
+
+    def consume(self, route_key: str, client_id: str, units: int = 1) -> Optional[int]:
+        """
+        Take *units* from the shared window, all or nothing (see
+        :meth:`InMemoryRateLimiter.consume`). One unit uses plain ``INCR``;
+        more use ``INCRBY`` and are rolled back with ``DECRBY`` when rejected.
+        """
+        units = max(1, int(units))
         limit = self._limits.get(route_key)
         if limit is None or limit <= 0:
             return None
 
-        bucket = int(time.time() // _WINDOW_SECONDS)
-        key = f"{self._KEY_PREFIX}{route_key}:{client_id}:{bucket}"
+        key, window = self._key(route_key, client_id)
         try:
-            count = self._client.incr(key)
-            if count == 1:
+            count = self._client.incr(key) if units == 1 else self._client.incrby(key, units)
+            if count == units:
                 # First hit in this window — expire the key when the window
                 # closes (plus a small grace margin).
-                self._client.expire(key, int(_WINDOW_SECONDS) + 1)
+                self._client.expire(key, window + 1)
             if count > limit:
+                if units > 1:
+                    # Rejected whole: a refused batch must not burn budget.
+                    self._client.decrby(key, units)
                 ttl = self._client.ttl(key)
-                return max(1, int(ttl)) if ttl and ttl > 0 else int(
-                    _WINDOW_SECONDS
-                )
+                return max(1, int(ttl)) if ttl and ttl > 0 else window
             return None
         except Exception:  # noqa: BLE001
             # A Redis blip must not 500 the public API — but must not disable
             # throttling either. Degrade to per-process counters.
             log.warning("redis-ratelimit-check-failed; using in-memory fallback")
-            return self._fallback.check(route_key, client_id)
+            return self._fallback.consume(route_key, client_id, units)
+
+    def release(self, route_key: str, client_id: str, units: int) -> None:
+        """Give back *units* taken by :meth:`consume` in the current window."""
+        if self._limits.get(route_key, 0) <= 0:
+            return
+        key, window = self._key(route_key, client_id)
+        try:
+            self._client.decrby(key, int(units))
+            # Never leave a key without a TTL (e.g. if the window just rolled).
+            self._client.expire(key, window + 1)
+        except Exception:  # noqa: BLE001
+            log.warning("redis-ratelimit-release-failed; using in-memory fallback")
+            self._fallback.release(route_key, client_id, units)
 
 
 def build_rate_limiter(redis_url: Optional[str]):
@@ -214,6 +272,19 @@ def _classify(path: str, method: str, api_prefix: str) -> Optional[str]:
         return "auth_code"
     if method_u in {"POST", "DELETE"} and rest.startswith("/me/provider-keys/"):
         return "provider_keys"
+    # Self-service: these check the current password (guessing budget of a login).
+    if (method_u == "POST" and rest.rstrip("/") in {
+        "/me/password", "/me/email", "/me/sessions/revoke",
+    }) or (method_u == "DELETE" and rest.rstrip("/") == "/me"):
+        return "auth_login"
+    if method_u == "POST" and rest.rstrip("/") == "/me/email/confirm":
+        return "auth_code"
+    # Second factor: a TOTP / recovery code is guessed like any one-time code;
+    # disabling it also checks the password.
+    if method_u == "POST" and rest.rstrip("/") in {"/auth/login/mfa", "/me/mfa/activate"}:
+        return "auth_code"
+    if method_u == "POST" and rest.rstrip("/") in {"/me/mfa/disable", "/me/mfa/setup"}:
+        return "auth_login"
     return None
 
 
@@ -324,22 +395,81 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         route_key = _classify(request.url.path, request.method, self._prefix)
         if route_key is not None:
             client_id = self._identity.resolve(request)
+            # The enrich routes charge IOC units against the same identity.
+            request.state.rate_limit_client_id = client_id
             retry_after = self._limiter.check(route_key, client_id)
             if retry_after is not None:
-                rid = getattr(request.state, "request_id", None)
-                body = {
-                    "type": "https://errors.ioc-enricher.local/rate-limit",
-                    "title": "Too many requests",
-                    "status": 429,
-                    "detail": "Rate limit exceeded. Slow down and try again.",
-                    "instance": request.url.path,
-                    "request_id": rid,
-                    "retry_after_seconds": retry_after,
-                }
-                return JSONResponse(
-                    status_code=429,
-                    content=body,
-                    media_type=_PROBLEM_MEDIA_TYPE,
-                    headers={"Retry-After": str(retry_after)},
+                return too_many_requests(
+                    request, retry_after, "Rate limit exceeded. Slow down and try again."
                 )
         return await call_next(request)
+
+
+def too_many_requests(request: Request, retry_after: int, detail: str) -> JSONResponse:
+    """The RFC 7807 429 response (with ``Retry-After``) every limit returns."""
+    body = {
+        "type": "https://errors.ioc-enricher.local/rate-limit",
+        "title": "Too many requests",
+        "status": 429,
+        "detail": detail,
+        "instance": request.url.path,
+        "request_id": getattr(request.state, "request_id", None),
+        "retry_after_seconds": retry_after,
+    }
+    return JSONResponse(
+        status_code=429,
+        content=body,
+        media_type=_PROBLEM_MEDIA_TYPE,
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+# ---------------------------------------------------------------------------
+# IOC units: what an enrichment request costs third-party provider quotas
+# ---------------------------------------------------------------------------
+
+#: Per-client per-minute IOC budget. ``POST /enrich`` takes one unit,
+#: ``POST /enrich/batch`` one per unique IOC (on top of the request limits).
+IOC_UNITS_ROUTE_KEY = "enrich_ioc_units"
+#: Per-principal (``Principal.subject``) daily IOC quota, in the same units.
+IOC_DAILY_ROUTE_KEY = "enrich_ioc_daily"
+DAILY_WINDOW_SECONDS = 86_400.0
+
+
+def charge_ioc_units(
+    request: Request, units: int, subject: Optional[str]
+) -> Optional[JSONResponse]:
+    """
+    Charge *units* IOC lookups to the caller before any provider is called.
+
+    Returns ``None`` when they fit both the client's per-minute IOC budget and
+    the principal's daily quota, otherwise the 429 response to send. All or
+    nothing: a rejected request takes no units from either budget, so a batch
+    is never run partially. No-op when rate limiting is disabled (no limiter
+    on ``app.state``).
+    """
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None or units <= 0:
+        return None
+    client_id = getattr(request.state, "rate_limit_client_id", None) or (
+        request.client.host if request.client and request.client.host else "unknown"
+    )
+    # Per-key quota identity for API-key clients (set by the auth dependency);
+    # every other principal is counted by its subject.
+    principal_id = getattr(request.state, "quota_subject", None) or subject or "anonymous"
+
+    retry_after = limiter.consume(IOC_UNITS_ROUTE_KEY, client_id, units)
+    if retry_after is not None:
+        return too_many_requests(
+            request, retry_after,
+            "IOC rate limit exceeded: this request needs more IOC lookups than "
+            "remain in the current minute. Slow down and try again.",
+        )
+    retry_after = limiter.consume(IOC_DAILY_ROUTE_KEY, principal_id, units)
+    if retry_after is not None:
+        limiter.release(IOC_UNITS_ROUTE_KEY, client_id, units)
+        log.warning("daily-ioc-quota-exceeded units=%d", units)
+        return too_many_requests(
+            request, retry_after, "Daily IOC quota exceeded. Try again later."
+        )
+    return None

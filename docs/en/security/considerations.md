@@ -138,7 +138,9 @@ prompt carries the IOC JSON-encoded.
 - **CLI:** terminal, table and Markdown output show ESC, BEL, CR, C1
   controls, bidi overrides and zero-width characters as visible escapes such
   as `\x1b`; JSON output escapes them, so decoded values are unchanged.
-  Markdown reports drop backticks and `<>` from provider text. See
+  Markdown reports also drop backticks and `<>` from provider and AI text,
+  put it on one line, escape link, image, table and emphasis characters and
+  defang URLs (`hxxps://`). See
   [CLI Usage](../cli/usage.md).
 - **Web UI:** React escapes all text; `dangerouslySetInnerHTML` is not used
   and Markdown reports are shown as plain text. `revealInvisible`

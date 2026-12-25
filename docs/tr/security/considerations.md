@@ -140,8 +140,10 @@ IOC'yi JSON kodlanmış olarak taşır.
 - **CLI:** terminal, tablo ve Markdown çıktısı ESC, BEL, CR, C1 kontrolleri,
   bidi override'ları ve sıfır genişlikli karakterleri `\x1b` gibi görünür
   kaçış dizileri olarak gösterir; JSON çıktısı bunları kaçırır, böylece
-  çözülen değerler değişmez. Markdown raporları sağlayıcı metninden ters
-  tırnak ve `<>` karakterlerini çıkarır. Bkz. [CLI Kullanımı](../cli/usage.md).
+  çözülen değerler değişmez. Markdown raporları sağlayıcı ve AI
+  metninden ters tırnak ve `<>` karakterlerini de çıkarır, metni tek satıra
+  indirir, bağlantı, resim, tablo ve vurgu karakterlerini kaçırır ve URL'leri
+  tıklanamaz yazar (`hxxps://`). Bkz. [CLI Kullanımı](../cli/usage.md).
 - **Web arayüzü:** React tüm metni escape eder; `dangerouslySetInnerHTML`
   kullanılmaz ve Markdown raporlar düz metin olarak gösterilir.
   `revealInvisible` (`frontend/src/lib/safeRender.ts`) görünmez karakterleri

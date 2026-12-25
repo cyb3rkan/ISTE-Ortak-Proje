@@ -490,6 +490,9 @@ def _review_required_by_rules(risk_score: RiskScore) -> bool:
     # No usable provider data: a LOW score is not a verdict.
     if getattr(risk_score, "evidence_status", None) == "insufficient_data":
         return True
+    # VirusTotal contradicts a source that vouches for the IOC.
+    if getattr(risk_score, "requires_human_review", None):
+        return True
     # Strong, corroborated evidence is not ambiguous.
     if (risk_score.evidence_strength or "") in ("strong", "very_strong"):
         return False
@@ -782,8 +785,17 @@ def _fallback_recommendations(
 ) -> List[Recommendation]:
     """Context-aware, cautious next steps derived only from deterministic facts."""
     if insufficient:
-        return [
-            Recommendation(
+        if dict(getattr(risk_score, "provider_coverage", {}) or {}).get("responded", 0):
+            first = Recommendation(
+                action=(
+                    "Hash'i daha sonra yeniden sorgulayın; dosya elinizdeyse "
+                    "izole bir sandbox ortamında inceleyin."
+                ),
+                priority="medium",
+                rationale="VirusTotal bu hash için hüküm vermedi.",
+            )
+        else:
+            first = Recommendation(
                 action=(
                     "Provider yapılandırmasını, API kotalarını ve erişimini "
                     "kontrol edip sorguyu yeniden çalıştırın."
@@ -793,7 +805,9 @@ def _fallback_recommendations(
                     "Deterministic scoring kullanılabilir provider verisi "
                     "olmadan kanıt üretemez."
                 ),
-            ),
+            )
+        return [
+            first,
             Recommendation(
                 action=(
                     "Karar vermeden önce IOC'yi iç telemetri (SIEM, proxy, DNS, "
@@ -879,20 +893,31 @@ def _fallback_recommendations(
     return recs
 
 
+def _insufficient_text(risk_score: RiskScore) -> str:
+    """Why there is no verdict: nobody answered, or VirusTotal has no record."""
+    coverage = dict(getattr(risk_score, "provider_coverage", {}) or {})
+    if coverage.get("responded", 0):
+        return (
+            "VirusTotal bu hash için sonuç vermedi; diğer kaynaklar karar "
+            "vermeye yetmiyor"
+        )
+    return "hiçbir provider kullanılabilir sonuç döndürmedi"
+
+
 def _fallback_key_findings(
     risk_score: RiskScore, insufficient: bool, unavailable: List[str]
 ) -> List[str]:
     """Synthesised assessment lines — the raw evidence stays in why_malicious."""
     strength = risk_score.evidence_strength or "none"
     findings = [
-        f"Deterministic skor {risk_score.score}/100 ({risk_score.level.value}); "
+        f"Deterministic skor {risk_score.score}/100 ({risk_score.verdict}); "
         f"kanıt gücü: {_EVIDENCE_STRENGTH_TR.get(strength, strength)}; "
         f"detection confidence %{round(risk_score.detection_confidence * 100)}."
     ]
     coverage = dict(getattr(risk_score, "provider_coverage", {}) or {})
     if insufficient:
         findings.append(
-            "Yetersiz veri: hiçbir provider kullanılabilir sonuç döndürmedi. "
+            f"Yetersiz veri: {_insufficient_text(risk_score)}. "
             "Düşük skor IOC'nin güvenli olduğu anlamına gelmez."
         )
     elif coverage:
@@ -1637,11 +1662,11 @@ class AIAnalyzer:
 
         summary = (
             f"{'AI analizi çalıştırılmadı' if ai_skipped else 'AI analizi kullanılamadı'}"
-            f". Deterministic skor: {risk_score.score}/100 ({risk_score.level.value})."
+            f". Deterministic skor: {risk_score.score}/100 ({risk_score.verdict})."
         )
         if ai_skipped:
             analyst_note = (
-                "AI analizi bilinçli olarak çalıştırılmadı: provider verisi olmadan "
+                "AI analizi bilinçli olarak çalıştırılmadı: yeterli provider verisi olmadan "
                 "AI yalnızca IOC değerine dayanarak spekülasyon yapabilirdi. IOC'yi "
                 "iç telemetri üzerinden manuel olarak inceleyin."
             )
@@ -1658,8 +1683,8 @@ class AIAnalyzer:
             )
         if insufficient:
             summary += (
-                " Yetersiz veri: hiçbir provider kullanılabilir sonuç "
-                "döndürmedi — bu skor IOC'nin güvenli olduğu anlamına gelmez."
+                f" Yetersiz veri: {_insufficient_text(risk_score)} "
+                "— bu skor IOC'nin güvenli olduğu anlamına gelmez."
             )
 
         # Evidence list only when it actually supports a malicious reading;
@@ -1670,8 +1695,7 @@ class AIAnalyzer:
         weak_signals: List[WeakSignal] = []
         if insufficient:
             weak_signals.append(WeakSignal(
-                message="Hiçbir provider kullanılabilir veri döndürmedi; "
-                        "değerlendirme kanıt içermiyor.",
+                message=f"Yetersiz veri: {_insufficient_text(risk_score)}.",
                 signal_type="weak_evidence",
             ))
         elif strength == "weak":

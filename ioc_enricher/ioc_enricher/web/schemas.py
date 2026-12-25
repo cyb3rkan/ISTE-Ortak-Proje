@@ -205,6 +205,13 @@ class RiskDTO(BaseModel):
     provider_coverage: Optional[Dict[str, int]] = None
     # Names of providers that failed (error / timeout / rate limit).
     unavailable_providers: Optional[List[str]] = None
+    # What to show: ``level``, or "UNKNOWN" for insufficient_data.
+    verdict: Optional[str] = None
+    # VirusTotal detections contradict GreyNoise RIOT / the AbuseIPDB whitelist.
+    requires_human_review: Optional[bool] = None
+    # LOW, and VirusTotal answered with 0 malicious. Only then may a client
+    # say that no threat is known.
+    no_known_threat: Optional[bool] = None
 
 
 class ProviderResultDTO(BaseModel):

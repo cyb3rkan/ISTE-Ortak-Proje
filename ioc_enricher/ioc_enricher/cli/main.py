@@ -232,7 +232,7 @@ def main(argv: list[str] | None = None) -> int:
                 if getattr(res.risk_score, "evidence_status", None) == "insufficient_data":
                     icon = "❔"
                 print(f"  {icon} {terminal_safe(raw):<45}  score={res.risk_score.score:>3}  "
-                      f"{res.risk_score.level.value}{_evidence_note(res)}")
+                      f"{res.risk_score.verdict}{_evidence_note(res)}")
                 saved = _save_report(reporter, res, args.save)
                 if saved:
                     print(f"     {saved}")

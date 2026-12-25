@@ -47,7 +47,32 @@ final score above the provider envelope.
 | ratio ≥ 0.80 and ≥ 20 engines | 85 |
 | ratio ≥ 0.50 and ≥ 10 malicious | 75 |
 | ratio ≥ 0.20 and ≥ 5 malicious | 55 |
+| ≥ 10 malicious, whatever the ratio | 55 |
 | strong VirusTotal (first row) + OTX ≥ 10 / ≥ 25 pulses | 85 / 90 |
+
+**IP and domain IOCs** — by the number of VirusTotal engines that say
+malicious (`network_vt_floor`); no floor applies when the score is already
+higher:
+
+| Evidence | Score floor |
+|---|---|
+| 5–9 engines | 35 (`MEDIUM`) |
+| ≥ 10 engines | 60 (`HIGH`) |
+| ≥ 10 engines and AbuseIPDB ≥ 90% | 70 (`HIGH`) |
+| ≥ 20 engines and (AbuseIPDB ≥ 90% or OTX ≥ 10 pulses) | 85 (`CRITICAL`) |
+
+Exceptions: an IP with AbuseIPDB `is_tor` gets no floor and keeps its
+provider score. When GreyNoise RIOT or the AbuseIPDB whitelist vouches for
+the IP, no floor applies either; with 5 or more malicious engines the result
+gets `risk.requires_human_review: true` and a reason naming the conflict.
+
+Known internet scanners: when AbuseIPDB's `domain` field is `censys.com`,
+`shadowserver.org`, `modat.io` or a subdomain of one of them, no floor
+applies, the provider points stay as they are, the result gets
+`risk.requires_human_review: true` and a reason names the floor that was not
+applied. Only `domain` counts; reverse DNS (`hostnames`), the ISP text and
+OTX tags do not. Without an AbuseIPDB answer there is no exception. The list
+has one place in the code: `KNOWN_SCANNER_DOMAINS` in `core/scoring.py`.
 
 **Known test files** (EICAR family, `core/eicar.py`) keep their score but get
 an operational note ("safe by design … indicates working detection"),
@@ -84,12 +109,17 @@ change the thresholds.
 | `provider_coverage.responded` | `success` with something to judge (VirusTotal needs at least one engine verdict) |
 | `provider_coverage.not_found` | Answered, but had no record / no analysis |
 | `provider_coverage.failed` | `error`, `timeout` or `rate_limited`; also listed in `unavailable_providers` |
-| `evidence_status` | `insufficient_data` when nothing responded with evidence; otherwise `partial` when any provider failed; otherwise `complete` |
+| `evidence_status` | `insufficient_data` when nothing responded with evidence, or for a `LOW` hash VirusTotal has no verdict on; otherwise `partial` when any provider failed; otherwise `complete` |
+| `verdict` | What to show: `UNKNOWN` for `insufficient_data`, otherwise `level` |
+| `no_known_threat` | `true` only for a `LOW` score with a VirusTotal verdict and no malicious engine; only then does the UI say that no threat is known |
+
+For a hash VirusTotal has no record of, OTX pulses alone are not evidence: a
+pulse is a mention, not a malicious verdict.
 
 Read the level together with `evidence_status`: a `LOW` with `partial` or
 `insufficient_data` evidence means "not enough evidence", not "clean". The
-web UI and the JSON/Markdown reports show this explicitly; the CLI terminal
-and table formats do not (see [CLI Usage](../cli/usage.md)).
+web UI, the reports and the CLI show this explicitly, with `UNKNOWN` in place
+of the level for `insufficient_data` (see [CLI Usage](../cli/usage.md)).
 
 ---
 
@@ -103,7 +133,7 @@ and table formats do not (see [CLI Usage](../cli/usage.md)).
 - `evidence_strength` is `none`, `weak`, `moderate`, `strong` or
   `very_strong`.
 - Human review (`ai_analysis.requires_human_review`) is required for
-  `insufficient_data`, and for scores in the ambiguous band
+  `insufficient_data`, for `risk.requires_human_review`, and for scores in the ambiguous band
   `HUMAN_REVIEW_MIN`–`HUMAN_REVIEW_MAX` (35–65) unless the evidence is
   `strong`/`very_strong` or the IOC is a known test file. The AI may add a
   review flag but never clear one.
@@ -132,6 +162,12 @@ Final        85 → CRITICAL, evidence_status complete
   review thresholds.
 - Provider data can be wrong, outdated or manipulated; a high score is a
   triage signal, not proof.
+- Real threats that only a few engines (1–4) flag can stay `LOW`. In the
+  December 2026 check, 172.86.88.188 and 144.172.112.50, published by Talos as
+  BeaverTail infrastructure (3 engines each), scored 13.
+- Shared-hosting IPs can show as `MEDIUM` because of reports about other sites
+  on them: GitHub Pages 185.199.111.153 (28) and Netlify 75.2.60.5 (23). These
+  points come from AbuseIPDB and OTX, not from the floors.
 - Providers that failed are excluded from the score instead of being
   retried later; check `unavailable_providers`.
 - A cache hit recomputes the score from cached provider data, which can be

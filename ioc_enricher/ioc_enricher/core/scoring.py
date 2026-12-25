@@ -205,7 +205,50 @@ _HASH_FLOORS: Tuple = (
     (0.80, 20, 0,   85, RiskLevel.HIGH),
     (0.50, 0, 10,   75, RiskLevel.HIGH),
     (0.20, 0, 5,    55, RiskLevel.MEDIUM),
+    (0.0,  0, 10,   55, RiskLevel.MEDIUM),  # 10+ engines, whatever the ratio
 )
+
+# Owners of well-known internet-wide research scanners, as AbuseIPDB's
+# ``domain`` field names them. Their IPs collect many reports and detections
+# without being a threat. The only list; documented in docs/*/scoring.
+KNOWN_SCANNER_DOMAINS = ("censys.com", "shadowserver.org", "modat.io")
+
+_NETWORK_TYPES = frozenset({IOCType.IPV4, IOCType.IPV6, IOCType.DOMAIN})
+
+
+def _network_vt_floor(malicious: int, abuse_conf: int, otx_pulses: int) -> Optional[int]:
+    """Score floor of an IP / domain by VirusTotal's malicious count, or ``None``."""
+    if malicious >= 20 and (abuse_conf >= 90 or otx_pulses >= 10):
+        return 85
+    if malicious >= 10:
+        return 70 if abuse_conf >= 90 else 60
+    return 35 if malicious >= 5 else None
+
+
+def _known_scanner(abuseipdb: Optional[ProviderResult]) -> Optional[str]:
+    """
+    The scanner domain AbuseIPDB names as the IP's owner, or ``None``.
+
+    Only ``domain`` counts (an exact match or a real subdomain): reverse DNS
+    is set by whoever controls the IP, so it could be used to dodge a floor.
+    """
+    if not abuseipdb or not abuseipdb.is_success() or not isinstance(abuseipdb.data, dict):
+        return None
+    domain = abuseipdb.data.get("domain")
+    if not isinstance(domain, str):
+        return None
+    domain = domain.strip().lower().rstrip(".")
+    return next(
+        (d for d in KNOWN_SCANNER_DOMAINS if domain == d or domain.endswith("." + d)), None
+    )
+
+
+def _flag(result: Optional[ProviderResult], key: str) -> bool:
+    """True when a successful answer carries ``key: True``."""
+    return bool(
+        result and result.is_success() and isinstance(result.data, dict)
+        and result.data.get(key) is True
+    )
 
 
 class RiskScorer:
@@ -360,6 +403,45 @@ class RiskScorer:
                 if floor_reason:
                     reasons.append(floor_reason)
 
+        # IP / domain floor. Tor exit nodes keep their provider score (shared
+        # infrastructure); an IP a trusted source vouches for goes to a human.
+        network_floor: Optional[int] = None
+        trusted_conflict = False
+        if ioc_type in _NETWORK_TYPES and not _flag(provider_results.get("AbuseIPDB"), "is_tor"):
+            network_floor = _network_vt_floor(vt_malicious or 0, abuse_conf, otx_pulses)
+            trusted_by = [
+                label for name, key, label in (
+                    ("GreyNoise", "riot", "GreyNoise RIOT"),
+                    ("AbuseIPDB", "is_whitelisted", "AbuseIPDB whitelist"),
+                ) if _flag(provider_results.get(name), key)
+            ]
+            scanner = _known_scanner(provider_results.get("AbuseIPDB"))
+            if network_floor is not None and scanner:
+                reasons.append(
+                    f"Bilinen internet tarayıcısı ({scanner}, AbuseIPDB domain): "
+                    f"{vt_malicious} VT engine için {network_floor} puanlık taban bu "
+                    "yüzden uygulanmadı — insan incelemesi gerekli."
+                )
+            if network_floor is not None and trusted_by:
+                reasons.append(
+                    f"Çelişkili kanıt: {vt_malicious} VT engine malicious diyor, "
+                    f"{' ve '.join(trusted_by)} güvenilir diyor — insan incelemesi gerekli."
+                )
+            if network_floor is not None and (scanner or trusted_by):
+                network_floor = None
+                trusted_conflict = True
+        network_floor_applied = network_floor is not None and network_floor > total
+        if network_floor_applied:
+            adjustments.append(ScoreAdjustment(
+                key="network_vt_floor",
+                label="IP/domain evidence floor (VirusTotal detection sayısı)",
+                points=network_floor - total,
+            ))
+            total = network_floor
+            reasons.append(
+                f"IP/domain floor: {vt_malicious} VT engine malicious → skor tabanı {network_floor}."
+            )
+
         # URL-mode calibration. Pattern-only escalation is bounded; the high
         # floors require provider corroboration (VT / OTX / category labels).
         url_applied_signals: List[str] = []
@@ -425,6 +507,26 @@ class RiskScorer:
             is_url=is_url,
             url_sig=url_sig,
             suspicious_categories=suspicious_categories,
+        )
+
+        # A verdict lifted by the IP / domain floor rests on many engines, which
+        # the ratio-based buckets above would still call weak evidence.
+        if network_floor is not None and network_floor >= 60:
+            if network_floor >= 70:
+                if evidence_strength != "very_strong":
+                    evidence_strength = "strong"
+            elif evidence_strength in ("none", "weak"):
+                evidence_strength = "moderate"
+            detection_confidence = round(min(0.95, detection_confidence + 0.35), 2)
+
+        # A hash no VirusTotal engine has judged is unknown, not low risk: the
+        # only other hash source (OTX) reports mentions, not verdicts.
+        vt_judged = bool(vt_total)
+        if is_hash and not vt_judged and level == RiskLevel.LOW:
+            evidence_status = "insufficient_data"
+        no_known_threat = (
+            level == RiskLevel.LOW and vt_judged and not vt_malicious
+            and evidence_status != "insufficient_data"
         )
 
         # EICAR / known-test-file handling — overlay on top of the score.
@@ -495,6 +597,8 @@ class RiskScorer:
         )
         if is_hash and (floor_applied or 0) > provider_envelope_total:
             applied_floors_out.append("hash_evidence_floor")
+        if network_floor_applied:
+            applied_floors_out.append("network_vt_floor")
         if total > provider_envelope_total and (
             applied_floors_out or is_hash or is_url
         ):
@@ -528,6 +632,8 @@ class RiskScorer:
             evidence_status=evidence_status,
             provider_coverage=provider_coverage,
             unavailable_providers=unavailable,
+            requires_human_review=trusted_conflict,
+            no_known_threat=no_known_threat,
         )
 
     @staticmethod

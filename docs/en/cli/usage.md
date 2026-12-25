@@ -129,9 +129,9 @@ no provider returned usable data never reads as a clean `0/100 LOW`:
 | Format | Shows |
 |---|---|
 | `terminal` | `Evidence: insufficient data — … this score is not a clean verdict.`, `Evidence: partial — 1/2 providers returned data; unavailable: …` or `Evidence: complete — …`; ❔ replaces the level mark when there is no evidence |
-| `table` | `Evidence Status`, `Providers With Data`, `Unavailable Providers` rows; `No usable data; not a clean verdict` note |
+| `table` | `Evidence Status`, `Providers With Data`, `Unavailable Providers` rows; `Not enough data; not a clean verdict` note |
 | `markdown` | `Evidence Status` metric row; "Insufficient data" / "Partial coverage" note |
-| `json`, `ndjson` | `evidence_status`, `provider_coverage`, `unavailable_providers` |
+| `json`, `ndjson` | `verdict`, `evidence_status`, `provider_coverage`, `unavailable_providers` |
 | `--file` batch line | `(insufficient data — not a clean verdict)` or `(partial: N provider(s) unavailable)`; ❔ instead of ✅ |
 
 The JSON record has the top-level keys `metadata` (`ioc`, `ioc_type`,

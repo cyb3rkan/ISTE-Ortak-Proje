@@ -148,6 +148,15 @@ def _coverage(rs) -> tuple[int, int, int, list[str]]:
     return _count("queried"), _count("responded"), _count("not_found"), unavailable
 
 
+def _needs_review(result) -> bool:
+    """The review flag of the score or of the (optional) analysis."""
+    ai = result.ai_analysis
+    return bool(
+        getattr(result.risk_score, "requires_human_review", None)
+        or (ai and ai.requires_human_review)
+    )
+
+
 def _evidence_text(rs) -> str | None:
     """
     One line saying how much evidence the score rests on, or ``None`` when
@@ -159,7 +168,10 @@ def _evidence_text(rs) -> str | None:
         return None
     queried, responded, not_found, unavailable = _coverage(rs)
     if status == "insufficient_data":
-        what = "no provider was queried" if not queried else "no provider returned usable data"
+        if responded:
+            what = "VirusTotal has no verdict for this hash"
+        else:
+            what = "no provider was queried" if not queried else "no provider returned usable data"
         return f"insufficient data — {what}; this score is not a clean verdict."
     counts = f"{responded}/{queried} providers returned data"
     if not_found:
@@ -209,7 +221,7 @@ class ReportGenerator:
             row("From Cache", "Yes" if r.from_cache else "No"),
             sep,
             row("Risk Score", f"{rs.score}/100"),
-            row("Risk Level", rs.level.value),
+            row("Risk Level", rs.verdict),
             row("Detection Confidence", f"{rs.detection_confidence:.0%}"),
         ]
 
@@ -223,13 +235,13 @@ class ReportGenerator:
             if unavailable:
                 lines.append(row("Unavailable Providers", ", ".join(unavailable)))
             if evidence_status == "insufficient_data":
-                lines.append(row("Note", "No usable data; not a clean verdict"))
+                lines.append(row("Note", "Not enough data; not a clean verdict"))
 
         if r.ai_analysis:
             ai = r.ai_analysis
             lines += [
                 row("AI Confidence", f"{ai.ai_confidence:.0%}"),
-                row("Human Review Required", "YES" if ai.requires_human_review else "No"),
+                row("Human Review Required", "YES" if _needs_review(r) else "No"),
             ]
 
         lines.append(sep)
@@ -271,7 +283,7 @@ class ReportGenerator:
         """Render *result* as a Markdown document."""
         r = result
         rs = r.risk_score
-        emoji = _LEVEL_EMOJI.get(rs.level, "ℹ️")
+        emoji = "❔" if rs.verdict == "UNKNOWN" else _LEVEL_EMOJI.get(rs.level, "ℹ️")
         lines: list[str] = []
 
         # Header
@@ -298,7 +310,7 @@ class ReportGenerator:
             "",
             "## 🎯 Risk Assessment",
             "",
-            f"### {emoji} Score: {rs.score}/100 — {rs.level.value}",
+            f"### {emoji} Score: {rs.score}/100 — {rs.verdict}",
             "",
             f"| Metric | Value |",
             f"|--------|-------|",
@@ -315,7 +327,7 @@ class ReportGenerator:
             ai = r.ai_analysis
             lines += [
                 f"| **AI Confidence** | {ai.ai_confidence:.0%} |",
-                f"| **Human Review Required** | {'⚠️ YES' if ai.requires_human_review else 'No'} |",
+                f"| **Human Review Required** | {'⚠️ YES' if _needs_review(r) else 'No'} |",
             ]
         lines.append("")
 
@@ -357,7 +369,9 @@ class ReportGenerator:
         evidence_status = getattr(rs, "evidence_status", None)
         if evidence_status == "insufficient_data":
             lines += [
-                "> ⚠️ **Insufficient data:** no provider returned usable data. "
+                "> ⚠️ **Insufficient data:** "
+                + ("VirusTotal has no verdict for this hash. " if _coverage(rs)[1]
+                   else "no provider returned usable data. ") +
                 "A low score does not mean the IOC is safe.",
                 "",
             ]
@@ -517,7 +531,7 @@ class ReportGenerator:
             thin,
             f"{c['BOLD']}🎯  RISK SCORE:{c['RESET']}  "
             f"{level_c}{c['BOLD']}{rs.score}/100{c['RESET']}  "
-            f"{emoji}  {level_c}{c['BOLD']}{rs.level.value}{c['RESET']}",
+            f"{emoji}  {level_c}{c['BOLD']}{rs.verdict}{c['RESET']}",
             f"    Detection Confidence: {rs.detection_confidence:.0%}",
         ]
         if evidence:
@@ -529,7 +543,7 @@ class ReportGenerator:
         ]
 
         # Human review warning
-        if r.ai_analysis and r.ai_analysis.requires_human_review:
+        if _needs_review(r):
             lines.append(
                 f"  {c['YELLOW']}⚠️  HUMAN REVIEW RECOMMENDED — evidence is ambiguous{c['RESET']}"
             )

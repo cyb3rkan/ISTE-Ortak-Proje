@@ -45,6 +45,7 @@ EVERYDAY_SUMMARY_KEYS = frozenset({
 _EVERYDAY_RISK_FIELDS = frozenset({
     "score", "level", "breakdown", "detection_confidence", "evidence_status",
     "evidence_strength", "is_known_test_file", "provider_coverage", "unavailable_providers",
+    "verdict", "requires_human_review", "no_known_threat",
 })
 
 _EVERYDAY_META_KEYS = frozenset({"from_cache", "timestamp", "request_id"})
@@ -183,13 +184,17 @@ def _md(text: Any) -> str:
 def everyday_markdown(dto: EnrichmentDTO) -> str:
     """A plain-language markdown report built only from an everyday-shaped DTO."""
     risk = dto.risk
-    level = _LEVEL_TR.get(str(risk.level).upper(), _md(risk.level))
+    if risk.evidence_status == "insufficient_data":
+        level = "Bilinmiyor"
+    else:
+        level = _LEVEL_TR.get(str(risk.level).upper(), _md(risk.level))
     lines: List[str] = [
         "# IOC Analiz Raporu",
         "",
         f"- **Gösterge:** {_md(dto.ioc)}",
         f"- **Tür:** {_md(dto.ioc_type)}",
         f"- **Risk:** {level} ({_md(risk.score)}/100)",
+        *(["- **Not:** İnsan incelemesi gerekli"] if risk.requires_human_review else []),
         "",
         "## Kaynaklar",
         "",

@@ -46,7 +46,31 @@ zarfının üzerindeki bir nihai skoru açıklar.
 | oran ≥ 0,80 ve ≥ 20 motor | 85 |
 | oran ≥ 0,50 ve ≥ 10 zararlı | 75 |
 | oran ≥ 0,20 ve ≥ 5 zararlı | 55 |
+| ≥ 10 zararlı, oran ne olursa olsun | 55 |
 | güçlü VirusTotal (ilk satır) + OTX ≥ 10 / ≥ 25 pulse | 85 / 90 |
+
+**IP ve domain IOC'leri** — VirusTotal'da zararlı diyen motor sayısına göre
+(`network_vt_floor`); skor zaten daha yüksekse floor uygulanmaz:
+
+| Kanıt | Skor floor'u |
+|---|---|
+| 5–9 motor | 35 (`MEDIUM`) |
+| ≥ 10 motor | 60 (`HIGH`) |
+| ≥ 10 motor ve AbuseIPDB ≥ %90 | 70 (`HIGH`) |
+| ≥ 20 motor ve (AbuseIPDB ≥ %90 veya OTX ≥ 10 pulse) | 85 (`CRITICAL`) |
+
+İstisnalar: AbuseIPDB `is_tor` olan IP'lerde floor uygulanmaz, skor sağlayıcı
+puanlarında kalır. GreyNoise RIOT veya AbuseIPDB whitelist IP'yi güvenilir
+sayıyorsa floor yine uygulanmaz; 5 veya daha fazla motor zararlı diyorsa
+`risk.requires_human_review: true` olur ve çelişki gerekçelere yazılır.
+
+Bilinen internet tarayıcıları: AbuseIPDB'nin `domain` alanı `censys.com`,
+`shadowserver.org`, `modat.io` veya bunların bir alt alan adıysa floor
+uygulanmaz, sağlayıcı puanları aynen kalır, `risk.requires_human_review: true`
+olur ve uygulanmayan floor gerekçelere yazılır. Yalnızca `domain` alanına
+bakılır; ters DNS (`hostnames`), ISP metni ve OTX etiketleri kullanılmaz.
+AbuseIPDB yanıt vermediyse istisna yoktur. Liste kodda tek yerdedir:
+`core/scoring.py` içindeki `KNOWN_SCANNER_DOMAINS`.
 
 **Bilinen test dosyaları** (EICAR ailesi, `core/eicar.py`) skorlarını korur
 ama bir operasyonel not ("safe by design … indicates working detection"),
@@ -84,12 +108,17 @@ eşikleri değiştirir.
 | `provider_coverage.responded` | Değerlendirilecek bir şeyle `success` (VirusTotal için en az bir motor hükmü gerekir) |
 | `provider_coverage.not_found` | Yanıt verdi ama kayıt / analiz yoktu |
 | `provider_coverage.failed` | `error`, `timeout` veya `rate_limited`; ayrıca `unavailable_providers` içinde listelenir |
-| `evidence_status` | Kanıtla yanıt veren yoksa `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
+| `evidence_status` | Kanıtla yanıt veren yoksa veya VirusTotal'ın hüküm vermediği bir hash `LOW` seviyesindeyse `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
+| `verdict` | Gösterilecek sonuç: `insufficient_data` ise `UNKNOWN`, değilse `level` |
+| `no_known_threat` | Yalnızca `LOW` skorda, VirusTotal hüküm verdiyse ve zararlı diyen motor yoksa `true`; arayüz "bilinen bir tehdit yok" ifadesini yalnızca o zaman kullanır |
+
+VirusTotal'da kaydı olmayan bir hash'te OTX pulse'ları tek başına kanıt
+sayılmaz: pulse bir bahistir, zararlı hükmü değildir.
 
 Seviyeyi `evidence_status` ile birlikte okuyun: `partial` veya
 `insufficient_data` kanıtlı bir `LOW`, "temiz" değil "yeterli kanıt yok"
-demektir. Web arayüzü ve JSON/Markdown raporları bunu açıkça gösterir; CLI
-terminal ve tablo biçimleri göstermez (bkz. [CLI Kullanımı](../cli/usage.md)).
+demektir. Web arayüzü, raporlar ve CLI
+bunu açıkça gösterir; `insufficient_data` için seviye yerine `UNKNOWN` yazar (bkz. [CLI Kullanımı](../cli/usage.md)).
 
 ---
 
@@ -103,7 +132,7 @@ terminal ve tablo biçimleri göstermez (bkz. [CLI Kullanımı](../cli/usage.md)
 - `evidence_strength`; `none`, `weak`, `moderate`, `strong` veya
   `very_strong` olur.
 - İnsan incelemesi (`ai_analysis.requires_human_review`) `insufficient_data`
-  için ve belirsiz bant `HUMAN_REVIEW_MIN`–`HUMAN_REVIEW_MAX` (35–65)
+  ve `risk.requires_human_review` için ve belirsiz bant `HUMAN_REVIEW_MIN`–`HUMAN_REVIEW_MAX` (35–65)
   içindeki skorlar için gerekir; kanıt `strong`/`very_strong` ise veya IOC
   bilinen bir test dosyasıysa gerekmez. AI bir inceleme işareti ekleyebilir
   ama asla kaldıramaz.
@@ -132,6 +161,12 @@ Sonuç        85 → CRITICAL, evidence_status complete
   yapılandırılamaz.
 - Sağlayıcı verisi yanlış, eski veya manipüle edilmiş olabilir; yüksek skor
   bir triage sinyalidir, kanıt değildir.
+- Az sayıda motorun (1–4) işaretlediği gerçek tehditler `LOW` kalabilir. Aralık
+  2026 denemesinde Talos'un BeaverTail altyapısı olarak yayımladığı
+  172.86.88.188 ve 144.172.112.50 (3'er motor) 13 puan aldı.
+- Paylaşımlı hosting IP'leri, üzerlerindeki başka sitelerin raporları yüzünden
+  `MEDIUM` görünebilir: GitHub Pages 185.199.111.153 (28) ve Netlify 75.2.60.5
+  (23). Bu puan AbuseIPDB ve OTX'ten gelir, floor'lardan değil.
 - Başarısız sağlayıcılar daha sonra yeniden denenmek yerine skora
   katılmaz; `unavailable_providers` değerini kontrol edin.
 - Önbellek isabeti skoru, `CACHE_TTL_HOURS` kadar eski olabilecek önbellekteki

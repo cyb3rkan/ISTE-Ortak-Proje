@@ -194,6 +194,17 @@ class RiskScore:
     provider_coverage: Dict[str, int] = field(default_factory=dict)
     # Providers that were queried but failed (error / timeout / rate limit).
     unavailable_providers: List[str] = field(default_factory=list)
+    # True when VirusTotal detections contradict a source that vouches for the
+    # IP (GreyNoise RIOT, AbuseIPDB whitelist): a person has to decide.
+    requires_human_review: Optional[bool] = None
+    # True only for a LOW score that VirusTotal's engines confirmed (it
+    # answered, 0 malicious). ``None`` for results from before this field.
+    no_known_threat: Optional[bool] = None
+
+    @property
+    def verdict(self) -> str:
+        """What to show: the level, or "UNKNOWN" when nothing supports it."""
+        return "UNKNOWN" if self.evidence_status == "insufficient_data" else self.level.value
 
 
 # ---------------------------------------------------------------------------
@@ -352,6 +363,9 @@ class EnrichmentResult:
             "risk_assessment": {
                 "score": self.risk_score.score,
                 "level": self.risk_score.level.value,
+                "verdict": self.risk_score.verdict,
+                "requires_human_review": self.risk_score.requires_human_review,
+                "no_known_threat": self.risk_score.no_known_threat,
                 "detection_confidence": self.risk_score.detection_confidence,
                 "reasons": self.risk_score.reasons,
                 "active_data_points": self.risk_score.active_data_points,

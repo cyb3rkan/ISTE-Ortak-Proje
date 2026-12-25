@@ -288,6 +288,9 @@ def to_risk_dto(result: EnrichmentResult) -> RiskDTO:
             [str(n)[:64] for n in unavailable][:16]
             if isinstance(unavailable, (list, tuple)) and unavailable else None
         ),
+        verdict=getattr(risk, "verdict", None),
+        requires_human_review=getattr(risk, "requires_human_review", None),
+        no_known_threat=getattr(risk, "no_known_threat", None),
     )
 
 

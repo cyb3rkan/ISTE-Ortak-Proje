@@ -305,11 +305,12 @@ class TestHashModeFloor:
                 "total_engines": 75,
             }),
         }
-        # IP type: no hash floor → score stays at the per-provider envelope.
+        # IP type: the count-based IP / domain floor applies, not the hash one.
         risk = self.scorer.score(
             results, ioc_value="1.2.3.4", ioc_type=IOCType.IPV4
         )
-        assert risk.score <= 40  # roughly 30 VT pts, no hash floor
+        assert risk.score == 60
+        assert risk.applied_floors == ["network_vt_floor"]
 
     def test_no_ioc_type_keeps_legacy_behaviour(self):
         """Backward compat: scoring without ioc_type matches the old envelope."""

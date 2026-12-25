@@ -281,7 +281,19 @@ Residual risks (unchanged by this design):
 Per-client fixed-window limits: `/enrich` 30/min, `/enrich/batch` 5/min,
 `DELETE /cache` 1/min, `POST /auth/login` 10/min, `POST /auth/refresh`
 30/min; health is exempt. Login attempts are counted whether they succeed or
-fail, so a 429 never reveals whether a password guess was right. In-memory by
+fail, so a 429 never reveals whether a password guess was right.
+
+Logins are also limited per account, from any client:
+`IOC_WEB_LOGIN_ACCOUNT_RATE_LIMIT` (default 20) attempts per 15 minutes. A
+completed sign-in (second factor included) sets `ioc_known_device`, an
+HttpOnly cookie valid for 90 days. It is no credential and opens no session;
+it only gives that browser an attempt budget of its own for that account, so
+someone guessing from elsewhere cannot lock the owner out. An owner on a new
+browser, or after clearing cookies, can still be delayed for up to 15 minutes
+during an attack. Anyone who has signed in before keeps this separate budget
+until the cookie expires, also after a password change.
+
+All limits are kept in-memory by
 default; Redis-backed when `IOC_WEB_REDIS_URL` is set (required for correct
 limits across workers). On a Redis error the limiter degrades to per-process
 in-memory counters rather than failing open.

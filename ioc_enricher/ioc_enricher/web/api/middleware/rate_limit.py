@@ -36,7 +36,6 @@ Design notes:
 """
 from __future__ import annotations
 
-import hashlib
 import ipaddress
 import logging
 import threading
@@ -47,6 +46,8 @@ from typing import Dict, Iterable, List, Optional, Tuple, Union
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse
+
+from ..security.device_cookie import identifier_digest
 
 
 _WINDOW_SECONDS = 60.0
@@ -491,7 +492,9 @@ LOGIN_ACCOUNT_ROUTE_KEY = "auth_login_account"
 LOGIN_ACCOUNT_WINDOW_SECONDS = 900.0
 
 
-def charge_login_account(request: Request, identifier: str) -> Optional[JSONResponse]:
+def charge_login_account(
+    request: Request, identifier: str, *, known_device: Optional[str] = None
+) -> Optional[JSONResponse]:
     """
     Count one login attempt against the account named by *identifier*.
 
@@ -499,12 +502,17 @@ def charge_login_account(request: Request, identifier: str) -> Optional[JSONResp
     counted and a 429 never tells whether a guess was right. The key is a
     digest of the case-folded identifier, so unknown names are throttled the
     same way as real accounts and no username is stored in the limiter.
+
+    *known_device* is the id of a browser that signed in to this account
+    before (:mod:`..security.device_cookie`). It has a budget of its own, of
+    the same size: attempts made elsewhere cannot lock the owner out, and it
+    does not add guesses to the budget strangers share.
     Returns the 429 to send, or ``None``. No-op when rate limiting is off.
     """
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:
         return None
-    key = hashlib.sha256(identifier.strip().casefold().encode("utf-8")).hexdigest()
+    key = f"device:{known_device}" if known_device else identifier_digest(identifier)
     retry_after = limiter.check(LOGIN_ACCOUNT_ROUTE_KEY, key)
     if retry_after is None:
         return None

@@ -124,7 +124,8 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
   (30/min). IPv6 clients are counted per /64 network, so rotating addresses
   inside one prefix does not reset a limit. `/auth/login` is also limited per
   account, from any client: `IOC_WEB_LOGIN_ACCOUNT_RATE_LIMIT` (20) attempts
-  per 15 minutes (0 = off). In-memory by default (expired windows are swept);
+  per 15 minutes (0 = off). A browser that signed in to the account before has
+  its own budget, so strangers cannot lock the owner out of it. In-memory by default (expired windows are swept);
   **Redis-backed when `IOC_WEB_REDIS_URL` is set** — required for correct
   limiting across multiple workers.
 - IOC units protect provider quotas: `/enrich` costs 1, `/enrich/batch` 1 per

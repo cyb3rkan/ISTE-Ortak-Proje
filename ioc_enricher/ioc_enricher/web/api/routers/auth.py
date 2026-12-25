@@ -47,6 +47,7 @@ from ..security.auth import (
     EmailNotVerifiedError,
 )
 from ..security.csrf import create_csrf_token, verify_csrf
+from ..security.device_cookie import known_device, remember_device
 from ..security.jwt_tokens import (
     MFA_TOKEN_TTL,
     MFA_TOKEN_TYPE,
@@ -308,7 +309,10 @@ def login(
     config = _ensure_jwt_config(settings)
 
     # Per-account throttle, before the (Argon2) password check.
-    limited = charge_login_account(request, payload.username)
+    limited = charge_login_account(
+        request, payload.username,
+        known_device=known_device(request, config.secret, payload.username),
+    )
     if limited is not None:
         return limited
 
@@ -344,7 +348,9 @@ def login(
             mfa_token=mfa_token, expires_in=int(MFA_TOKEN_TTL.total_seconds())
         )
 
-    return _issue_tokens(request, response, settings, config, user)
+    tokens = _issue_tokens(request, response, settings, config, user)
+    remember_device(response, settings, config.secret, (user.username, user.email))
+    return tokens
 
 
 _MFA_FAILED = "Doğrulama kodu geçersiz veya süresi dolmuş. Yeniden giriş yapın."
@@ -392,7 +398,9 @@ def login_mfa(
         raise AuthUnavailableError("Kimlik doğrulama geçici olarak kullanılamıyor.") from exc
     except AccountStoreUnavailable as exc:
         raise AuthUnavailableError("Kimlik doğrulama geçici olarak kullanılamıyor.") from exc
-    return _issue_tokens(request, response, settings, config, user, mfa=True)
+    tokens = _issue_tokens(request, response, settings, config, user, mfa=True)
+    remember_device(response, settings, config.secret, (user.username, user.email))
+    return tokens
 
 
 @router.post(

@@ -467,3 +467,15 @@ def test_second_factor_routes_share_the_guessing_budgets(method, path, bucket):
     from ioc_enricher.web.api.middleware.rate_limit import _classify
 
     assert _classify(path, method, "/api/v1") == bucket
+
+
+def test_a_browser_becomes_known_only_after_the_second_factor(env):
+    from ioc_enricher.web.api.security.device_cookie import DEVICE_COOKIE_NAME
+    client, app = env
+    secret, _recovery = _enroll(client, _user(client, app))
+    client.cookies.clear()
+    challenge = _login(client)
+    assert DEVICE_COOKIE_NAME not in " ".join(challenge.headers.get_list("set-cookie"))
+    done = _mfa_login(client, challenge.json()["mfa_token"], code=_code(secret, 1))
+    assert done.status_code == 200
+    assert DEVICE_COOKIE_NAME in " ".join(done.headers.get_list("set-cookie"))

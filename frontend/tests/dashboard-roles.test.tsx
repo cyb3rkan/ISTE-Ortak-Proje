@@ -59,6 +59,16 @@ beforeEach(() => {
         { id: 3, username: "c", email: "c@x", role: "analyst", is_active: true, email_verified: true, mfa_enabled: false, requested_role: null, created_at: "2026-11-01T00:00:00Z", last_login_at: null },
       ] });
     }
+    if (String(url).includes("/me/provider-keys")) {
+      const key = (provider: string, status: string) => ({
+        provider, name: provider, status, last4: status === "verified" ? "a1b2" : null,
+        updated_at: null, checked_at: null, server_key_configured: true,
+      });
+      return json({ encryption_configured: true, keys: [
+        key("virustotal", "verified"), key("abuseipdb", "verified"), key("shodan", "not_configured"),
+        key("otx", "not_configured"), key("greynoise", "not_configured"), key("zerobounce", "not_configured"),
+      ] });
+    }
     return json({ status: "ok", service: "ioc-enricher", version: "2.0.0", providers_configured: 6, ai_enabled: true });
   });
   vi.stubGlobal("fetch", fetchMock);
@@ -82,6 +92,51 @@ describe("everyday user", () => {
     expect(screen.queryByRole("region", { name: "Dikkat gerektirenler" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Yönetim" })).not.toBeInTheDocument();
     expect(adminCalls()).toHaveLength(0);
+  });
+});
+
+describe("everyday user · key coverage", () => {
+  it("shows how much of the score their verified keys can reach and the best key to add", async () => {
+    renderAs("user");
+    const card = await screen.findByRole("region", { name: "Kontrol gücün" });
+    await waitFor(() => expect(within(card).getByTestId("key-coverage")).toHaveTextContent("2 / 6"));
+    expect(card).toHaveTextContent("60/100");
+    expect(card).toHaveTextContent("AlienVault OTX");
+    expect(within(card).getByRole("link", { name: /Key ekle/ })).toHaveAttribute("href", "/settings/api-keys");
+  });
+
+  it("explains the risk levels in one line", async () => {
+    renderAs("user");
+    expect(await screen.findByRole("region", { name: "Sonuç nasıl okunur?" })).toHaveTextContent("Kritik");
+  });
+});
+
+describe("SOC member · tab overview", () => {
+  it("summarises this tab: analyses, cache savings, key coverage and the risk mix", async () => {
+    const now = Date.now();
+    sessionStorage.setItem(analysisLogKey("ayse"), JSON.stringify({
+      counts: { analyses: 4, hits: 1, saved: 5 },
+      entries: [
+        { ioc: "c.example", fromCache: false, writtenAt: now - 3_000, level: "CRITICAL", runId: null, runAt: null },
+        { ioc: "h.example", fromCache: false, writtenAt: now - 2_000, level: "HIGH", runId: null, runAt: null },
+        { ioc: "l.example", fromCache: true, writtenAt: now - 1_000, level: "LOW", runId: null, runAt: null },
+      ],
+    }));
+    renderAs("analyst");
+    const strip = await screen.findByRole("region", { name: "Bu sekmenin özeti" });
+    expect(within(strip).getByTestId("tab-analyses")).toHaveTextContent("4");
+    expect(within(strip).getByTestId("tab-analyses")).toHaveTextContent("2 yüksek / kritik");
+    expect(within(strip).getByTestId("tab-cache")).toHaveTextContent("%25");
+    expect(within(strip).getByTestId("tab-cache")).toHaveTextContent("5 provider sorgusu");
+    await waitFor(() => expect(within(strip).getByTestId("key-coverage")).toHaveTextContent("2 / 6"));
+    const mix = screen.getByRole("region", { name: "Risk dağılımı" });
+    expect(within(mix).getByRole("img", { name: "Risk dağılımı: 1 kritik, 1 yüksek, 0 orta, 1 düşük" })).toBeInTheDocument();
+  });
+
+  it("says so when the tab has no analyses yet", async () => {
+    renderAs("analyst");
+    const mix = await screen.findByRole("region", { name: "Risk dağılımı" });
+    expect(mix).toHaveTextContent("Henüz analiz yok");
   });
 });
 

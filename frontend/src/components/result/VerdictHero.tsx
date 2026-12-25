@@ -1,8 +1,14 @@
 /**
  * Verdict hero (designs A + D): the decision first — score ring, level, the
- * indicator and one plain sentence — tinted by the risk colour.
+ * indicator and one plain sentence — tinted by the risk colour. It is the
+ * only place of the result workspace that shows and copies the indicator;
+ * the page's actions sit in its toolbar.
  */
+import type { ReactNode } from "react";
+
 import { riskLabel, riskTone, textGrad } from "@/lib/riskTone";
+import { revealInvisible } from "@/lib/safeRender";
+import { consensus, sourceRows } from "@/lib/socSignals";
 import type { RiskTone } from "@/lib/riskTone";
 import type { EnrichmentDTO } from "@/types/api";
 import { verdictSentence } from "./verdictText";
@@ -36,7 +42,15 @@ function clampScore(score: unknown): number {
   return Math.max(0, Math.min(100, Math.round(n)));
 }
 
-export function VerdictHero({ result }: { result: EnrichmentDTO }) {
+interface VerdictHeroProps {
+  result: EnrichmentDTO;
+  /** SOC view: also shows how many sources call it malicious. */
+  analyst?: boolean;
+  /** Action row under the verdict (copy, panels). */
+  toolbar?: ReactNode;
+}
+
+export function VerdictHero({ result, analyst = false, toolbar }: VerdictHeroProps) {
   const tone = riskTone(result.risk.level);
   const score = clampScore(result.risk.score);
   const [from, to] = RING[tone];
@@ -44,6 +58,7 @@ export function VerdictHero({ result }: { result: EnrichmentDTO }) {
   const coverage = result.risk.provider_coverage;
   const queried = coverage?.queried;
   const responded = coverage?.responded;
+  const agreed = analyst ? consensus(sourceRows(result)) : null;
 
   return (
     <section className="glass p-5" data-testid="verdict-hero" aria-label="Analiz kararı">
@@ -54,18 +69,18 @@ export function VerdictHero({ result }: { result: EnrichmentDTO }) {
           style={{ background: `radial-gradient(closest-side, ${GLOW[tone]}, transparent)` }}
         />
       </div>
-      <div className="relative flex flex-col gap-5 sm:flex-row sm:items-center">
+      <div className="relative flex items-start gap-4 sm:items-center sm:gap-5">
         <div
           role="img"
           aria-label={`Risk skoru ${score}/100`}
-          className="grid h-24 w-24 shrink-0 place-items-center rounded-full"
+          className="grid h-16 w-16 shrink-0 place-items-center rounded-full sm:h-24 sm:w-24"
           style={{
             background: `conic-gradient(from 200deg, ${from}55, ${from} ${score * 0.45}%, ${to} ${score}%, rgb(60 60 100 / 0.45) ${score}%)`,
             boxShadow: `0 0 26px ${GLOW[tone]}`,
           }}
         >
-          <div className="grid h-[76px] w-[76px] place-items-center rounded-full bg-[radial-gradient(circle_at_50%_35%,#22224a,#15152c)]">
-            <span className={`text-3xl font-extrabold ${textGrad(tone)}`} aria-hidden="true">
+          <div className="grid h-[50px] w-[50px] place-items-center rounded-full bg-[radial-gradient(circle_at_50%_35%,#22224a,#15152c)] sm:h-[76px] sm:w-[76px]">
+            <span className={`text-xl font-extrabold sm:text-3xl ${textGrad(tone)}`} aria-hidden="true">
               {score}
             </span>
           </div>
@@ -73,7 +88,8 @@ export function VerdictHero({ result }: { result: EnrichmentDTO }) {
 
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="break-all font-mono text-lg font-semibold text-slate-50">{result.ioc}</span>
+            {/* Invisible / bidi characters are shown as markers; copies stay raw. */}
+            <span className="break-all font-mono text-lg font-semibold text-slate-50">{revealInvisible(result.ioc)}</span>
             <span lang="en" className="rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[11px] uppercase text-slate-300">
               {result.ioc_type}
             </span>
@@ -98,11 +114,25 @@ export function VerdictHero({ result }: { result: EnrichmentDTO }) {
                 </span>
               </span>
             ) : null}
+            {agreed && agreed.answered > 0 ? (
+              <span>
+                Mutabakat{" "}
+                <span className={`font-semibold ${agreed.malicious > 0 ? "text-red-300" : "text-slate-200"}`}>
+                  {agreed.malicious}/{agreed.answered} malicious
+                </span>
+              </span>
+            ) : null}
             <span>{result.providers.length} provider</span>
             {result.mitre.length > 0 ? <span>MITRE · {result.mitre.length} teknik</span> : null}
           </p>
         </div>
       </div>
+      {toolbar ? (
+        <>
+          <div className="divider-fade relative mt-4" aria-hidden="true" />
+          <div className="relative mt-3">{toolbar}</div>
+        </>
+      ) : null}
     </section>
   );
 }

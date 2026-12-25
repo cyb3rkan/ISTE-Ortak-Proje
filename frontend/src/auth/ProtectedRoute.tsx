@@ -25,7 +25,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   }
 
   if (status === "unknown") {
-    return <LoadingState label="Restoring your session…" />;
+    return <LoadingState label="Oturumunuz geri yükleniyor…" />;
   }
 
   if (status === "anonymous") {

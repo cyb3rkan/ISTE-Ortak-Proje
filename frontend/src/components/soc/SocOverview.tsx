@@ -58,7 +58,13 @@ function Kpi({ label, value, sub, lang }: KpiProps) {
   );
 }
 
-export function TriageSummary({ result }: { result: EnrichmentDTO }) {
+interface TriageSummaryProps {
+  result: EnrichmentDTO;
+  /** False when the page already shows and copies the indicator (result workspace hero). */
+  showIndicator?: boolean;
+}
+
+export function TriageSummary({ result, showIndicator = true }: TriageSummaryProps) {
   const [now] = useState(() => Date.now());
   const { risk, meta } = result;
   const agreed = consensus(sourceRows(result));
@@ -75,20 +81,22 @@ export function TriageSummary({ result }: { result: EnrichmentDTO }) {
 
   return (
     <Panel title="Triaj özeti" icon="dashboard" note="ilk bakışta karar için">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p lang="en" className="text-[11px] uppercase tracking-wider text-slate-500">
-            Indicator · {result.ioc_type}
-          </p>
-          <p className="mt-0.5 break-all font-mono text-lg text-slate-100">{revealInvisible(result.ioc)}</p>
+      {showIndicator ? (
+        <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p lang="en" className="text-[11px] uppercase tracking-wider text-slate-500">
+              Indicator · {result.ioc_type}
+            </p>
+            <p className="mt-0.5 break-all font-mono text-lg text-slate-100">{revealInvisible(result.ioc)}</p>
+          </div>
+          <div className="flex items-center gap-2">
+            {fromCache ? <span className="rounded-md bg-slate-700/40 px-2 py-0.5 text-xs text-slate-300">cache'den</span> : null}
+            <CopyButton value={result.ioc} label="IOC Kopyala" />
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          {fromCache ? <span className="rounded-md bg-slate-700/40 px-2 py-0.5 text-xs text-slate-300">cache'den</span> : null}
-          <CopyButton value={result.ioc} label="IOC Kopyala" />
-        </div>
-      </div>
+      ) : null}
 
-      <div data-testid="soc-summary" className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
+      <div data-testid="soc-summary" className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 xl:grid-cols-6">
         <Kpi
           label="Risk score"
           lang="en"

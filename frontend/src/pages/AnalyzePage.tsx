@@ -5,7 +5,6 @@ import { useAuth } from "@/auth/useAuth";
 import { RecentAnalysesCard } from "@/components/analyze/RecentAnalysesCard";
 import { RiskGuideCard } from "@/components/analyze/RiskGuideCard";
 import { SourcesCard } from "@/components/analyze/SourcesCard";
-import { Card } from "@/components/common/Card";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
 import type { AnalyzeIntent } from "@/components/command/CommandPalette";
@@ -96,34 +95,62 @@ export function AnalyzePage() {
     navigate(".", { replace: true, state: null });
   }, [intent, keyStatus.state.kind, keyStatus.canAnalyze, location.key, navigate, run, handleIocChange]);
 
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-50">IOC Analizi</h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Threat intelligence enrichment için tek bir indicator gönderin.
-          </p>
-        </div>
-        <Link to="/analyze/batch" className="text-sm text-indigo-300 hover:text-indigo-200 hover:underline">
-          Toplu analiz →
-        </Link>
-      </div>
+  // Once a result has been shown the form stays one search row (also while
+  // the next analysis loads, so the page does not jump back and forth); the
+  // same form instance keeps its input.
+  const [hadResult, setHadResult] = useState(false);
+  useEffect(() => {
+    if (data) setHadResult(true);
+  }, [data]);
+  const compact = hadResult || data !== null;
+  const form = (
+    <EnrichForm
+      key={prefill.key}
+      initialIoc={prefill.ioc}
+      onSubmit={run}
+      submitting={loading}
+      disabled={!keyStatus.canAnalyze}
+      disabledReasonId={PROVIDER_KEY_GATE_ID}
+      onIocChange={handleIocChange}
+      compact={compact}
+    />
+  );
 
-      <Card title="Yeni Analiz">
-        <div className="space-y-3">
-          <ProviderKeyGate status={keyStatus} />
-          <EnrichForm
-            key={prefill.key}
-            initialIoc={prefill.ioc}
-            onSubmit={run}
-            submitting={loading}
-            disabled={!keyStatus.canAnalyze}
-            disabledReasonId={PROVIDER_KEY_GATE_ID}
-            onIocChange={handleIocChange}
-          />
+  return (
+    <div className={compact ? "space-y-4" : "space-y-5"}>
+      {compact ? (
+        <h1 className="sr-only">IOC Analizi</h1>
+      ) : (
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-50">IOC Analizi</h1>
+            <p className="mt-1 text-sm text-slate-400" data-testid="analyze-lead">
+              {audience === "analyst"
+                ? "Bir IOC girin; doğrulanmış provider key'lerinizle enrichment yapılır ve risk skoru hesaplanır."
+                : "Şüphelendiğin bir IP, site adresi, bağlantı, dosya özeti (hash) ya da e-postayı gir."}
+            </p>
+          </div>
+          <Link to="/analyze/batch" className="text-sm text-indigo-300 hover:text-indigo-200 hover:underline">
+            Toplu analiz →
+          </Link>
         </div>
-      </Card>
+      )}
+
+      {/* One stable tree for both modes: the form keeps its state when it shrinks. */}
+      <section className={compact ? undefined : "glass"} aria-label="Yeni Analiz">
+        {compact ? null : (
+          <>
+            <header className="flex items-center justify-between px-4 py-3">
+              <h2 className="text-sm font-semibold text-slate-100">Yeni Analiz</h2>
+            </header>
+            <div className="divider-fade" aria-hidden="true" />
+          </>
+        )}
+        <div className={compact ? "space-y-3" : "space-y-3 p-4"}>
+          <ProviderKeyGate status={keyStatus} />
+          {form}
+        </div>
+      </section>
 
       {loading ? <LoadingState label="Provider'lar sorgulanıyor…" /> : null}
 

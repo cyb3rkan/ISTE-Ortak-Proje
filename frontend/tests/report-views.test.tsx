@@ -203,7 +203,8 @@ describe("hesap rolü etiketi", () => {
     const notice = screen.getByTestId("report-audience-notice");
     expect(notice).toHaveTextContent("Sade rapor");
     expect(notice).toHaveTextContent("Hesap rolü: Yönetici");
-    expect(notice).toHaveTextContent(/yalnızca SOC Ekip Üyesi ve Yönetici rolündeki hesaplara/);
+    // Kaldırıldı (UI iyileştirmeleri 2026-12-25): kullanıcıya göremediği raporu hatırlatmıyoruz.
+    expect(notice).not.toHaveTextContent(/yalnızca SOC Ekip Üyesi ve Yönetici rolündeki hesaplara/);
     expect(within(notice).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();

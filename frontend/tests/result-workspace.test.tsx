@@ -68,14 +68,55 @@ describe("ResultWorkspace", () => {
     expect(within(hero).getByTestId("verdict-sentence")).toHaveTextContent("Bu IP bilinen bir Tor çıkış düğümü.");
   });
 
-  it("still renders the role-based report", () => {
+  it("renders the role-based report without repeating the indicator or the role line", () => {
     renderWorkspace(TOR);
-    expect(screen.getByTestId("analyst-report")).toBeInTheDocument();
-    expect(screen.getByTestId("report-audience-notice")).toBeInTheDocument();
+    const report = screen.getByTestId("analyst-report");
+    expect(screen.queryByTestId("report-audience-notice")).not.toBeInTheDocument();
+    expect(within(report).queryByRole("button", { name: "IOC Kopyala" })).not.toBeInTheDocument();
+    expect(within(screen.getByTestId("shortcut-bar")).getByRole("button", { name: "IOC kopyala (C)" })).toBeInTheDocument();
+  });
+
+  it("does not repeat the indicator in the everyday summary either", () => {
+    renderWorkspace(TOR, "everyday");
+    const report = screen.getByTestId("everyday-report");
+    expect(within(report).queryByRole("button", { name: "Kopyala" })).not.toBeInTheDocument();
+    expect(within(report).queryByText("185.220.101.1")).not.toBeInTheDocument();
+  });
+
+  it("shows invisible characters of the indicator in the hero", () => {
+    renderWorkspace({ ...TOR_AI, ioc: "evil\u202Eexample.com" });
+    expect(screen.getByTestId("verdict-hero")).toHaveTextContent("evil[U+202E]example.com");
+  });
+
+  it("offers defang and the triage note to analysts only, from the hero", async () => {
+    renderWorkspace(TOR);
+    const bar = screen.getByTestId("shortcut-bar");
+    await userEvent.click(within(bar).getByRole("button", { name: "Defang kopyala" }));
+    expect(writeText).toHaveBeenLastCalledWith("185.220.101[.]1");
+    await userEvent.click(within(bar).getByRole("button", { name: "Triaj notunu kopyala" }));
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining("## IOC triajı: 185.220.101[.]1"));
+  });
+
+  it("keeps everyday users to a plain copy", () => {
+    renderWorkspace(TOR, "everyday");
+    const bar = screen.getByTestId("shortcut-bar");
+    expect(within(bar).getByRole("button", { name: "IOC kopyala (C)" })).toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Defang kopyala" })).not.toBeInTheDocument();
+    expect(within(bar).queryByRole("button", { name: "Triaj notunu kopyala" })).not.toBeInTheDocument();
+  });
+
+  it("shrinks the AI panel to one line when there is no AI narrative", async () => {
+    renderWorkspace(TOR);
+    expect(screen.queryByTestId("ai-side-panel")).not.toBeInTheDocument();
+    const notice = screen.getByTestId("ai-slim-notice");
+    expect(notice).toHaveTextContent("AI özeti yok");
+    await userEvent.click(within(notice).getByRole("button", { name: "AI panelini aç" }));
+    expect(screen.getByTestId("ai-side-panel")).toBeInTheDocument();
+    expect(screen.queryByTestId("ai-slim-notice")).not.toBeInTheDocument();
   });
 
   it("lists the AI's prioritised steps in the side panel and closes it", async () => {
-    renderWorkspace(TOR);
+    renderWorkspace(TOR_AI);
     const panel = screen.getByTestId("ai-side-panel");
     const steps = within(panel).getAllByRole("listitem");
     expect(steps).toHaveLength(TOR.ai_analysis!.prioritized_recommendations.length);
@@ -124,7 +165,7 @@ describe("ResultWorkspace", () => {
   });
 
   it("ignores the letters while the user types in a field", async () => {
-    renderWorkspace(TOR);
+    renderWorkspace(TOR_AI);
     await userEvent.type(screen.getByLabelText("Başka alan"), "tci");
     expect(screen.getByLabelText("Başka alan")).toHaveValue("tci");
     expect(writeText).not.toHaveBeenCalled();

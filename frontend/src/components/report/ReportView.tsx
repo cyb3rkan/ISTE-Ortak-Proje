@@ -15,6 +15,11 @@ interface ReportViewProps {
   accountRoleLabel?: string | null;
   /** Yönetici hesabı: sunucu `meta.admin` gönderdiyse yönetim paneli gösterilir. */
   isAdmin?: boolean;
+  /**
+   * Sonuç çalışma alanının içinde: IOC ve kopyalama zaten karar başlığında
+   * (VerdictHero) olduğu için raporda tekrarlanmaz.
+   */
+  embedded?: boolean;
 }
 
 /**
@@ -44,11 +49,6 @@ function AudienceNotice({
       ) : (
         "Oturumda hesap rolü yok"
       )}
-      {audience === "everyday" ? (
-        <span className="mt-0.5 block text-slate-500">
-          Teknik SOC raporu yalnızca SOC Ekip Üyesi ve Yönetici rolündeki hesaplara gösterilir.
-        </span>
-      ) : null}
     </p>
   );
 }
@@ -62,6 +62,7 @@ export function ReportView({
   audience: sessionAudience,
   accountRoleLabel,
   isAdmin = false,
+  embedded = false,
 }: ReportViewProps) {
   // The server is the authority: an "everyday" response never opens the
   // technical view, whatever the session role says.
@@ -72,9 +73,9 @@ export function ReportView({
         <AudienceNotice audience={audience} accountRoleLabel={accountRoleLabel} />
       ) : null}
       {audience === "analyst" ? (
-        <AnalystReport result={result} />
+        <AnalystReport result={result} showIndicator={!embedded} />
       ) : (
-        <EverydayReport result={result} />
+        <EverydayReport result={result} showIndicator={!embedded} />
       )}
       {isAdmin && audience === "analyst" ? (
         <AdminOperationsPanel block={result.meta?.admin} />

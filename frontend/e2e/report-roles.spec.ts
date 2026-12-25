@@ -55,9 +55,9 @@ for (const viewport of [
 
     test("an admin account gets the technical report, labelled with its role", async ({ page }) => {
       await analyze(page, "admin");
-      await expect(page.getByTestId("report-audience-notice")).toContainText(
-        "Hesap rolü: Yönetici",
-      );
+      // The role is shown once, in the top bar; the result workspace does not repeat it.
+      await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
+      await expect(page.getByTestId("report-audience-notice")).toHaveCount(0);
       await expect(page.getByTestId("analyst-report")).toBeVisible();
       await expect(page.getByTestId("everyday-report")).toHaveCount(0);
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
@@ -65,18 +65,18 @@ for (const viewport of [
 
     test("an unrecognised role gets the everyday report", async ({ page }) => {
       await analyze(page, "viewer");
-      await expect(page.getByTestId("report-audience-notice")).toContainText(
-        "Hesap rolü: Rol bilinmiyor",
-      );
+      // The role is shown once, in the top bar; the result workspace does not repeat it.
+      await expect(page.getByTestId("session-role")).toHaveText("Rol bilinmiyor");
+      await expect(page.getByTestId("report-audience-notice")).toHaveCount(0);
       await expectEverydayWithoutSoc(page);
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     });
 
     test("an analyst account gets the SOC report with technical detail", async ({ page }) => {
       await analyze(page, "analyst");
-      await expect(page.getByTestId("report-audience-notice")).toContainText(
-        "Hesap rolü: SOC Ekip Üyesi",
-      );
+      // The role is shown once, in the top bar; the result workspace does not repeat it.
+      await expect(page.getByTestId("session-role")).toHaveText("SOC Ekip Üyesi");
+      await expect(page.getByTestId("report-audience-notice")).toHaveCount(0);
       await expect(page.getByTestId("analyst-report")).toBeVisible();
       await expect(page.getByTestId("soc-summary")).toContainText("kısmi (4/5)");
       await expect(page.getByRole("region", { name: "Kaynak mutabakatı" })).toBeVisible();

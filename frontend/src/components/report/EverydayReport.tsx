@@ -127,7 +127,7 @@ function dataBasis(result: EnrichmentDTO): string | null {
   return `${result.providers.length} provider'dan ${answered} tanesi yanıt verdi.`;
 }
 
-function EverydayResultSummary({ result }: { result: EnrichmentDTO }) {
+function EverydayResultSummary({ result, showIndicator }: { result: EnrichmentDTO; showIndicator: boolean }) {
   const verdict = verdictFor(result.risk);
   const level = normalizeRiskLevel(result.risk.level);
   const basis = dataBasis(result);
@@ -135,18 +135,20 @@ function EverydayResultSummary({ result }: { result: EnrichmentDTO }) {
 
   return (
     <Card title="Sonuç özeti">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs text-slate-400">İncelenen IOC · {plainIocType(result.ioc_type)}</p>
-          <p className="mt-0.5 break-all font-mono text-lg text-slate-100">
-            {/* Bidi/kontrol karakterleri görünür işaretlere çevrilir; kopyalanan değer ham kalır. */}
-            {revealInvisible(result.ioc)}
-          </p>
+      {showIndicator ? (
+        <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs text-slate-400">İncelenen IOC · {plainIocType(result.ioc_type)}</p>
+            <p className="mt-0.5 break-all font-mono text-lg text-slate-100">
+              {/* Bidi/kontrol karakterleri görünür işaretlere çevrilir; kopyalanan değer ham kalır. */}
+              {revealInvisible(result.ioc)}
+            </p>
+          </div>
+          <CopyButton value={result.ioc} label="Kopyala" />
         </div>
-        <CopyButton value={result.ioc} label="Kopyala" />
-      </div>
+      ) : null}
 
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-3">
         <RiskLevelBadge level={result.risk.level} label={`Risk level: ${LEVEL_PLAIN[level]}`} />
         <span className="font-mono text-sm text-slate-300">
           {Math.round(result.risk.score)}/100
@@ -261,12 +263,18 @@ function EverydayAiNote({ analysis }: { analysis: AIAnalysisDTO | null | undefin
   );
 }
 
-export function EverydayReport({ result }: { result: EnrichmentDTO }) {
+interface EverydayReportProps {
+  result: EnrichmentDTO;
+  /** False inside the result workspace, whose verdict hero already shows and copies the indicator. */
+  showIndicator?: boolean;
+}
+
+export function EverydayReport({ result, showIndicator = true }: EverydayReportProps) {
   return (
     <div className="space-y-4" data-testid="everyday-report">
       {/* Section ids: the saved-report table of contents links to them. */}
       <div id="rapor-ozet" className="scroll-mt-4">
-        <EverydayResultSummary result={result} />
+        <EverydayResultSummary result={result} showIndicator={showIndicator} />
         <div className="mt-4">
           <EverydayActions result={result} />
         </div>

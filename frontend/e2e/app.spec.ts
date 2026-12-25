@@ -36,7 +36,10 @@ test.describe("application", () => {
     await expect(page.getByText("8.8.8.8").first()).toBeVisible();
     await expect(page.getByTestId("analyst-report")).toBeVisible();
     await expect(page.getByTestId("everyday-report")).toHaveCount(0);
-    await expect(page.getByTestId("report-audience-notice")).toContainText("Hesap rolü: Yönetici");
+    await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
+    // After the result the form is one search row and the hero carries the actions.
+    await expect(page.getByRole("button", { name: /Seçenekler/ })).toBeVisible();
+    await expect(page.getByTestId("shortcut-bar")).toBeVisible();
   });
 
   test("batch page enforces validation", async ({ page }) => {

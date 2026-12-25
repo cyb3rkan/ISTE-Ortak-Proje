@@ -49,7 +49,13 @@ function AnalystAiSection({ analysis }: { analysis: AIAnalysisDTO | null | undef
   return <AIAnalysisPanel analysis={analysis} />;
 }
 
-export function AnalystReport({ result }: { result: EnrichmentDTO }) {
+interface AnalystReportProps {
+  result: EnrichmentDTO;
+  /** False inside the result workspace, whose verdict hero already shows and copies the indicator. */
+  showIndicator?: boolean;
+}
+
+export function AnalystReport({ result, showIndicator = true }: AnalystReportProps) {
   const deterministicNarrative =
     result.ai_analysis?.source === "deterministic" ? result.ai_analysis : null;
 
@@ -57,7 +63,7 @@ export function AnalystReport({ result }: { result: EnrichmentDTO }) {
     <div className="space-y-4" data-testid="analyst-report">
       {/* Section ids: the saved-report table of contents links to them. */}
       <div id="rapor-ozet" className="scroll-mt-4 space-y-4">
-        <TriageSummary result={result} />
+        <TriageSummary result={result} showIndicator={showIndicator} />
         <SourceConsensus result={result} />
       </div>
 

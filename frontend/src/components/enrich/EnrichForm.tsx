@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { Icon } from "@/components/common/Icon";
 
@@ -36,6 +36,11 @@ interface EnrichFormProps {
   initialIoc?: string;
   /** Called with the raw input whenever it changes (typing or an example). */
   onIocChange?: (value: string) => void;
+  /**
+   * One search row for the page with a result: type, report and cache move
+   * into an "Seçenekler" menu and the example chips are left out.
+   */
+  compact?: boolean;
 }
 
 /** Client-side korumaları içeren tekli IOC analiz formu. */
@@ -46,6 +51,7 @@ export function EnrichForm({
   disabledReasonId,
   initialIoc = "",
   onIocChange,
+  compact = false,
 }: EnrichFormProps) {
   const [ioc, setIocState] = useState(initialIoc);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -80,100 +86,128 @@ export function EnrichForm({
     });
   }
 
+  const optionsChanged = iocType !== "auto" || !useCache || reportFormat !== "";
+
+  const searchField = (
+    <div className="gradient-border flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0 rounded-2xl bg-[linear-gradient(180deg,rgb(50_50_100/0.42),rgb(24_24_50/0.3))] px-4 shadow-[0_0_0_5px_rgb(99_102_241/0.07),0_10px_34px_rgb(0_0_0/0.3)] focus-within:shadow-[0_0_0_5px_rgb(99_102_241/0.2),0_10px_34px_rgb(0_0_0/0.3)]">
+      <Icon name="search" className="h-5 w-5 shrink-0 text-indigo-300" />
+      <input
+        id="ioc-input"
+        name="ioc"
+        type="text"
+        value={ioc}
+        ref={inputRef}
+        onChange={(e) => setIoc(e.target.value)}
+        maxLength={MAX_IOC_LEN}
+        placeholder="8.8.8.8 · evil.example.com · https://… · hash · user@host"
+        autoComplete="off"
+        spellCheck={false}
+        data-testid="enrich-ioc"
+        className={`min-w-0 flex-1 bg-transparent font-mono text-[15px] text-slate-100 outline-hidden placeholder:font-sans placeholder:text-slate-500 ${compact ? "py-3" : "py-3.5"}`}
+      />
+      {iocType === "auto" && ioc.trim() ? <DetectedType value={ioc} short={compact} /> : null}
+      <span className="kbd hidden sm:inline-flex">Enter</span>
+    </div>
+  );
+
+  const fields = (
+    <>
+      <div>
+        <label htmlFor="ioc-type" className="mb-1 block text-xs font-medium text-slate-400">
+          Tür
+        </label>
+        <select
+          id="ioc-type"
+          value={iocType}
+          onChange={(e) => setIocType(e.target.value as IocType)}
+          data-testid="enrich-ioc-type"
+          className="w-full rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 outline-hidden focus:border-accent/60"
+        >
+          {IOC_TYPES.map((t) => (
+            <option key={t} value={t}>
+              {t}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div>
+        <label htmlFor="report-format" className="mb-1 block text-xs font-medium text-slate-400">
+          Rapor kaydet
+        </label>
+        <select
+          id="report-format"
+          value={reportFormat}
+          onChange={(e) => setReportFormat(e.target.value as ReportFormat | "")}
+          data-testid="enrich-report-format"
+          className="w-full rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 outline-hidden focus:border-accent/60"
+        >
+          {REPORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <label className="flex items-center gap-2 pb-2 text-sm text-slate-300">
+        <input
+          type="checkbox"
+          checked={useCache}
+          onChange={(e) => setUseCache(e.target.checked)}
+          className="h-4 w-4 rounded-sm border-surface-border bg-surface accent-accent"
+        />
+        Cache kullan
+      </label>
+    </>
+  );
+
+  const submit = (
+    <button
+      type="submit"
+      disabled={submitting || disabled}
+      aria-describedby={disabled && disabledReasonId ? disabledReasonId : undefined}
+      data-testid="enrich-submit"
+      className={`rounded-xl bg-[linear-gradient(135deg,#6366f1,#4f46e5)] px-5 text-sm font-semibold text-white shadow-[0_6px_20px_rgb(79_70_229/0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50 ${compact ? "flex-1 py-3 sm:flex-none" : "ml-auto shrink-0 py-2.5"}`}
+    >
+      {submitting ? "Analiz ediliyor…" : "Analiz Et"}
+    </button>
+  );
+
+  const error = validationError ? (
+    <p role="alert" className="text-sm text-risk-critical">
+      {validationError}
+    </p>
+  ) : null;
+
+  if (compact) {
+    return (
+      <form onSubmit={handleSubmit} className="space-y-2" noValidate aria-label="IOC analizi">
+        <label htmlFor="ioc-input" className="sr-only">
+          IOC (indicator)
+        </label>
+        <div className="flex flex-wrap items-stretch gap-2 sm:flex-nowrap">
+          {searchField}
+          <OptionsMenu changed={optionsChanged}>{fields}</OptionsMenu>
+          {submit}
+        </div>
+        {error}
+      </form>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
       <div>
-          <label
-            htmlFor="ioc-input"
-            className="mb-1.5 block text-xs font-medium text-slate-300"
-          >
-            IOC (indicator)
-          </label>
-        <div className="gradient-border flex items-center gap-3 rounded-2xl bg-[linear-gradient(180deg,rgb(50_50_100/0.42),rgb(24_24_50/0.3))] px-4 shadow-[0_0_0_5px_rgb(99_102_241/0.07),0_10px_34px_rgb(0_0_0/0.3)] focus-within:shadow-[0_0_0_5px_rgb(99_102_241/0.2),0_10px_34px_rgb(0_0_0/0.3)]">
-        <Icon name="search" className="h-5 w-5 text-indigo-300" />
-        <input
-          id="ioc-input"
-          name="ioc"
-          type="text"
-          value={ioc}
-          ref={inputRef}
-          onChange={(e) => setIoc(e.target.value)}
-          maxLength={MAX_IOC_LEN}
-          placeholder="8.8.8.8 · evil.example.com · https://… · hash · user@host"
-          autoComplete="off"
-          spellCheck={false}
-          data-testid="enrich-ioc"
-          className="min-w-0 flex-1 bg-transparent py-3.5 font-mono text-[15px] text-slate-100 outline-hidden placeholder:font-sans placeholder:text-slate-500"
-        />
-        {iocType === "auto" && ioc.trim() ? <DetectedType value={ioc} /> : null}
-        <span className="kbd hidden sm:inline-flex">Enter</span>
-        </div>
+        <label htmlFor="ioc-input" className="mb-1.5 block text-xs font-medium text-slate-300">
+          IOC (indicator)
+        </label>
+        {searchField}
       </div>
 
       <div className="flex flex-wrap items-end gap-4">
-        <div>
-          <label
-            htmlFor="ioc-type"
-            className="mb-1 block text-xs font-medium text-slate-400"
-          >
-            Tür
-          </label>
-          <select
-            id="ioc-type"
-            value={iocType}
-            onChange={(e) => setIocType(e.target.value as IocType)}
-            data-testid="enrich-ioc-type"
-            className="rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 outline-hidden focus:border-accent/60"
-          >
-            {IOC_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div>
-          <label
-            htmlFor="report-format"
-            className="mb-1 block text-xs font-medium text-slate-400"
-          >
-            Rapor kaydet
-          </label>
-          <select
-            id="report-format"
-            value={reportFormat}
-            onChange={(e) => setReportFormat(e.target.value as ReportFormat | "")}
-            data-testid="enrich-report-format"
-            className="rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 outline-hidden focus:border-accent/60"
-          >
-            {REPORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <label className="flex items-center gap-2 pb-2 text-sm text-slate-300">
-          <input
-            type="checkbox"
-            checked={useCache}
-            onChange={(e) => setUseCache(e.target.checked)}
-            className="h-4 w-4 rounded-sm border-surface-border bg-surface accent-accent"
-          />
-          Cache kullan
-        </label>
-
-        <button
-          type="submit"
-          disabled={submitting || disabled}
-          aria-describedby={disabled && disabledReasonId ? disabledReasonId : undefined}
-          data-testid="enrich-submit"
-          className="ml-auto rounded-xl bg-[linear-gradient(135deg,#6366f1,#4f46e5)] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_20px_rgb(79_70_229/0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {submitting ? "Analiz ediliyor…" : "Analiz Et"}
-        </button>
+        {fields}
+        {submit}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
@@ -197,17 +231,73 @@ export function EnrichForm({
         ))}
       </div>
 
-      {validationError ? (
-        <p role="alert" className="text-sm text-risk-critical">
-          {validationError}
-        </p>
-      ) : null}
+      {error}
     </form>
   );
 }
 
+/**
+ * "Seçenekler" disclosure of the compact form. Escape closes it and returns
+ * focus to the button; a click outside closes it too.
+ */
+function OptionsMenu({ changed, children }: { changed: boolean; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const wrapper = useRef<HTMLDivElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointer(event: MouseEvent) {
+      if (wrapper.current && !wrapper.current.contains(event.target as Node)) setOpen(false);
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        toggle.current?.focus();
+      }
+    }
+    document.addEventListener("mousedown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div ref={wrapper} className="relative shrink-0">
+      <button
+        ref={toggle}
+        type="button"
+        aria-expanded={open}
+        aria-controls={panelId}
+        aria-label={changed ? "Seçenekler (değiştirildi)" : "Seçenekler"}
+        onClick={() => setOpen((v) => !v)}
+        className={`flex h-full items-center gap-2 rounded-xl border px-3.5 text-sm transition ${
+          open
+            ? "border-indigo-400/50 bg-indigo-500/15 text-slate-100"
+            : "border-surface-border bg-white/[0.03] text-slate-300 hover:border-indigo-400/40 hover:text-slate-100"
+        }`}
+      >
+        <span aria-hidden="true">Seçenekler</span>
+        {changed ? <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-indigo-300" /> : null}
+        <Icon name="chevron" className={`h-3.5 w-3.5 transition-transform ${open ? "-rotate-90" : "rotate-90"}`} />
+      </button>
+      {open ? (
+        <div
+          id={panelId}
+          className="absolute right-0 top-full z-30 mt-2 w-64 space-y-3 rounded-xl border border-white/10 bg-[#17173a]/95 p-4 shadow-[0_18px_50px_rgb(0_0_0/0.5)] backdrop-blur-xl"
+        >
+          {children}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 /** Live, client-side type hint; the server still validates and decides. */
-function DetectedType({ value }: { value: string }) {
+function DetectedType({ value, short = false }: { value: string; short?: boolean }) {
   const kind = detectIocKind(value);
   return (
     <span
@@ -219,7 +309,7 @@ function DetectedType({ value }: { value: string }) {
           : "border-surface-border text-slate-400"
       }`}
     >
-      {kind ? `Algılanan tür: ${IOC_KIND_LABEL[kind]}` : "Tür tanınmadı"}
+      {kind ? (short ? IOC_KIND_LABEL[kind] : `Algılanan tür: ${IOC_KIND_LABEL[kind]}`) : "Tür tanınmadı"}
     </span>
   );
 }

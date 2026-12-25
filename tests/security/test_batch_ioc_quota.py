@@ -286,8 +286,9 @@ class TestInMemoryConsume:
     def test_release_returns_units(self) -> None:
         limiter = InMemoryRateLimiter()
         limiter.configure("units", 3)
-        assert limiter.consume("units", "c", 3) is None
-        limiter.release("units", "c", 2)
+        rejected, window = limiter.take("units", "c", 3)
+        assert rejected is None
+        limiter.release("units", "c", 2, window)
         assert limiter.consume("units", "c", 2) is None
         assert limiter.consume("units", "c", 1) is not None
 
@@ -330,16 +331,19 @@ class TestRedisConsume:
         redis = _CountingRedis()
         limiter = RedisRateLimiter(redis)
         limiter.configure("units", 3)
-        assert limiter.consume("units", "c", 3) is None
-        limiter.release("units", "c", 3)
+        rejected, window = limiter.take("units", "c", 3)
+        assert rejected is None
+        limiter.release("units", "c", 3, window)
         assert list(redis.store.values()) == [0]
 
     def test_redis_outage_falls_back_to_in_memory(self) -> None:
         limiter = RedisRateLimiter(_BrokenRedis())
         limiter.configure("units", 4)
-        assert limiter.consume("units", "c", 4) is None
+        rejected, window = limiter.take("units", "c", 4)
+        assert rejected is None
         assert limiter.consume("units", "c", 1) is not None
-        limiter.release("units", "c", 1)  # must not raise
+        limiter.release("units", "c", 1, window)  # must not raise
+        assert limiter.consume("units", "c", 1) is None
 
 
 @pytest.mark.parametrize("units", [1, 2])

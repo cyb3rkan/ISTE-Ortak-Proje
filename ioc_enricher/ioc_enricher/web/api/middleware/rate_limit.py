@@ -57,6 +57,10 @@ _RATE_LIMITED_DETAIL = "Rate limit exceeded. Slow down and try again."
 
 log = logging.getLogger("ioc_enricher.web.ratelimit")
 
+#: The window a charge was taken from: backend and window start / Redis key.
+#: ``None`` when nothing was charged.
+Window = Optional[Tuple[str, Union[float, str]]]
+
 
 class InMemoryRateLimiter:
     """Tiny fixed-window per-(route, client) limiter."""
@@ -94,11 +98,15 @@ class InMemoryRateLimiter:
         Take *units* from the window, all or nothing: ``None`` when they fit,
         otherwise the seconds until the window resets (nothing is taken).
         """
+        return self.take(route_key, client_id, units)[0]
+
+    def take(self, route_key: str, client_id: str, units: int = 1) -> Tuple[Optional[int], Window]:
+        """:meth:`consume` that also names the window charged, for :meth:`release`."""
         units = max(1, int(units))
         with self._lock:
             limit = self._limits.get(route_key)
             if limit is None or limit <= 0:
-                return None
+                return None, None
 
             window = self._windows.get(route_key, _WINDOW_SECONDS)
             now = time.monotonic()
@@ -112,10 +120,10 @@ class InMemoryRateLimiter:
 
             if count + units > limit:
                 self._state[key] = (window_start, count)
-                return max(1, int(window - (now - window_start)))
+                return max(1, int(window - (now - window_start))), None
 
             self._state[key] = (window_start, count + units)
-            return None
+            return None, ("memory", window_start)
 
     def _sweep_expired(self, now: float) -> None:
         """
@@ -136,11 +144,14 @@ class InMemoryRateLimiter:
         for key in expired:
             del self._state[key]
 
-    def release(self, route_key: str, client_id: str, units: int) -> None:
-        """Give back *units* taken by :meth:`consume` in the current window."""
+    def release(self, route_key: str, client_id: str, units: int, window: Window) -> None:
+        """
+        Give back *units* taken by :meth:`take` in *window*. Once that window
+        is over there is nothing to give back: its budget has been renewed.
+        """
         with self._lock:
             current = self._state.get((route_key, client_id))
-            if current is None:
+            if current is None or window != ("memory", current[0]):
                 return
             window_start, count = current
             self._state[(route_key, client_id)] = (window_start, max(0, count - int(units)))
@@ -201,10 +212,14 @@ class RedisRateLimiter:
         :meth:`InMemoryRateLimiter.consume`). One unit uses plain ``INCR``;
         more use ``INCRBY`` and are rolled back with ``DECRBY`` when rejected.
         """
+        return self.take(route_key, client_id, units)[0]
+
+    def take(self, route_key: str, client_id: str, units: int = 1) -> Tuple[Optional[int], Window]:
+        """:meth:`consume` that also names the window charged, for :meth:`release`."""
         units = max(1, int(units))
         limit = self._limits.get(route_key)
         if limit is None or limit <= 0:
-            return None
+            return None, None
 
         key, window = self._key(route_key, client_id)
         try:
@@ -218,26 +233,32 @@ class RedisRateLimiter:
                     # Rejected whole: a refused batch must not burn budget.
                     self._client.decrby(key, units)
                 ttl = self._client.ttl(key)
-                return max(1, int(ttl)) if ttl and ttl > 0 else window
-            return None
+                return (max(1, int(ttl)) if ttl and ttl > 0 else window), None
+            return None, ("redis", key)
         except Exception:  # noqa: BLE001
             # A Redis blip must not 500 the public API — but must not disable
             # throttling either. Degrade to per-process counters.
             log.warning("redis-ratelimit-check-failed; using in-memory fallback")
-            return self._fallback.consume(route_key, client_id, units)
+            return self._fallback.take(route_key, client_id, units)
 
-    def release(self, route_key: str, client_id: str, units: int) -> None:
-        """Give back *units* taken by :meth:`consume` in the current window."""
-        if self._limits.get(route_key, 0) <= 0:
+    def release(self, route_key: str, client_id: str, units: int, window: Window) -> None:
+        """Give back *units* taken by :meth:`take` in *window* (see
+        :meth:`InMemoryRateLimiter.release`)."""
+        if window is None:
             return
-        key, window = self._key(route_key, client_id)
+        if window[0] == "memory":  # charged while Redis was unreachable
+            self._fallback.release(route_key, client_id, units, window)
+            return
+        key, seconds = self._key(route_key, client_id)
+        if window != ("redis", key):
+            return  # that window is over
         try:
+            # The key names its window: if it rolls right now, only the old
+            # counter changes, never the new one.
             self._client.decrby(key, int(units))
-            # Never leave a key without a TTL (e.g. if the window just rolled).
-            self._client.expire(key, window + 1)
+            self._client.expire(key, seconds + 1)
         except Exception:  # noqa: BLE001
-            log.warning("redis-ratelimit-release-failed; using in-memory fallback")
-            self._fallback.release(route_key, client_id, units)
+            log.warning("redis-ratelimit-release-failed; units not returned")
 
 
 def build_rate_limiter(redis_url: Optional[str]):
@@ -520,13 +541,20 @@ def refund_ioc_units(request: Request, units: int, subject: Optional[str]) -> No
     never looked up (a batch item skipped once its time budget ran out), to
     both the per-minute budget and the daily quota. No-op when rate limiting
     is disabled.
+
+    Units return only to the windows they were charged in. A long batch can
+    end after its minute is over; crediting the next minute would let the
+    client exceed that one's budget.
     """
     limiter = getattr(request.app.state, "rate_limiter", None)
+    charged, minute, day = getattr(request.state, "ioc_units_charged", (0, None, None))
+    units = min(int(units), charged)
     if limiter is None or units <= 0:
         return
+    request.state.ioc_units_charged = (charged - units, minute, day)
     client_id, principal_id = _ioc_unit_identities(request, subject)
-    limiter.release(IOC_UNITS_ROUTE_KEY, client_id, units)
-    limiter.release(IOC_DAILY_ROUTE_KEY, principal_id, units)
+    limiter.release(IOC_UNITS_ROUTE_KEY, client_id, units, minute)
+    limiter.release(IOC_DAILY_ROUTE_KEY, principal_id, units, day)
 
 
 def charge_ioc_units(
@@ -546,18 +574,19 @@ def charge_ioc_units(
         return None
     client_id, principal_id = _ioc_unit_identities(request, subject)
 
-    retry_after = limiter.consume(IOC_UNITS_ROUTE_KEY, client_id, units)
+    retry_after, minute = limiter.take(IOC_UNITS_ROUTE_KEY, client_id, units)
     if retry_after is not None:
         return too_many_requests(
             request, retry_after,
             "IOC rate limit exceeded: this request needs more IOC lookups than "
             "remain in the current minute. Slow down and try again.",
         )
-    retry_after = limiter.consume(IOC_DAILY_ROUTE_KEY, principal_id, units)
+    retry_after, day = limiter.take(IOC_DAILY_ROUTE_KEY, principal_id, units)
     if retry_after is not None:
-        limiter.release(IOC_UNITS_ROUTE_KEY, client_id, units)
+        limiter.release(IOC_UNITS_ROUTE_KEY, client_id, units, minute)
         log.warning("daily-ioc-quota-exceeded units=%d", units)
         return too_many_requests(
             request, retry_after, "Daily IOC quota exceeded. Try again later."
         )
+    request.state.ioc_units_charged = (units, minute, day)
     return None

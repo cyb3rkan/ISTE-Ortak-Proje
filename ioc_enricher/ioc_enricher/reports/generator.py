@@ -67,7 +67,7 @@ _LEVEL_EMOJI = {
 _UNSAFE_MD = re.compile(r"[`<>]")
 _MD_SPECIAL = re.compile(r"[\\*_\[\]#|~&]")
 _DEFANG = {"http://": "hxxp://", "https://": "hxxps://", "ftp://": "fxp://", "www.": "www[.]"}
-_AUTOLINK = re.compile(r"(?:https?|ftp)://|www\.", re.IGNORECASE)
+_AUTOLINK = re.compile(r"(?:https?|ftp)://|www\.", re.IGNORECASE | re.ASCII)
 
 # Control (C0/C1, incl. ESC, BEL, CR), invisible formatting (bidi overrides,
 # zero-width) and line/paragraph separator characters.

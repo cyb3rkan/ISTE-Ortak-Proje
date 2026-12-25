@@ -87,3 +87,11 @@ def test_the_ioc_is_shown_unchanged(ioc):
 
 def test_a_pipe_in_the_ioc_stays_in_its_cell():
     assert r"| **IOC** | `http://a.test/x\|y` |" in _report("http://a.test/x|y")
+
+
+def test_unicode_case_folding_cannot_break_the_report():
+    # "ſ" (U+017F) matches "s" when a pattern ignores case beyond ASCII.
+    from ioc_enricher.reports.generator import _safe
+    for text in ("http\u017f://evil.test", "HTTPS://evil.test", "WwW.evil.test"):
+        assert "evil.test" in _safe(text)
+    assert _safe("HTTPS://evil.test") == "hxxps://evil.test"

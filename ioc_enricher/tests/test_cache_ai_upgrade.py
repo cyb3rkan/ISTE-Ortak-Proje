@@ -147,3 +147,33 @@ def test_a_cached_ai_narrative_is_kept_as_is(make):
     assert ai.calls == 1
     enricher.enrich("8.8.8.8")           # cache hit with an AI narrative
     assert ai.calls == 1
+
+
+def test_failed_ai_on_a_fresh_result_starts_the_back_off(make):
+    """The first cache hit right after a failed AI call must not wait for it again."""
+    now = [1000.0]
+    ai = _FakeAI(enabled=True, succeed=False)
+    enricher = make(ai, now)
+    enricher.enrich("8.8.8.8")           # fresh: AI tried once and failed
+    assert ai.calls == 1
+
+    hit = enricher.enrich("8.8.8.8")
+    assert hit.from_cache is True
+    assert hit.ai_analysis.ai_provider == "none"
+    assert ai.calls == 1                 # served from the cache, no AI call
+
+    now[0] += IOCEnricher.AI_UPGRADE_RETRY_SECONDS + 1
+    ai.succeed = True
+    assert enricher.enrich("8.8.8.8").ai_analysis.ai_provider == "groq"
+    assert ai.calls == 2
+
+
+def test_a_successful_fresh_retry_clears_the_back_off(make):
+    now = [1000.0]
+    ai = _FakeAI(enabled=True, succeed=False)
+    enricher = make(ai, now)
+    enricher.enrich("8.8.8.8")
+    ai.succeed = True
+    enricher._cache.clear()
+    enricher.enrich("8.8.8.8")           # fresh again, AI works now
+    assert enricher._ai_upgrade_blocked_until == {}

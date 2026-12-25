@@ -78,8 +78,8 @@ class IOCEnricher:
         ai_enabled:   Force-enable or force-disable AI analysis.
     """
 
-    #: After a failed AI-only upgrade of a cached result, cache hits for that
-    #: entry skip the AI step for this long (no waiting on a failing service).
+    #: After a failed AI call (fresh result or AI-only upgrade), cache hits for
+    #: that entry skip the AI step for this long (no waiting on a failing service).
     AI_UPGRADE_RETRY_SECONDS: float = 600.0
 
     def __init__(
@@ -99,8 +99,8 @@ class IOCEnricher:
 
         # AI layer (optional)
         self._ai = AIAnalyzer(enabled=ai_enabled)
-        # Cache hits without an AI narrative get one AI-only upgrade attempt;
-        # a failed attempt is not repeated for AI_UPGRADE_RETRY_SECONDS.
+        # Cache hits without an AI narrative get one AI-only upgrade attempt,
+        # but not within AI_UPGRADE_RETRY_SECONDS of a failed AI call.
         self._clock = time.monotonic
         self._ai_upgrade_blocked_until: Dict[str, float] = {}
         # FastAPI serves requests from a thread pool: guard the shared map.
@@ -244,7 +244,11 @@ class IOCEnricher:
 
         # 8. Cache write
         if use_cache:
-            self._cache.set(_cache_key(ioc.value, cache_namespace), result.to_dict())
+            cache_key = _cache_key(ioc.value, cache_namespace)
+            self._cache.set(cache_key, result.to_dict())
+            if self._ai.enabled:
+                has_narrative = ai_analysis is not None and ai_analysis.ai_provider != "none"
+                self._note_ai_outcome(cache_key, has_narrative)
 
         # 9. Save report (if requested)
         if save_report in ("json", "markdown"):
@@ -363,19 +367,26 @@ class IOCEnricher:
             log.warning("AI upgrade of a cached result raised %s.", type(exc).__name__)
             upgraded = None
         if upgraded is None or upgraded.ai_provider == "none":
-            with self._ai_upgrade_lock:
-                if len(self._ai_upgrade_blocked_until) > 1000:
-                    self._ai_upgrade_blocked_until = {
-                        k: v for k, v in self._ai_upgrade_blocked_until.items() if v > now
-                    }
-                self._ai_upgrade_blocked_until[cache_key] = now + self.AI_UPGRADE_RETRY_SECONDS
+            self._note_ai_outcome(cache_key, False)
             if upgraded is not None:
                 result.ai_analysis = upgraded
             return False
-        with self._ai_upgrade_lock:
-            self._ai_upgrade_blocked_until.pop(cache_key, None)
+        self._note_ai_outcome(cache_key, True)
         result.ai_analysis = upgraded
         return True
+
+    def _note_ai_outcome(self, cache_key: str, succeeded: bool) -> None:
+        """Start the entry's AI back-off after a failed call, or clear it."""
+        with self._ai_upgrade_lock:
+            if succeeded:
+                self._ai_upgrade_blocked_until.pop(cache_key, None)
+                return
+            now = self._clock()
+            if len(self._ai_upgrade_blocked_until) > 1000:
+                self._ai_upgrade_blocked_until = {
+                    k: v for k, v in self._ai_upgrade_blocked_until.items() if v > now
+                }
+            self._ai_upgrade_blocked_until[cache_key] = now + self.AI_UPGRADE_RETRY_SECONDS
 
     def _provider_candidates(self) -> list:
         """(provider id, server key, class) for every known provider."""

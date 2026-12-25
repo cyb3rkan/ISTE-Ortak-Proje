@@ -60,7 +60,7 @@ test("a saved report is not readable by another account, not even an admin", asy
 });
 
 test("analysing without saving shows no report link", async ({ page }) => {
-  await signIn(page, ADMIN);
+  await signIn(page, ANALYST);
   await page.getByRole("link", { name: /^Analiz$/ }).first().click();
   await page.getByLabel(/IOC \(indicator\)/i).fill("8.8.8.8");
   await page.getByRole("button", { name: /^Analiz Et$/ }).click();

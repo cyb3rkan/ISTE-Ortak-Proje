@@ -9,11 +9,13 @@ import { expect, test, type Page } from "@playwright/test";
  */
 const API = "http://127.0.0.1:8765/api/v1";
 const USER = "e2e-admin";
+/** Has verified provider keys; the bootstrap admin cannot analyse. */
+const ANALYST = "e2e-analyst";
 const PASS = "E2E-Integration-Pass-1!";
 
-async function login(page: Page) {
+async function login(page: Page, username = USER) {
   await page.goto("/login");
-  await page.getByLabel(/Kullanıcı Adı/i).fill(USER);
+  await page.getByLabel(/Kullanıcı Adı/i).fill(username);
   await page.getByLabel(/Parola/i).fill(PASS);
   await page.getByRole("button", { name: /^Giriş Yap$/ }).click();
   await expect(page.getByRole("button", { name: /Çıkış Yap/ }).first()).toBeVisible();
@@ -38,7 +40,7 @@ test.describe("session lifecycle against the real backend", () => {
   });
 
   test("a full page reload keeps the session via silent refresh", async ({ page }) => {
-    await login(page);
+    await login(page, ANALYST);
     await page.goto("/analyze");
     // Immediate reload: may interrupt the silent refresh started by goto().
     // In-flight races are covered in depth by refresh-race.spec.ts.

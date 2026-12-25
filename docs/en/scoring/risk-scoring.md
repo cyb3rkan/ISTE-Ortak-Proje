@@ -111,7 +111,7 @@ change the thresholds.
 | `provider_coverage.failed` | `error`, `timeout` or `rate_limited`; also listed in `unavailable_providers` |
 | `evidence_status` | `insufficient_data` when nothing responded with evidence, or for a `LOW` hash VirusTotal has no verdict on; otherwise `partial` when any provider failed; otherwise `complete` |
 | `verdict` | What to show: `UNKNOWN` for `insufficient_data`, otherwise `level` |
-| `no_known_threat` | `true` only for a `LOW` score with a VirusTotal verdict and no malicious engine; only then does the UI say that no threat is known |
+| `no_known_threat` | `true` only for a `LOW` score with a VirusTotal verdict, no malicious engine and no adverse signal from AbuseIPDB (confidence > 0% or Tor) or GreyNoise (`malicious` or noise); only then does the UI say that no threat is known |
 
 For a hash VirusTotal has no record of, OTX pulses alone are not evidence: a
 pulse is a mention, not a malicious verdict.

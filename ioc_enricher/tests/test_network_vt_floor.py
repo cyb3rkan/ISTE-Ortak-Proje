@@ -260,3 +260,22 @@ def test_the_batch_line_asks_for_a_review():
     clean = _result(_vt(0), value=IP, kind=IOCType.IPV4)
     assert cli._evidence_note(clean) == ""
     assert cli._batch_icon(result) == "⚠️" and cli._batch_icon(clean) == "✅"
+
+
+# --- "no known threat" and the other sources ---------------------------------------------
+
+@pytest.mark.parametrize("other,score,expected", [
+    (_abuse(confidence=80), 20, False),
+    (_abuse(confidence=1), 0, False),
+    (_abuse(confidence=0), 0, True),
+    (_abuse(confidence=0, is_tor=True), 5, False),
+    (_ok("GreyNoise", classification="malicious", noise=True), 10, False),
+    (_ok("GreyNoise", classification="unknown", noise=True), 3, False),
+    (_ok("GreyNoise", classification="benign", noise=False), 0, True),
+    (_ok("GreyNoise", classification="benign", riot=True, noise=False), 0, True),
+    (_ok("AlienVault OTX", pulse_count=50), 15, True),  # mentions, not a verdict
+])
+def test_an_adverse_signal_hides_no_known_threat_but_keeps_the_score(other, score, expected):
+    risk = _score(IP, IOCType.IPV4, _vt(0), other)
+    assert (risk.score, risk.level) == (score, RiskLevel.LOW)
+    assert risk.no_known_threat is expected

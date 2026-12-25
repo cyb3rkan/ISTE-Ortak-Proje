@@ -524,8 +524,14 @@ class RiskScorer:
         vt_judged = bool(vt_total)
         if is_hash and not vt_judged and level == RiskLevel.LOW:
             evidence_status = "insufficient_data"
+        # AbuseIPDB reports or a GreyNoise finding can be too weak to raise the
+        # level, but then nobody may be told that no threat is known.
+        adverse_signal = (
+            abuse_conf > 0 or breakdown.abuseipdb > 0 or breakdown.greynoise > 0
+        )
         no_known_threat = (
             level == RiskLevel.LOW and vt_judged and not vt_malicious
+            and not adverse_signal
             and evidence_status != "insufficient_data"
         )
 

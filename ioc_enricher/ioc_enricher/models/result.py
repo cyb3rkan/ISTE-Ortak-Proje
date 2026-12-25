@@ -198,7 +198,8 @@ class RiskScore:
     # IP (GreyNoise RIOT, AbuseIPDB whitelist): a person has to decide.
     requires_human_review: Optional[bool] = None
     # True only for a LOW score that VirusTotal's engines confirmed (it
-    # answered, 0 malicious). ``None`` for results from before this field.
+    # answered, 0 malicious) and that AbuseIPDB / GreyNoise do not contradict.
+    # ``None`` for results from before this field.
     no_known_threat: Optional[bool] = None
 
     @property

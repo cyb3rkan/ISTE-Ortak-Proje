@@ -209,7 +209,8 @@ class RiskDTO(BaseModel):
     verdict: Optional[str] = None
     # VirusTotal detections contradict GreyNoise RIOT / the AbuseIPDB whitelist.
     requires_human_review: Optional[bool] = None
-    # LOW, and VirusTotal answered with 0 malicious. Only then may a client
+    # LOW, VirusTotal answered with 0 malicious, and neither AbuseIPDB nor
+    # GreyNoise reports anything adverse. Only then may a client
     # say that no threat is known.
     no_known_threat: Optional[bool] = None
 

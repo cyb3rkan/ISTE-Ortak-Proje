@@ -12,7 +12,8 @@ from __future__ import annotations
 import dataclasses
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from concurrent.futures import ThreadPoolExecutor
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pydantic import ValidationError as SchemaValidationError
 
@@ -22,6 +23,7 @@ from ..models.result import EnrichmentResult
 from ..reports.generator import ReportGenerator
 from ..utils.config import Config
 from ..utils.logger import get_logger, ioc_ref
+from .audience import ANALYST, AUDIENCES, EVERYDAY, everyday_markdown, shape_for_audience
 from .mappers import safe_provider_summary, sanitize_error_message, to_enrichment_dto
 from .report_store import REPORT_SCHEMA_VERSION, ReportStore, ReportStoreError
 from .schemas import (
@@ -35,6 +37,9 @@ from .schemas import (
 )
 
 log = get_logger(__name__)
+
+#: Upper bound for ``batch_concurrency`` (each item may run every provider).
+_MAX_BATCH_CONCURRENCY = 16
 
 
 # ---------------------------------------------------------------------------
@@ -75,6 +80,7 @@ class EnrichmentService:
         report_store: Optional[ReportStore] = None,
         *,
         batch_deadline_seconds: Optional[float] = None,
+        batch_concurrency: int = 1,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._enricher = enricher
@@ -86,6 +92,9 @@ class EnrichmentService:
             if batch_deadline_seconds is not None and batch_deadline_seconds > 0
             else None
         )
+        # IOCs of one batch enriched at once; 1 (the constructor default)
+        # keeps the historical one-after-another order of execution.
+        self._batch_concurrency = min(max(1, int(batch_concurrency)), _MAX_BATCH_CONCURRENCY)
         self._clock = clock
 
     # ------------------------------------------------------------------
@@ -114,6 +123,7 @@ class EnrichmentService:
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
+        audience: Optional[str] = None,
     ) -> EnrichmentDTO:
         """
         Tek bir IOC'yi zenginleştirir ve web için güvenli bir DTO döner.
@@ -126,13 +136,14 @@ class EnrichmentService:
         """
         request_id = uuid.uuid4().hex
 
-        # Only a user with own keys changes the call: other callers (and
-        # enrichers that predate per-user keys) see the original signature.
-        own_keys = (
-            {"credentials": credentials, "cache_namespace": cache_namespace}
-            if credentials
-            else {}
-        )
+        # Only a caller with own keys or a private cache namespace changes the
+        # call: the others (and enrichers that predate both) see the original
+        # signature.
+        own_keys: Dict[str, Any] = {}
+        if credentials:
+            own_keys["credentials"] = credentials
+        if cache_namespace:
+            own_keys["cache_namespace"] = cache_namespace
         try:
             result = self.enricher.enrich(
                 request.ioc,
@@ -161,6 +172,7 @@ class EnrichmentService:
                 fmt=request.save_report_format,
                 request_id=request_id,
                 owner=owner,
+                audience=audience,
             )
 
         return to_enrichment_dto(result, report_id=report_id, request_id=request_id)
@@ -175,6 +187,7 @@ class EnrichmentService:
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
+        audience: Optional[str] = None,
     ) -> BatchEnrichResponse:
         """
         Enrich up to 50 IOCs. Partial failures are reported per-item; the
@@ -186,6 +199,9 @@ class EnrichmentService:
         interrupted; its provider phase is bounded by ``IOC_DEADLINE_SECONDS``,
         so the worst case is the budget plus one IOC's deadline (and its
         optional AI step).
+
+        Up to ``batch_concurrency`` items run at once; results and errors
+        keep the request order.
         """
         deadline = (
             self._clock() + self._batch_deadline_seconds
@@ -198,19 +214,16 @@ class EnrichmentService:
         unique: List[str] = request.unique_iocs()
         duplicates_removed = len(request.iocs) - len(unique)
 
-        results: List[EnrichmentDTO] = []
-        errors: List[Dict[str, Any]] = []
-        deadline_exceeded = 0
-
-        for value in unique:
+        def run(value: str) -> Tuple[Optional[EnrichmentDTO], Optional[Dict[str, Any]]]:
+            """One item: its DTO, or its error entry. Never raises."""
+            # Checked when the item *starts*: once the budget is spent no new
+            # IOC is started, whichever worker picks it up.
             if deadline is not None and self._clock() >= deadline:
-                deadline_exceeded += 1
-                errors.append({
+                return None, {
                     "ioc": value,
                     "error_type": "deadline_exceeded",
                     "message": "Batch süre bütçesi aşıldı; bu IOC işlenmedi.",
-                })
-                continue
+                }
             try:
                 sub_req = EnrichRequest(
                     ioc=value,
@@ -218,31 +231,43 @@ class EnrichmentService:
                     use_cache=request.use_cache,
                     save_report_format=request.save_report_format,
                 )
-                dto = self.enrich_single(
+                return self.enrich_single(
                     sub_req, credentials=credentials, cache_namespace=cache_namespace,
-                    owner=owner,
-                )
-                results.append(dto)
+                    owner=owner, audience=audience,
+                ), None
             except ValidationError as exc:
-                errors.append({
+                return None, {
                     "ioc": value,
                     "error_type": "validation_error",
                     "message": sanitize_error_message(str(exc)) or "Geçersiz IOC.",
-                })
+                }
             except EnrichmentExecutionError as exc:
-                errors.append({
+                return None, {
                     "ioc": value,
                     "error_type": "execution_error",
                     "message": sanitize_error_message(str(exc)) or "Zenginleştirme başarısız oldu.",
-                })
+                }
             except Exception as exc:  # noqa: BLE001
                 # Defensive: never let one bad IOC nuke the whole batch.
                 log.warning("Unexpected batch error for %s (%s)", ioc_ref(value), type(exc).__name__)
-                errors.append({
+                return None, {
                     "ioc": value,
                     "error_type": "unknown_error",
                     "message": sanitize_error_message(str(exc)) or "Beklenmeyen bir hata.",
-                })
+                }
+
+        workers = min(self._batch_concurrency, len(unique))
+        if workers > 1:
+            _ = self.enricher  # create the lazy enricher once, not per worker
+            # pool.map keeps the request order, whatever finishes first.
+            with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="ioc-batch") as pool:
+                outcomes = list(pool.map(run, unique))
+        else:
+            outcomes = [run(value) for value in unique]
+
+        results: List[EnrichmentDTO] = [dto for dto, _err in outcomes if dto is not None]
+        errors: List[Dict[str, Any]] = [err for _dto, err in outcomes if err is not None]
+        deadline_exceeded = sum(1 for e in errors if e["error_type"] == "deadline_exceeded")
 
         summary = {
             "total": len(request.iocs),
@@ -400,6 +425,7 @@ class EnrichmentService:
         fmt: str,
         request_id: str,
         owner: Optional[str] = None,
+        audience: Optional[str] = None,
     ) -> Optional[str]:
         """
         Raporu istenen formatta oluşturur ve store'a iletir.
@@ -407,6 +433,8 @@ class EnrichmentService:
         Kalıcılık başarısız olursa enrichment yanıtını bozmamalıdır — sadece
         ``report_id`` None döner ve çağıran taraf daha sonra yeniden deneyebilir.
         """
+        # Callers without a view (CLI paths, older clients) get the full report.
+        saved_for = audience if audience in AUDIENCES else ANALYST
         try:
             reporter = ReportGenerator()
             if fmt == "json":
@@ -415,6 +443,12 @@ class EnrichmentService:
                 content: Any = to_enrichment_dto(
                     result_dto_source, request_id=request_id
                 ).model_dump(mode="json")
+            elif fmt == "markdown" and saved_for == EVERYDAY:
+                # Markdown cannot be filtered when read: a plain account's
+                # report is written plain.
+                content = everyday_markdown(shape_for_audience(
+                    to_enrichment_dto(result_dto_source, request_id=request_id), EVERYDAY,
+                ))
             elif fmt == "markdown":
                 content = reporter.to_markdown(_web_safe(result_dto_source))
             else:  # pragma: no cover - schema validator forbids other values
@@ -422,6 +456,8 @@ class EnrichmentService:
             metadata = {
                 "request_id": request_id,
                 "ioc_type": result_dto_source.ioc_type.value,
+                # The view the report was made for (see web.audience).
+                "audience": saved_for,
             }
             if owner is not None:
                 # Stored, never served (not in _REPORT_METADATA_KEYS).
@@ -442,7 +478,7 @@ class EnrichmentService:
 # ---------------------------------------------------------------------------
 
 # What a served report may carry besides its content.
-_REPORT_METADATA_KEYS = frozenset({"request_id", "ioc_type"})
+_REPORT_METADATA_KEYS = frozenset({"request_id", "ioc_type", "audience"})
 # Metadata key naming the principal a report belongs to.
 _REPORT_OWNER_KEY = "owner"
 # The ``meta`` keys ``to_enrichment_dto`` writes.

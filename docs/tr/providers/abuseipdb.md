@@ -31,7 +31,10 @@ Rapor yorumları saldırganın etkileyebileceği serbest metindir: CLI/önbellek
 verisinde kalır, web API tarafından **asla** döndürülmez ve AI katmanına
 gönderilmez. Web API güveni, rapor sayılarını, kategorileri,
 `is_public`/`is_whitelisted` bayraklarını, ülkeyi, ISP'yi, alan adını,
-kullanım türünü ve son rapor zamanını döndürür. AI katmanı güveni, bayrakları
+kullanım türünü ve son rapor zamanını; analist ve admin görünümlerine ayrıca
+`is_tor`, `country_name`, `hostnames` ve `recent_reports` alanlarını döndürür
+— her rapor yalnızca `reported_at`, `categories` ve `reporter_country`
+alanlarına indirilir (en fazla 5; yorum asla dışarı çıkmaz). AI katmanı güveni, bayrakları
 (`is_tor` dahil), sayıları, ülkeyi, kullanım türünü ve son rapor zamanını
 olgu olarak; `isp` alanını alıntı metni olarak alır.
 

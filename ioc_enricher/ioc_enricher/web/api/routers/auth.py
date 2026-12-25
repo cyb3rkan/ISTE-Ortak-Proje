@@ -38,6 +38,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ....web.settings import WebSettings
 from ..deps import get_settings
+from ..middleware.rate_limit import charge_login_account
 from ..security.account_store import AccountStoreUnavailable
 from ..security.auth import (
     AuthForbiddenError,
@@ -305,6 +306,11 @@ def login(
 ) -> Union[TokenResponse, MfaChallengeResponse]:
     _ensure_user_auth_enabled(settings)
     config = _ensure_jwt_config(settings)
+
+    # Per-account throttle, before the (Argon2) password check.
+    limited = charge_login_account(request, payload.username)
+    if limited is not None:
+        return limited
 
     # ``username`` alanı kullanıcı adı veya (kayıtlı hesaplar için) e-posta olabilir.
     try:

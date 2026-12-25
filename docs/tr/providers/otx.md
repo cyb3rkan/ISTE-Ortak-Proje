@@ -32,9 +32,14 @@ istek, burst 10.
 | IP, alan adı | `pulse_count`, `pulse_references` (en fazla 5: pulse adı, yazar), `reputation`, `country_code`, `country_name`, `asn`, `city`, `whois`, `alexa` |
 | Hash | `pulse_count`, `file_type`, `file_class` |
 | URL | `pulse_count`, `domain`, `alexa` |
+| tüm türler | `tags`, `malware_families`, `industries` — pulse'lardan (ilk 50) toplanır, büyük/küçük harf duyarsız tekilleştirilir, en fazla 15 öğe ve öğe başına 64 karakter; bir malware ailesi string ya da bir kaydın `display_name`/`name`/`id` değeridir. Hiçbir pulse değer taşımıyorsa alan hiç eklenmez. |
 
 `pulse_info.count` zorunludur: bu alan olmayan yanıt "0 pulse" değil, `error`
-olur. Web API `pulse_count`, `reputation` ve `country_code` döndürür. AI
+olur. Web API `pulse_count`, `reputation`, `country_code`, `country_name`,
+`pulse_references` (ad ve yazar, en fazla 5), `tags`, `malware_families` ve
+`industries` döndürür (analist ve admin görünümleri); sade rapor yalnızca
+`pulse_count` alanını tutar. MITRE eşleyicisi C2 terimleri için
+pulse adlarıyla birlikte etiketleri de okur. AI
 katmanı `pulse_count`, itibar, ülke, ASN, `alexa` ve dosya tür/sınıfını olgu
 olarak, pulse adlarını alıntı metni olarak alır; WHOIS metni modele asla
 ulaşmaz.

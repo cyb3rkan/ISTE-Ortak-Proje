@@ -115,6 +115,14 @@ export function VirusTotalEngineChart({ summary }: MetricChartProps) {
   );
 }
 
+/** AbuseIPDB's own 0–100 scale → colour family of its meter. */
+function abuseTone(score: number): "red" | "orange" | "yellow" | "green" {
+  if (score >= 75) return "red";
+  if (score >= 40) return "orange";
+  if (score >= 10) return "yellow";
+  return "green";
+}
+
 /** AbuseIPDB'nin kendi 0–100 kötüye kullanım güven puanı. */
 export function AbuseConfidenceMeter({ summary }: MetricChartProps) {
   const score = num(summary.abuse_confidence_score);
@@ -128,7 +136,7 @@ export function AbuseConfidenceMeter({ summary }: MetricChartProps) {
           {" — "}0–100, AbuseIPDB'ye gelen abuse report'lara dayanan kendi ölçeği; bu raporun risk
           score'u değildir
         </span>
-        <span className="shrink-0 font-mono text-slate-200">{score}/100</span>
+        <span className={`shrink-0 font-mono font-semibold text-grad-${abuseTone(score)}`}>{score}/100</span>
       </figcaption>
       <div
         role="meter"
@@ -137,9 +145,9 @@ export function AbuseConfidenceMeter({ summary }: MetricChartProps) {
         aria-valuemax={100}
         aria-valuenow={score}
         aria-valuetext={`${score} / 100`}
-        className="h-2 w-full overflow-hidden rounded-full bg-accent/15"
+        className="h-2 w-full overflow-hidden rounded-full bg-white/10"
       >
-        <div className="h-full rounded-full bg-accent" style={{ width: `${score}%` }} />
+        <div className={`h-full rounded-full bar-grad-${abuseTone(score)}`} style={{ width: `${score}%` }} />
       </div>
     </figure>
   );

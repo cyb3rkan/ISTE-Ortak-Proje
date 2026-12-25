@@ -1,6 +1,8 @@
 import type { EnrichmentDTO } from "@/types/api";
+import { AdminOperationsPanel } from "./AdminOperationsPanel";
 import { AnalystReport } from "./AnalystReport";
 import { EverydayReport } from "./EverydayReport";
+import { effectiveAudience } from "./reportAudience";
 import type { ReportAudience } from "./reportAudience";
 
 interface ReportViewProps {
@@ -11,6 +13,8 @@ interface ReportViewProps {
    * oturum/rol yok. Verilmezse bilgi satırı gösterilmez.
    */
   accountRoleLabel?: string | null;
+  /** Yönetici hesabı: sunucu `meta.admin` gönderdiyse yönetim paneli gösterilir. */
+  isAdmin?: boolean;
 }
 
 /**
@@ -42,7 +46,7 @@ function AudienceNotice({
       )}
       {audience === "everyday" ? (
         <span className="mt-0.5 block text-slate-500">
-          Teknik SOC raporu yalnızca SOC Ekip Üyesi rolündeki hesaplara gösterilir.
+          Teknik SOC raporu yalnızca SOC Ekip Üyesi ve Yönetici rolündeki hesaplara gösterilir.
         </span>
       ) : null}
     </p>
@@ -53,7 +57,15 @@ function AudienceNotice({
  * Rol bazlı render sınırı: yalnızca seçilen ağaç mount edilir. Analist ağacı
  * günlük görünümde DOM'a hiç girmez.
  */
-export function ReportView({ result, audience, accountRoleLabel }: ReportViewProps) {
+export function ReportView({
+  result,
+  audience: sessionAudience,
+  accountRoleLabel,
+  isAdmin = false,
+}: ReportViewProps) {
+  // The server is the authority: an "everyday" response never opens the
+  // technical view, whatever the session role says.
+  const audience = effectiveAudience(sessionAudience, result.meta);
   return (
     <article aria-label="Analiz raporu" data-audience={audience}>
       {accountRoleLabel !== undefined ? (
@@ -64,6 +76,9 @@ export function ReportView({ result, audience, accountRoleLabel }: ReportViewPro
       ) : (
         <EverydayReport result={result} />
       )}
+      {isAdmin && audience === "analyst" ? (
+        <AdminOperationsPanel block={result.meta?.admin} />
+      ) : null}
     </article>
   );
 }

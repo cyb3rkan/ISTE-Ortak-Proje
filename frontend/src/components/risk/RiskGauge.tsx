@@ -1,4 +1,5 @@
 import { normalizeRiskLevel } from "@/lib/format";
+import { riskTone, textGrad } from "@/lib/riskTone";
 
 interface RiskGaugeProps {
   /** 0..100 risk skoru. */
@@ -58,7 +59,7 @@ export function RiskGauge({ score, level }: RiskGaugeProps) {
         />
       </svg>
       <div className="-mt-10 flex flex-col items-center">
-        <span className="font-mono text-3xl font-bold text-slate-100">
+        <span className={`font-mono text-3xl font-bold ${textGrad(riskTone(level))}`}>
           {Math.round(clamped)}
         </span>
         <span className="text-xs text-slate-500">/ 100</span>

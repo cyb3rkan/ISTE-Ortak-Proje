@@ -193,6 +193,13 @@ _MIGRATIONS = (
         PRIMARY KEY (user_id, kind)
     );
     """,
+    # v8: one account per provider key — a keyed one-way fingerprint of each
+    # stored key (see provider_key_vault), unique per provider.
+    """
+    ALTER TABLE provider_keys ADD COLUMN fingerprint TEXT;
+    CREATE UNIQUE INDEX idx_provider_keys_fingerprint
+        ON provider_keys (provider, fingerprint) WHERE fingerprint IS NOT NULL;
+    """,
 )
 
 #: The schema version this code writes and understands.
@@ -221,6 +228,20 @@ class AccountStoreUnavailable(RuntimeError):
 
 class UsernameTaken(Exception):
     """The username is already registered (case-insensitively)."""
+
+
+class ProviderKeyInUse(Exception):
+    """The provider key is already stored by another account."""
+
+
+@dataclass(frozen=True)
+class UnfingerprintedKey:
+    """A key stored before fingerprints existed (ciphertext only)."""
+
+    user_id: int
+    provider: str
+    nonce: bytes = field(repr=False)
+    ciphertext: bytes = field(repr=False)
 
 
 class EmailTaken(Exception):
@@ -636,6 +657,34 @@ class AccountStore:
             (), require_pending=True, **guards,
         )
 
+    def request_role(
+        self, user_id: int, role: str, *, audit: Optional["AuditEntry"] = None
+    ) -> Optional[AccountRecord]:
+        """
+        Self-service: an active everyday ``user`` asks for *role* (grants
+        nothing; an administrator decides). Atomic: written only while the
+        account is still an active ``user`` with no open request, so a
+        concurrent decision or a second click cannot be overwritten. Returns
+        the updated record, or ``None`` when those conditions did not hold.
+        """
+        if role not in REQUESTABLE_ROLES:
+            raise ValueError("unsupported role")
+
+        def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
+            now = self._now()
+            cur = conn.execute(
+                "UPDATE users SET requested_role = ?, role_requested_at = ?, updated_at = ? "
+                "WHERE id = ? AND role = 'user' AND requested_role IS NULL AND is_active = 1",
+                (role, now, now, user_id),
+            )
+            if not cur.rowcount:
+                return None
+            if audit is not None:
+                self._write_audit(conn, audit, user_id, now)
+            return self._fetch(conn, user_id)
+
+        return self._run(op)
+
     def clear_role_request(self, user_id: int, **guards) -> Optional[AccountRecord]:
         """Reject a pending role request; the role stays unchanged."""
         return self._update(
@@ -1005,23 +1054,59 @@ class AccountStore:
 
     def save_provider_key(
         self, user_id: int, provider: str, nonce: bytes, ciphertext: bytes,
-        *, last4: Optional[str],
+        *, last4: Optional[str], fingerprint: Optional[str] = None,
     ) -> None:
-        """Insert or replace the user's key; a new key starts unverified."""
+        """Insert or replace the user's key; a new key starts unverified.
+
+        Raises :class:`ProviderKeyInUse` when another account stores the key
+        with the same *fingerprint* (enforced by a unique index, atomically).
+        """
         self._check_provider(provider)
 
         def op(conn: sqlite3.Connection) -> None:
             conn.execute(
                 "INSERT INTO provider_keys (user_id, provider, nonce, ciphertext, last4, "
-                "status, checked_at, updated_at) VALUES (?, ?, ?, ?, ?, 'saved_unverified', "
-                "NULL, ?) ON CONFLICT (user_id, provider) DO UPDATE SET "
+                "fingerprint, status, checked_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, "
+                "'saved_unverified', NULL, ?) ON CONFLICT (user_id, provider) DO UPDATE SET "
                 "nonce = excluded.nonce, ciphertext = excluded.ciphertext, "
-                "last4 = excluded.last4, status = 'saved_unverified', checked_at = NULL, "
+                "last4 = excluded.last4, fingerprint = excluded.fingerprint, "
+                "status = 'saved_unverified', checked_at = NULL, "
                 "updated_at = excluded.updated_at",
-                (user_id, provider, nonce, ciphertext, last4, self._now()),
+                (user_id, provider, nonce, ciphertext, last4, fingerprint, self._now()),
             )
 
-        self._run(op, create=True)
+        try:
+            self._run(op, create=True)
+        except sqlite3.IntegrityError as exc:
+            raise ProviderKeyInUse() from exc
+
+    def provider_keys_without_fingerprint(self) -> list[UnfingerprintedKey]:
+        """Keys stored before fingerprints existed (for the start-up backfill)."""
+        return self._run(
+            lambda conn: [
+                UnfingerprintedKey(user_id=r[0], provider=r[1], nonce=bytes(r[2]), ciphertext=bytes(r[3]))
+                for r in conn.execute(
+                    "SELECT user_id, provider, nonce, ciphertext FROM provider_keys "
+                    "WHERE fingerprint IS NULL"
+                ).fetchall()
+            ],
+            default=[],
+        )
+
+    def set_provider_key_fingerprint(self, user_id: int, provider: str, fingerprint: str) -> bool:
+        """Set a missing fingerprint; ``False`` when another account holds the key."""
+        self._check_provider(provider)
+        try:
+            return bool(self._run(
+                lambda conn: conn.execute(
+                    "UPDATE provider_keys SET fingerprint = ? "
+                    "WHERE user_id = ? AND provider = ? AND fingerprint IS NULL",
+                    (fingerprint, user_id, provider),
+                ).rowcount,
+                default=0,
+            ))
+        except sqlite3.IntegrityError:
+            return False
 
     def set_provider_key_status(self, user_id: int, provider: str, status: str) -> bool:
         self._check_provider(provider)

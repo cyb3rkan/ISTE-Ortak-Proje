@@ -12,6 +12,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { config } from "@/lib/config";
+import { clearAllAnalysisLogs } from "@/lib/analysisLog";
+import { clearAllRecent } from "@/lib/recentAnalyses";
 import { fetchMe, loginRequest, logoutRequest, mfaLoginRequest } from "./authApi";
 import type { AuthContextValue, AuthUser, LoginRequest, MfaProof } from "./authTypes";
 import {
@@ -32,6 +34,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const goAnonymous = useCallback(() => {
     clearAccessToken();
+    // Logout or session loss: the tab's "Son analizlerim" list goes too.
+    clearAllRecent();
+    clearAllAnalysisLogs();
     setUser(null);
     setStatus("anonymous");
   }, []);

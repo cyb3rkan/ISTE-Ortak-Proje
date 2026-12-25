@@ -101,11 +101,11 @@ class _Tokens:
         self.taken = 0
         self.backoffs: list = []
 
-    def wait(self, provider: str, max_wait=None) -> bool:
+    def wait(self, provider: str, max_wait=None, *, credential=None) -> bool:
         self.taken += 1
         return True
 
-    def backoff(self, provider: str, delay=None) -> float:
+    def backoff(self, provider: str, delay=None, *, credential=None) -> float:
         self.backoffs.append(delay)
         return 60.0
 

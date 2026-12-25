@@ -4,7 +4,7 @@ Result models for enrichment, scoring, and MITRE ATT&CK mapping.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -26,6 +26,11 @@ class ProviderStatus(str, Enum):
     UNSUPPORTED = "unsupported"
 
 
+def _utc_now() -> datetime:
+    """The current time as an aware UTC datetime (serialises with "+00:00")."""
+    return datetime.now(timezone.utc)
+
+
 @dataclass
 class ProviderResult:
     """
@@ -45,7 +50,7 @@ class ProviderResult:
     data: Optional[Dict[str, Any]] = None
     error: Optional[str] = None
     response_time: float = 0.0
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=_utc_now)
 
     def is_success(self) -> bool:
         """Return True when the provider returned usable data."""
@@ -243,7 +248,7 @@ class AIAuditTrail:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     latency_s: float = 0.0
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=_utc_now)
 
 
 @dataclass
@@ -331,7 +336,7 @@ class EnrichmentResult:
     mitre_mappings: List[MITREEntry] = field(default_factory=list)
     ai_analysis: Optional[AIAnalysis] = None
     execution_time: float = 0.0
-    timestamp: datetime = field(default_factory=datetime.utcnow)
+    timestamp: datetime = field(default_factory=_utc_now)
     from_cache: bool = False
 
     def to_dict(self) -> Dict[str, Any]:

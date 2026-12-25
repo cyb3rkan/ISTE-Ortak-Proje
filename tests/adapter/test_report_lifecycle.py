@@ -115,7 +115,7 @@ class TestReportContent:
         report = service.get_report(rid)
         assert set(report) == {"report_id", "format", "created_at", "metadata", "content"}
         assert report["content"]["ioc"] == _IOC
-        assert set(report["metadata"]) <= {"request_id", "ioc_type"}
+        assert set(report["metadata"]) <= {"request_id", "ioc_type", "audience"}  # never the owner
 
     def test_created_at_is_utc(self, tmp_path):
         service = _service(tmp_path)

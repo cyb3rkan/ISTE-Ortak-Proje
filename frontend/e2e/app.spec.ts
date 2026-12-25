@@ -22,18 +22,20 @@ test.describe("application", () => {
 
   test("providers page lists configured providers", async ({ page }) => {
     await page.goto("/providers");
-    await expect(page.getByText("VirusTotal")).toBeVisible();
-    await expect(page.getByText("AbuseIPDB")).toBeVisible();
+    // Names also appear in the coefficient legend; the provider cards are headed by them.
+    await expect(page.getByRole("heading", { name: "VirusTotal" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "AbuseIPDB" })).toBeVisible();
   });
 
   test("analyze page enriches a single IOC", async ({ page }) => {
     await page.goto("/analyze");
     await page.getByLabel(/IOC \(indicator\)/i).fill("8.8.8.8");
     await page.getByRole("button", { name: /^Analiz Et$/i }).click();
-    // The mocked session is an admin account: it gets the everyday report
-    // (admin is not treated as a SOC analyst) with a LOW ("Düşük") level.
+    // The mocked session is an admin account: it gets the technical (SOC)
+    // report, labelled with its role.
     await expect(page.getByText("8.8.8.8").first()).toBeVisible();
-    await expect(page.getByText("Risk level: LOW")).toBeVisible();
+    await expect(page.getByTestId("analyst-report")).toBeVisible();
+    await expect(page.getByTestId("everyday-report")).toHaveCount(0);
     await expect(page.getByTestId("report-audience-notice")).toContainText("Hesap rolü: Yönetici");
   });
 

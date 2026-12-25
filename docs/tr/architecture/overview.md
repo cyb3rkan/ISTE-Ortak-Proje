@@ -63,7 +63,7 @@ kalıcılık yok).
 | `sanitize_ioc`, `IOCValidator` | `core/validator.py` | Refang, tür tespiti, doğrulama |
 | `ProviderAggregator` | `core/aggregator.py` | Sınırlı worker havuzu, IOC başına süre bütçesi |
 | `BaseProvider` + sağlayıcılar | `providers/` | HTTPS istekleri, hız sınırı, yeniden deneme, circuit breaker, ayrıştırma |
-| `RateLimiter` | `utils/rate_limiter.py` | Sağlayıcı başına token bucket'lar, süreç genelinde paylaşılır |
+| `RateLimiter` | `utils/rate_limiter.py` | Sağlayıcı key'i başına token bucket'lar (key'in özetiyle), süreç içinde paylaşılır |
 | `RiskScorer` | `core/scoring.py` | Deterministik skor, gerekçeler, kanıt durumu, kapsam |
 | `MITREMapper` | `mitre/mapper.py` | Sinyalden tekniğe sezgisel eşleme |
 | `AIAnalyzer` | `core/analyzer.py` | İsteğe bağlı Groq anlatısı, yanıt doğrulama, deterministik yedek |
@@ -99,7 +99,7 @@ Adım adım ayrıntılar, önbellek isabeti davranışı ve Python API:
 
 ## 5. Eşzamanlılık ve süre sınırları
 
-- Her `IOCEnricher`, `MAX_CONCURRENT_REQUESTS` (varsayılan 5) iş
+- Her `IOCEnricher`, `MAX_CONCURRENT_REQUESTS` (varsayılan 24) iş
   parçacıklı bir worker havuzuna sahip tek bir `ProviderAggregator` taşır;
   havuz o örneğin tüm zenginleştirmelerince paylaşılır. CLI ve web servisi
   birer enricher kullanır.
@@ -107,9 +107,10 @@ Adım adım ayrıntılar, önbellek isabeti davranışı ve Python API:
   (varsayılan 60): yanıt vermeyen sağlayıcılar `timeout` olur, kuyruktaki
   çağrılar iptal edilir ve yürüyen bir çağrının beklemeleri ile HTTP zaman
   aşımları bu süreye göre kısaltılır.
-- Hız sınırlama sağlayıcı başınadır ve süreç geneline yayılır; beklemeler
+- Hız sınırlama sağlayıcı key'i başınadır (bir kullanıcının kotası veya 429'u
+  başkasını etkilemez) ve süreç içinde paylaşılır; beklemeler
   `RATE_LIMIT_MAX_WAIT_SECONDS` ve süre bütçesiyle sınırlıdır; HTTP 429
-  çağıranı uyutmadan sağlayıcıyı duraklatır.
+  çağıranı uyutmadan yalnızca o key'i duraklatır.
 - CLI `--file`, `enrich_batch()` ve web batch uç noktası IOC'leri art arda
   işler; web batch ayrıca `IOC_WEB_BATCH_DEADLINE_SECONDS` sonrasında yeni IOC
   başlatmaz.

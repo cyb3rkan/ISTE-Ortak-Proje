@@ -76,6 +76,8 @@ class FakeService:
         self._report_owners: Dict[str, Optional[str]] = {}
         # The ``owner`` each enrich / batch / report call was made for.
         self.report_owners: List[Optional[str]] = []
+        # The report view (web.audience) each enrich / batch call was made for.
+        self.audiences: List[Optional[str]] = []
         self._raise_validation_for: Optional[str] = None
         self._raise_execution_for: Optional[str] = None
         self._provider_status: ProviderStatusResponse = ProviderStatusResponse(
@@ -121,8 +123,10 @@ class FakeService:
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
+        audience: Optional[str] = None,
     ) -> EnrichmentDTO:
         self.report_owners.append(owner)
+        self.audiences.append(audience)
         self.enrich_contexts.append(
             {"credentials": credentials, "cache_namespace": cache_namespace}
         )
@@ -165,8 +169,10 @@ class FakeService:
         credentials: Optional[Dict[str, str]] = None,
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
+        audience: Optional[str] = None,
     ) -> BatchEnrichResponse:
         self.report_owners.append(owner)
+        self.audiences.append(audience)
         self.enrich_contexts.append(
             {"credentials": credentials, "cache_namespace": cache_namespace}
         )

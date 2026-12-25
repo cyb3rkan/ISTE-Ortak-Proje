@@ -205,14 +205,25 @@ describe("ReportPage", () => {
     expect(screen.queryByText(/# Heading/)).not.toBeInTheDocument();
   });
 
-  it("an admin account gets the everyday report: admin is not treated as a SOC analyst", async () => {
+  it("an admin account gets the technical report (product decision: admin = SOC detail + operations)", async () => {
     fetchMock.mockResolvedValueOnce(
       reportResponse({ report_id: REPORT_ID, format: "json", metadata: {}, content: ENRICHMENT_CONTENT }),
     );
     renderReport("admin");
+    expect(await screen.findByTestId("analyst-report")).toBeInTheDocument();
+    expect(screen.queryByTestId("everyday-report")).not.toBeInTheDocument();
+    expect(screen.getByTestId("report-audience-notice")).toHaveTextContent("Hesap rolü: Yönetici");
+  });
+
+  it("the server's everyday view wins over a technical session role", async () => {
+    fetchMock.mockResolvedValueOnce(
+      reportResponse({
+        report_id: REPORT_ID, format: "json", metadata: {},
+        content: { ...ENRICHMENT_CONTENT, meta: { audience: "everyday" } },
+      }),
+    );
+    renderReport("analyst");
     expect(await screen.findByTestId("everyday-report")).toBeInTheDocument();
     expect(screen.queryByTestId("analyst-report")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("report-download")).not.toBeInTheDocument();
-    expect(screen.getByTestId("report-audience-notice")).toHaveTextContent("Hesap rolü: Yönetici");
   });
 });

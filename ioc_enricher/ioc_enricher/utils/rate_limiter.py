@@ -1,7 +1,12 @@
 """
 Token-bucket rate limiter with per-provider configuration.
 
-Each provider gets its own bucket, shared by every thread. A caller reserves
+Each provider *credential* (API key) gets its own bucket, shared by every
+thread: provider quotas and HTTP 429 pauses belong to a key, so one user's
+exhausted key never pauses the provider for another user's key (or the
+server's). A bucket is identified by the provider name and
+:func:`credential_id` — a keyed digest; the limiter never sees a key. A call
+without a credential uses one provider-wide bucket. A caller reserves
 its token under the bucket lock and then waits, outside the lock, for that
 token's turn, so concurrent callers queue up one token each instead of all
 slipping through after a single sleep. Waiting is bounded: ``wait()`` never
@@ -9,27 +14,38 @@ sleeps longer than its budget and answers False instead, so a worker is never
 pinned for a whole quota window.
 
 What the limits represent
-    A per-minute pacing budget for this process, not the provider's
+    A per-minute pacing budget per key in this process, not the provider's
     subscription quota. VirusTotal's 4/min is the rate of its public (free)
     API; the other providers' 60/min with a burst of 10 are project defaults.
     Daily or weekly quotas depend on the subscription and are not modelled
     here: when one runs out the provider answers HTTP 429, and ``backoff()``
-    pauses that provider for its ``Retry-After`` (bounded) or 60 seconds.
+    pauses that key's bucket for its ``Retry-After`` (bounded) or 60 seconds.
     ``PROVIDER_RATE_LIMITS`` overrides the pacing, for example
     ``"VirusTotal=500:10;GreyNoise=30:5"``.
 
+Memory
+    A bucket back at full capacity and not paused is indistinguishable from
+    a new one, so such buckets are dropped (at most every
+    :data:`BUCKET_SWEEP_SECONDS`); ``max_buckets`` caps the rest, dropping
+    the least recently used.
+
 Usage:
-    from ioc_enricher.utils.rate_limiter import RateLimiter
+    from ioc_enricher.utils.rate_limiter import RateLimiter, credential_id
 
     limiter = RateLimiter()
-    if limiter.wait("VirusTotal"):       # False: no slot within the budget
-        ...                              # send the request
-    limiter.backoff("AbuseIPDB", 120)    # after HTTP 429 with Retry-After: 120
+    cred = credential_id(api_key)
+    if limiter.wait("VirusTotal", credential=cred):  # False: no slot within the budget
+        ...                                          # send the request
+    limiter.backoff("AbuseIPDB", 120, credential=cred)  # after HTTP 429, Retry-After: 120
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
+import secrets
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -63,6 +79,25 @@ MAX_BACKOFF_SECONDS = 3600.0
 
 _MAX_RPM = 100_000
 _MAX_BURST = 10_000
+
+#: Idle buckets are looked for at most this often.
+BUCKET_SWEEP_SECONDS = 300.0
+#: Default cap on buckets kept at once (one per provider key in use).
+DEFAULT_MAX_BUCKETS = 10_000
+
+# Per-process key of :func:`credential_id`: buckets live in memory only, so
+# the digest never needs to be stable across restarts.
+_CREDENTIAL_ID_KEY = secrets.token_bytes(32)
+
+
+def credential_id(api_key: Optional[str]) -> Optional[str]:
+    """
+    The bucket identity of *api_key*: a keyed HMAC-SHA256 digest (hex),
+    never the key. ``None`` for an empty key (the provider-wide bucket).
+    """
+    if not api_key:
+        return None
+    return hmac.new(_CREDENTIAL_ID_KEY, api_key.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
 
 
 def parse_limits(spec: str) -> Dict[str, Tuple[int, int]]:
@@ -151,17 +186,25 @@ class _Bucket:
         with self.lock:
             return self.paused_until - now
 
+    def is_idle(self, now: float) -> bool:
+        """Back at full capacity and not paused: no different from a new bucket."""
+        with self.lock:
+            refilled = self.tokens + (now - self.updated) * self.refill_rate
+            return refilled >= self.capacity and self.paused_until <= now
+
 
 class RateLimiter:
     """
-    Thread-safe, per-provider rate limiter.
+    Thread-safe rate limiter: one bucket per provider credential.
 
     Instantiate once and share across threads.
 
     Args:
         limits:   ``{provider: (requests_per_minute, burst)}`` on top of the
                   defaults; ``None`` reads ``Config.PROVIDER_RATE_LIMITS``.
+                  Applied to every credential's bucket of that provider.
         max_wait: Longest ``wait()`` may sleep (``Config.RATE_LIMIT_MAX_WAIT_SECONDS``).
+        max_buckets: Most buckets kept at once (least recently used dropped).
         clock / sleep: Injectable for tests.
     """
 
@@ -170,6 +213,7 @@ class RateLimiter:
         limits: Optional[Mapping[str, Tuple[int, int]]] = None,
         *,
         max_wait: Optional[float] = None,
+        max_buckets: int = DEFAULT_MAX_BUCKETS,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
@@ -178,29 +222,59 @@ class RateLimiter:
             parse_limits(Config.PROVIDER_RATE_LIMITS) if limits is None else limits
         )
         self._max_wait = Config.RATE_LIMIT_MAX_WAIT_SECONDS if max_wait is None else max_wait
+        self._max_buckets = max(1, int(max_buckets))
         self._clock = clock
         self._sleep = sleep
-        self._buckets: Dict[str, _Bucket] = {}
+        # (provider, credential id or None) -> bucket, least recently used first.
+        self._buckets: "OrderedDict[Tuple[str, Optional[str]], _Bucket]" = OrderedDict()
+        self._next_sweep = clock() + BUCKET_SWEEP_SECONDS
         self._lock = threading.Lock()
 
-    def _get_bucket(self, provider: str) -> _Bucket:
+    def bucket_count(self) -> int:
         with self._lock:
-            bucket = self._buckets.get(provider)
+            return len(self._buckets)
+
+    def _get_bucket(self, provider: str, credential: Optional[str] = None) -> _Bucket:
+        key = (provider, credential)
+        with self._lock:
+            now = self._clock()
+            if now >= self._next_sweep:
+                self._sweep(now)
+            bucket = self._buckets.get(key)
             if bucket is None:
                 rpm, burst = self._limits.get(provider, self._limits["_default"])
                 bucket = _Bucket(
                     capacity=float(burst),
                     refill_rate=rpm / 60.0,
                     tokens=float(burst),
-                    updated=self._clock(),
+                    updated=now,
                 )
-                self._buckets[provider] = bucket
+                self._buckets[key] = bucket
+                while len(self._buckets) > self._max_buckets:
+                    # Over the cap even after sweeping: drop the least recently
+                    # used (its state is lost — only reached under abuse).
+                    self._buckets.popitem(last=False)
+            else:
+                self._buckets.move_to_end(key)
             return bucket
 
-    def wait(self, provider: str, max_wait: Optional[float] = None) -> bool:
+    def _sweep(self, now: float) -> None:
+        """Drop buckets no different from new ones (caller holds ``_lock``)."""
+        for key in [k for k, b in self._buckets.items() if b.is_idle(now)]:
+            del self._buckets[key]
+        self._next_sweep = now + BUCKET_SWEEP_SECONDS
+
+    def wait(
+        self,
+        provider: str,
+        max_wait: Optional[float] = None,
+        *,
+        credential: Optional[str] = None,
+    ) -> bool:
         """
-        Take one request slot for *provider*, sleeping at most *max_wait*
-        seconds (never more than the configured budget).
+        Take one request slot for *provider* with *credential* (a
+        :func:`credential_id`; ``None``: the provider-wide bucket), sleeping
+        at most *max_wait* seconds (never more than the configured budget).
 
         Returns:
             True once the slot is held: send the request. False when the
@@ -208,7 +282,7 @@ class RateLimiter:
             budget: nothing is sent, the caller reports "rate limited".
         """
         budget = self._max_wait if max_wait is None else max(0.0, min(max_wait, self._max_wait))
-        bucket = self._get_bucket(provider)
+        bucket = self._get_bucket(provider, credential)
         start = self._clock()
         delay = bucket.reserve(start, budget)
         if delay is None:
@@ -226,9 +300,16 @@ class RateLimiter:
             self._sleep(paused)
         return True
 
-    def backoff(self, provider: str, delay: Optional[float] = None) -> float:
+    def backoff(
+        self,
+        provider: str,
+        delay: Optional[float] = None,
+        *,
+        credential: Optional[str] = None,
+    ) -> float:
         """
-        Pause *provider* after HTTP 429 for *delay* seconds (its Retry-After),
+        Pause *provider* for *credential* (only that key's bucket) after
+        HTTP 429 for *delay* seconds (its Retry-After),
         bounded to ``[MIN_BACKOFF_SECONDS, MAX_BACKOFF_SECONDS]``; ``None``
         means ``DEFAULT_BACKOFF_SECONDS``. A shorter delay never cuts an
         active pause short.
@@ -240,6 +321,6 @@ class RateLimiter:
         if seconds != seconds:  # NaN
             seconds = DEFAULT_BACKOFF_SECONDS
         seconds = min(max(seconds, MIN_BACKOFF_SECONDS), MAX_BACKOFF_SECONDS)
-        paused = self._get_bucket(provider).pause(self._clock(), seconds)
+        paused = self._get_bucket(provider, credential).pause(self._clock(), seconds)
         log.warning("Rate limit hit for %s — pausing %.0fs", provider, paused)
         return paused

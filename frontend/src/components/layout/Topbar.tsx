@@ -3,6 +3,8 @@ import { useNavigate } from "react-router";
 import { roleLabel } from "@/auth/roleLabels";
 import { useAuth } from "@/auth/useAuth";
 import { useHealth } from "@/hooks/useHealth";
+import { Icon } from "@/components/common/Icon";
+import { useCommandPalette } from "@/components/command/CommandPalette";
 import { config } from "@/lib/config";
 import { StatusBadge } from "./StatusBadge";
 
@@ -11,6 +13,7 @@ export function Topbar() {
   const { data, error, loading } = useHealth();
   const { status, user, logout } = useAuth();
   const navigate = useNavigate();
+  const palette = useCommandPalette();
 
   let badge: React.ReactNode;
   if (loading) {
@@ -47,15 +50,35 @@ export function Topbar() {
 
   return (
     <>
-    <header className="flex h-14 items-center justify-between gap-2 border-b border-surface-border bg-surface-raised px-3 sm:px-4">
+    <header className="relative flex h-14 items-center justify-between gap-2 bg-[rgb(16_16_40/0.35)] px-3 backdrop-blur-md sm:px-4">
       <div className="flex shrink-0 items-center gap-2 whitespace-nowrap md:hidden">
-        <span className="text-accent text-lg font-bold">◆</span>
+        <span className="rail-logo" aria-hidden="true" />
         <span className="font-semibold">IOC Enricher</span>
       </div>
-      <h1 className="hidden text-sm font-medium text-slate-400 md:block">
-        Threat Intelligence Konsolu
-      </h1>
+      <div className="hidden min-w-0 items-center gap-4 md:flex">
+        <h1 className="text-sm font-medium text-slate-300">Threat Intelligence Konsolu</h1>
+        <button
+          type="button"
+          onClick={palette.open}
+          aria-label="Ara (Ctrl K)"
+          className="gradient-border flex w-72 items-center gap-2 rounded-xl bg-[rgb(40_40_84/0.35)] px-3 py-1.5 text-sm text-slate-400 transition hover:text-slate-200"
+        >
+          <Icon name="search" className="h-4 w-4" />
+          <span className="flex-1 text-left">IOC ara veya sayfaya git…</span>
+          <span className="kbd">Ctrl K</span>
+        </button>
+      </div>
       <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+        <button
+          type="button"
+          onClick={palette.open}
+          aria-label="Ara (Ctrl K)"
+          // Below 400px the bar has no room for it (no horizontal overflow); the
+          // Analiz page is one tap away in the bottom navigation.
+          className="hidden h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-white/5 min-[400px]:flex md:hidden"
+        >
+          <Icon name="search" className="h-4 w-4" />
+        </button>
         {badge}
         {showAuthControls ? (
           <div className="flex items-center gap-2">
@@ -86,19 +109,21 @@ export function Topbar() {
             <button
               type="button"
               onClick={handleLogout}
-              className="whitespace-nowrap rounded-md border border-surface-border bg-surface px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-accent/50"
+              className="flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-white/5 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-white/10 transition hover:bg-white/10"
             >
+              <Icon name="logout" className="hidden h-3.5 w-3.5 sm:block" />
               Çıkış Yap
             </button>
           </div>
         ) : null}
       </div>
+      <div className="divider-fade absolute inset-x-0 bottom-0" aria-hidden="true" />
     </header>
     {showAuthControls && user ? (
       // Dar ekranlarda üst bar satırı rol etiketine yer bırakmaz; rol yine de
       // açıkça görünsün diye ayrı, sarabilen bir satırda gösterilir (yalnızca < sm).
       <p
-        className="border-b border-surface-border bg-surface-raised px-3 py-1 text-xs text-slate-400 sm:hidden"
+        className="border-b border-surface-border bg-[rgb(16_16_40/0.35)] px-3 py-1 text-xs text-slate-400 sm:hidden"
         data-testid="session-account-mobile"
       >
         <span className="break-all">{user.username}</span>

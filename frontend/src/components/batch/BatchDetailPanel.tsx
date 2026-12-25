@@ -1,0 +1,142 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router";
+
+import type { ReportAudience } from "@/components/report/reportAudience";
+import { ReportView } from "@/components/report/ReportView";
+import { revealInvisible } from "@/lib/safeRender";
+import type { EnrichmentDTO } from "@/types/api";
+
+interface BatchDetailPanelProps {
+  result: EnrichmentDTO;
+  audience: ReportAudience;
+  isAdmin: boolean;
+  accountRoleLabel?: string | null;
+  onClose: () => void;
+  /**
+   * Seçilen IOC için kalıcı rapor oluşturur ve rapor id'sini döner. Hata
+   * fırlatırsa mesajı panelde gösterilir.
+   */
+  onSave: (ioc: string) => Promise<string | null>;
+}
+
+type SaveState =
+  | { kind: "idle" }
+  | { kind: "saving" }
+  | { kind: "saved"; reportId: string }
+  | { kind: "failed"; message: string };
+
+function errorText(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : "Rapor kaydedilemedi.";
+}
+
+/**
+ * Toplu analizde seçilen tek bir IOC'nin detaylı raporu.
+ *
+ * Rapor içeriği batch yanıtındaki DTO'dan gelir (ek istek yok); detay
+ * seviyesini sunucu role göre belirler (`meta.audience`). "Raporu kaydet"
+ * isteğe bağlıdır ve kalıcı bir rapor oluşturur.
+ */
+export function BatchDetailPanel({
+  result,
+  audience,
+  isAdmin,
+  accountRoleLabel,
+  onClose,
+  onSave,
+}: BatchDetailPanelProps) {
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [save, setSave] = useState<SaveState>(
+    result.report_id ? { kind: "saved", reportId: result.report_id } : { kind: "idle" },
+  );
+
+  // A new selection: reset the save state and move focus to the panel so
+  // keyboard and screen-reader users land on the report they asked for.
+  useEffect(() => {
+    setSave(result.report_id ? { kind: "saved", reportId: result.report_id } : { kind: "idle" });
+    const heading = headingRef.current;
+    if (heading) {
+      heading.focus();
+      if (typeof heading.scrollIntoView === "function") {
+        heading.scrollIntoView({ block: "start", behavior: "smooth" });
+      }
+    }
+  }, [result]);
+
+  async function handleSave() {
+    setSave({ kind: "saving" });
+    try {
+      const reportId = await onSave(result.ioc);
+      setSave(
+        reportId
+          ? { kind: "saved", reportId }
+          : { kind: "failed", message: "Rapor kaydedilemedi; lütfen tekrar deneyin." },
+      );
+    } catch (err: unknown) {
+      setSave({ kind: "failed", message: errorText(err) });
+    }
+  }
+
+  const label = `${result.ioc} detaylı raporu`;
+
+  return (
+    <section
+      aria-label={label}
+      data-testid="batch-detail-panel"
+      className="rounded-lg border border-accent/30 bg-surface p-4"
+    >
+      <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-base font-semibold text-slate-100 outline-none"
+          >
+            Detaylı rapor
+          </h2>
+          <p className="mt-0.5 break-all font-mono text-sm text-slate-300">
+            {revealInvisible(result.ioc)}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {save.kind === "saved" ? (
+            <Link
+              to={`/reports/${save.reportId}`}
+              className="rounded-md border border-accent/50 px-3 py-1.5 text-xs font-medium text-accent hover:bg-accent/10"
+            >
+              Kaydedilen raporu aç
+            </Link>
+          ) : (
+            <button
+              type="button"
+              onClick={handleSave}
+              disabled={save.kind === "saving"}
+              className="rounded-md border border-surface-border px-3 py-1.5 text-xs font-medium text-slate-200 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {save.kind === "saving" ? "Kaydediliyor…" : "Raporu kaydet"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md border border-surface-border px-3 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200"
+          >
+            Kapat
+          </button>
+        </div>
+      </header>
+
+      {save.kind === "failed" ? (
+        <p role="alert" className="mb-3 text-xs text-risk-critical">
+          {save.message}
+        </p>
+      ) : null}
+
+      <ReportView
+        result={result}
+        audience={audience}
+        accountRoleLabel={accountRoleLabel}
+        isAdmin={isAdmin}
+      />
+    </section>
+  );
+}

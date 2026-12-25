@@ -14,16 +14,23 @@ import secrets
 
 import jwt
 import pytest
+from fastapi import Depends
 from fastapi.testclient import TestClient
 
 from ioc_enricher.web.api.app import create_app
 from ioc_enricher.web.api.deps import get_enrichment_service
+from ioc_enricher.web.api.provider_credentials import (
+    EnrichmentCredentials,
+    enrichment_credentials,
+)
+from ioc_enricher.web.api.security.auth import Principal
 from ioc_enricher.web.api.security.jwt_tokens import create_access_token
 from ioc_enricher.web.api.security.password import hash_password
 from ioc_enricher.web.api.security.user_auth import (
     ALLOWED_JWT_ALGORITHMS,
     AuthConfigError,
     credential_fingerprint,
+    require_api_key_or_user,
     resolve_jwt_config,
 )
 from ioc_enricher.web.settings import WebSettings
@@ -50,6 +57,15 @@ def _account_token(*, algorithm: str = "HS256") -> str:
     return token
 
 
+def _any_principal_may_enrich(
+    principal: Principal = Depends(require_api_key_or_user),
+) -> EnrichmentCredentials:
+    # Not about provider keys (strict own-key mode is covered by
+    # test_provider_key_gate.py): any authenticated principal may enrich,
+    # each in its own cache namespace. Authentication is still enforced.
+    return EnrichmentCredentials(None, f"test-{principal.subject}")
+
+
 def _build(**overrides) -> tuple[TestClient, FakeService]:
     fake = FakeService()
     base = dict(
@@ -61,6 +77,7 @@ def _build(**overrides) -> tuple[TestClient, FakeService]:
     base.update(overrides)
     app = create_app(WebSettings(**base))
     app.dependency_overrides[get_enrichment_service] = lambda: fake
+    app.dependency_overrides[enrichment_credentials] = _any_principal_may_enrich
     return TestClient(app, raise_server_exceptions=False), fake
 
 

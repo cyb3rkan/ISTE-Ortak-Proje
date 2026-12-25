@@ -121,12 +121,27 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
   (RFC 7807-style problem JSON).
 - Per-IP rate limit on `/enrich` (30/min), `/enrich/batch` (5/min),
   `DELETE /cache` (1/min), `/auth/login` (10/min) and `/auth/refresh`
-  (30/min). In-memory by default; **Redis-backed when `IOC_WEB_REDIS_URL` is
-  set** — required for correct limiting across multiple workers.
+  (30/min). IPv6 clients are counted per /64 network, so rotating addresses
+  inside one prefix does not reset a limit. `/auth/login` is also limited per
+  account, from any client: `IOC_WEB_LOGIN_ACCOUNT_RATE_LIMIT` (20) attempts
+  per 15 minutes (0 = off). In-memory by default (expired windows are swept);
+  **Redis-backed when `IOC_WEB_REDIS_URL` is set** — required for correct
+  limiting across multiple workers.
 - IOC units protect provider quotas: `/enrich` costs 1, `/enrich/batch` 1 per
   unique IOC — at most `IOC_WEB_IOC_RATE_LIMIT_PER_MIN` (60) per client per
   minute and `IOC_WEB_DAILY_IOC_QUOTA` (500) per principal per day. A batch
-  that does not fit is refused whole with 429 before any provider call.
+  that does not fit is refused whole with 429 before any provider call;
+  items it skips at its deadline are refunded.
+- Enrichment results are cached per principal, never shared between users,
+  so a cache hit cannot reveal that someone else looked an IOC up.
+- Report detail follows the account role and is applied by the API itself
+  (`/enrich`, `/enrich/batch`, `/reports/{id}`): `user` accounts receive the
+  plain report (technical fields are not sent), `analyst` (SOC) accounts and
+  API-key integrations the full technical report, and `admin` accounts the
+  technical report plus an operations block (`meta.admin`: timings, provider
+  outcomes, cache state, which providers ran on the account's own keys — never
+  key material). `meta.audience` names the view. A markdown report saved for
+  a more detailed view is not served to a plainer reader.
 - Structured JSON access logging — never logs request bodies, credential or
   cookie headers, API keys, tokens, or raw client IPs. The client IP is
   logged as a keyed HMAC pseudonym: with `IOC_WEB_ACCESS_LOG_IP_KEY` set it
@@ -140,7 +155,8 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
   request paths replaced by `/<redacted>`.
 - Request bodies are capped at 256 KiB (`IOC_WEB_MAX_BODY_BYTES`).
 - A batch stops starting new IOCs after `IOC_WEB_BATCH_DEADLINE_SECONDS`
-  (default 120); the rest are reported as `deadline_exceeded`.
+  (default 120); the rest are reported as `deadline_exceeded`. Up to
+  `IOC_WEB_BATCH_CONCURRENCY` (default 3) of its IOCs run at once.
 
 **Configuration env vars** (all optional):
 `IOC_WEB_DEBUG`, `IOC_WEB_API_PREFIX`, `IOC_WEB_ENABLE_DOCS`,
@@ -148,8 +164,10 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
 `IOC_WEB_RATE_LIMIT_PER_MIN`, `IOC_WEB_BATCH_RATE_LIMIT_PER_MIN`,
 `IOC_WEB_IOC_RATE_LIMIT_PER_MIN`, `IOC_WEB_DAILY_IOC_QUOTA`,
 `IOC_WEB_CLEAR_CACHE_PER_MIN`, `IOC_WEB_LOGIN_RATE_LIMIT_PER_MIN`,
+`IOC_WEB_LOGIN_ACCOUNT_RATE_LIMIT`,
 `IOC_WEB_REFRESH_RATE_LIMIT_PER_MIN`, `IOC_WEB_MAX_BODY_BYTES`,
-`IOC_WEB_BATCH_DEADLINE_SECONDS`, `IOC_WEB_TRUST_PROXY_HEADERS`,
+`IOC_WEB_BATCH_DEADLINE_SECONDS`, `IOC_WEB_BATCH_CONCURRENCY`,
+`IOC_WEB_TRUST_PROXY_HEADERS`,
 `IOC_WEB_TRUSTED_PROXIES`.
 
 **Response shape** (`POST /enrich`; the DTOs in `web/schemas.py` reject

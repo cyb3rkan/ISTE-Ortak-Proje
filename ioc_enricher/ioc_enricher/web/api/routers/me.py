@@ -32,12 +32,14 @@ from ..security.account_store import (
     AccountRecord,
     AccountStore,
     AccountStoreUnavailable,
+    AuditEntry,
 )
 from ..security.auth import (
     AdminProtectedError,
     AuthUnavailableError,
     CurrentPasswordInvalidError,
     InvalidCodeError,
+    RoleRequestNotAllowedError,
     StoredAccountRequiredError,
 )
 from ..security.password import hash_password, verify_password
@@ -111,6 +113,16 @@ class AcceptedResponse(_Strict):
 
 class DoneResponse(_Strict):
     done: bool = True
+
+
+class RoleRequest(_Strict):
+    # Only the SOC role can be asked for; "admin" is never requestable.
+    role: Literal["analyst"]
+
+
+class RoleRequestStatus(_Strict):
+    role: str
+    requested_role: str
 
 
 # ---------------------------------------------------------------------------
@@ -297,6 +309,45 @@ def confirm_email(
             "sıfırlayın ve yöneticinize haber verin.\n",
         )
     return DoneResponse()
+
+
+@router.post("/role-request", response_model=RoleRequestStatus, summary="SOC rolü talep et")
+def request_role(
+    payload: RoleRequest,
+    request: Request,
+    user: AuthenticatedUser = Depends(require_user),
+) -> RoleRequestStatus:
+    """
+    An everyday ``user`` asks for the SOC (``analyst``) role. Nothing is
+    granted: the request waits for an administrator, like one made at
+    registration. Asking again while it is pending changes nothing.
+    """
+    store, record = _own_record(request, user)
+    if record.requested_role == payload.role:
+        return RoleRequestStatus(role=record.role, requested_role=record.requested_role)
+    if record.role != "user":
+        raise RoleRequestNotAllowedError(
+            "Rol talebi yalnızca Normal Kullanıcı hesapları için gereklidir."
+        )
+    try:
+        updated = store.request_role(
+            record.id, payload.role,
+            audit=AuditEntry(
+                actor=record.username, actor_account_id=record.id,
+                action="role-request-submitted", detail=f"{record.role}->{payload.role}",
+            ),
+        )
+        if updated is None:
+            # The account changed meanwhile (decided, role changed, deactivated).
+            current = store.get_by_id(record.id)
+    except AccountStoreUnavailable as exc:
+        raise _unavailable(exc) from exc
+    if updated is None:
+        if current is not None and current.requested_role == payload.role:
+            return RoleRequestStatus(role=current.role, requested_role=current.requested_role)
+        raise RoleRequestNotAllowedError("Hesabınız bu sırada değişti; sayfayı yenileyip tekrar deneyin.")
+    log.info("account-role-requested user_id=%s role=%s", record.id, payload.role)
+    return RoleRequestStatus(role=updated.role, requested_role=updated.requested_role)
 
 
 @router.post("/sessions/revoke", response_model=DoneResponse, summary="Tüm cihazlardan çık")

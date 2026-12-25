@@ -45,8 +45,23 @@ _PROVIDER_IDS = frozenset(
 )
 
 
+#: Display names for user-facing messages, by provider id.
+_PROVIDER_NAMES = {
+    "virustotal": "VirusTotal", "abuseipdb": "AbuseIPDB", "shodan": "Shodan",
+    "otx": "AlienVault OTX", "greynoise": "GreyNoise", "zerobounce": "ZeroBounce",
+}
+
+
+class NoUsableProviderKeyError(ValueError):
+    """
+    Strict own-key mode: none of the caller's keys can look this IOC type up.
+    A ``ValueError`` so the web service reports it as a validation error
+    (never an empty "no findings" result). The message is user-facing.
+    """
+
+
 def _cache_key(ioc_value: str, namespace: Optional[str]) -> str:
-    """Shared cache key, or one private to a user's own-key results."""
+    """Shared cache key, or one private to a caller's namespace."""
     return f"{namespace}\x1f{ioc_value}" if namespace else ioc_value
 
 
@@ -125,11 +140,16 @@ class IOCEnricher:
             save_report: When set to "json" or "markdown", saves a report file.
             use_cache:   Whether to check/write the cache (default: True).
             credentials: A user's own API keys by provider id (``virustotal``,
-                         ``abuseipdb``, ...). Each replaces the server key for
-                         that provider only; the others keep the server key.
-            cache_namespace: Required with *credentials*: the user's cache
-                         namespace, so results obtained with a user's keys are
-                         never served to anyone else (or from the shared cache).
+                         ``abuseipdb``, ...). Strict own-key mode: only these
+                         keys are used; a provider without one is skipped,
+                         never served by the server key. Raises
+                         :class:`NoUsableProviderKeyError` when none of them
+                         supports the IOC's type. ``None`` (CLI, API-key
+                         clients) means the server keys.
+            cache_namespace: The caller's private cache namespace (required with
+                         *credentials*). Results are then never served to
+                         anyone else, nor read from the shared cache. None
+                         (CLI, library use) means the shared cache.
 
         Returns:
             :class:`EnrichmentResult` — never raises (errors are encapsulated).
@@ -138,11 +158,14 @@ class IOCEnricher:
             ValueError: If the IOC is invalid or unrecognised.
         """
         start = time.monotonic()
+        # Any credentials at all (even only unknown ids) mean strict mode: the
+        # server keys are never a fallback for them.
+        strict = bool(credentials)
         own_keys = {k: v for k, v in (credentials or {}).items() if k in _PROVIDER_IDS and v}
-        if own_keys and not cache_namespace:
+        if strict and not cache_namespace:
             raise ValueError("credentials require a cache namespace")
-        if not own_keys:
-            cache_namespace = None
+        # A namespace without own keys still keeps the results private to its
+        # caller: shared entries reveal what other users have looked up.
 
         # 1. Sanitise
         cleaned = sanitize_ioc(raw_ioc)
@@ -154,6 +177,11 @@ class IOCEnricher:
 
         ref = ioc_ref(ioc.value, ioc.ioc_type)
         log.info("Enriching %s", ref)
+
+        # A user's keys must cover this IOC type; otherwise the result would
+        # look like "no findings" while nothing was asked.
+        if strict:
+            self._require_own_key_for(own_keys, ioc.ioc_type)
 
         # 3. Cache lookup
         if use_cache:
@@ -169,8 +197,16 @@ class IOCEnricher:
                     return result
 
         # 4. Query providers
-        aggregator = self._aggregator_for(own_keys) if own_keys else self._aggregator
-        provider_results = aggregator.query(ioc.value, ioc.ioc_type)
+        if strict:
+            # A one-request aggregator: shut its worker pool down after use
+            # (calls past the deadline finish on their own, then the threads go).
+            aggregator = self._aggregator_for(own_keys)
+            try:
+                provider_results = aggregator.query(ioc.value, ioc.ioc_type)
+            finally:
+                aggregator.close(wait=False)
+        else:
+            provider_results = self._aggregator.query(ioc.value, ioc.ioc_type)
 
         # 5. Deterministic scoring (hash-mode + EICAR-aware when type is hash)
         risk = self._scorer.score(
@@ -353,11 +389,29 @@ class IOCEnricher:
             ("zerobounce", cfg.ZEROBOUNCE_API_KEY, ZeroBounceProvider),
         ]
 
+    def _require_own_key_for(self, own_keys: Mapping[str, str], ioc_type: IOCType) -> None:
+        """Raise :class:`NoUsableProviderKeyError` unless an own key supports *ioc_type*."""
+        candidates = self._provider_candidates()
+        if any(
+            provider_id in own_keys and ioc_type in getattr(cls, "SUPPORTED_IOC_TYPES", ())
+            for provider_id, _key, cls in candidates
+        ):
+            return
+        supporting = [
+            _PROVIDER_NAMES[provider_id] for provider_id, _key, cls in candidates
+            if ioc_type in getattr(cls, "SUPPORTED_IOC_TYPES", ())
+        ]
+        raise NoUsableProviderKeyError(
+            f"Bu IOC türü ({ioc_type.value}) için doğrulanmış bir provider API key'iniz yok. "
+            f"Destekleyen provider'lar: {', '.join(supporting) or '-'}. "
+            "API Key'lerim sayfasından birini ekleyip doğrulayın."
+        )
+
     def _aggregator_for(self, own_keys: Mapping[str, str]) -> ProviderAggregator:
-        """A one-request aggregator: the user's key where given, else the server key."""
+        """A one-request aggregator with the user's own keys only (strict mode)."""
         providers = []
-        for provider_id, server_key, cls in self._provider_candidates():
-            key = own_keys.get(provider_id) or server_key
+        for provider_id, _server_key, cls in self._provider_candidates():
+            key = own_keys.get(provider_id)
             if key:
                 providers.append(cls(api_key=key, timeout=self._config.REQUEST_TIMEOUT))
         return ProviderAggregator(

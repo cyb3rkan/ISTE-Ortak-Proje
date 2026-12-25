@@ -144,6 +144,23 @@ class CurrentPasswordInvalidError(AuthForbiddenError):
     err_type = "invalid-current-password"
 
 
+class RoleRequestNotAllowedError(AuthError):
+    """Only an everyday ``user`` account can ask for the SOC role."""
+
+    status_code = 409
+    title = "Çakışma"
+    err_type = "role-request-not-allowed"
+
+
+class ProviderKeyInUseError(AuthError):
+    """The provider key is stored by another account (one account per key).
+    Never names that account."""
+
+    status_code = 409
+    title = "Çakışma"
+    err_type = "provider-key-in-use"
+
+
 class ProviderKeyNotConfiguredError(AuthError):
     """No own API key is stored for this provider."""
 

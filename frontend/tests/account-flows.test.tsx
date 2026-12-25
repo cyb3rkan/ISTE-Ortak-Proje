@@ -174,12 +174,12 @@ describe("parola politikası (sözleşme: 12–128, kişisel bilgi içermez)", (
 });
 
 describe("roller", () => {
-  it("roller Normal Kullanıcı / SOC Ekip Üyesi / Yönetici olarak gösterilir; admin analist sayılmaz", () => {
+  it("roller Normal Kullanıcı / SOC Ekip Üyesi / Yönetici olarak gösterilir; admin teknik raporu görür", () => {
     expect(roleLabel("user")).toBe("Normal Kullanıcı");
     expect(roleLabel("analyst")).toBe("SOC Ekip Üyesi");
     expect(roleLabel("admin")).toBe("Yönetici");
     expect(resolveReportAudience("user")).toBe("everyday");
-    expect(resolveReportAudience("admin")).toBe("everyday");
+    expect(resolveReportAudience("admin")).toBe("analyst");
     expect(resolveReportAudience("analyst")).toBe("analyst");
   });
 });

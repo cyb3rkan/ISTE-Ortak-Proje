@@ -54,6 +54,7 @@ from ..models.result import (
     WeakSignal,
 )
 from ..utils.config import Config
+from .redact import redact_url
 from ..utils.logger import get_logger
 
 log = get_logger(__name__)
@@ -1373,7 +1374,10 @@ class AIAnalyzer:
         }
 
         context = {
-            "ioc": _sanitize_for_prompt(ioc_value, 256),
+            # A URL may carry credentials or tokens: the model sees it redacted.
+            "ioc": _sanitize_for_prompt(
+                redact_url(ioc_value) if is_url else ioc_value, 256
+            ),
             "ioc_type": ioc_type.value,
             "risk_score": risk_score.score,
             "risk_level": risk_score.level.value,

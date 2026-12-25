@@ -21,11 +21,11 @@ export function ConfidenceBar({ value, label }: { value: number; label: string }
     <div>
       <div className="flex items-center justify-between text-xs text-slate-400">
         <span>{label}</span>
-        <span className="font-mono text-base font-semibold text-slate-100">{pct}%</span>
+        <span className="font-mono text-base font-semibold text-grad-indigo">{pct}%</span>
       </div>
-      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-700/40">
+      <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-white/10">
         <div
-          className="h-full rounded-full bg-accent"
+          className="h-full rounded-full bar-grad-indigo"
           style={{ width: `${pct}%` }}
           role="progressbar"
           aria-label={label}
@@ -73,7 +73,7 @@ export function ScoreConfidencePanel({ risk, audience }: PanelProps) {
         aria-label="Risk score"
         className="rounded-md border border-surface-border bg-surface p-3"
       >
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+        <h3 lang="en" className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           Risk score{analyst ? " (score / level)" : ""}
         </h3>
         <div className="mt-2 flex flex-wrap items-center gap-4">
@@ -105,7 +105,7 @@ export function ScoreConfidencePanel({ risk, audience }: PanelProps) {
         aria-label={confidenceLabel}
         className="rounded-md border border-surface-border bg-surface p-3"
       >
-        <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+        <h3 lang="en" className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           Detection confidence
         </h3>
         <div className="mt-3">
@@ -175,7 +175,7 @@ export function CoveragePanel({ risk, audience, meta }: CoverageProps) {
                 {row.label}
                 {analyst ? <span className="sr-only"> ({row.key})</span> : null}
               </dt>
-              <dd className="font-mono text-lg font-semibold text-slate-100">
+              <dd className="font-mono text-lg font-semibold text-grad-indigo">
                 {Number.isFinite(row.value) ? row.value : "—"}
               </dd>
             </div>

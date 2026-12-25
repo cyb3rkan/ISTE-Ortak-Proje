@@ -15,6 +15,7 @@
  */
 
 import { Link } from "react-router";
+import { EverydayActions } from "@/components/report/EverydayActions";
 
 import { Card } from "@/components/common/Card";
 import { AIAnalysisPanel } from "@/components/enrich/AIAnalysisPanel";
@@ -263,11 +264,27 @@ function EverydayAiNote({ analysis }: { analysis: AIAnalysisDTO | null | undefin
 export function EverydayReport({ result }: { result: EnrichmentDTO }) {
   return (
     <div className="space-y-4" data-testid="everyday-report">
-      <EverydayResultSummary result={result} />
-      <EverydayRiskAssessment result={result} />
-      <ProviderResults providers={result.providers} audience="everyday" />
-      {result.mitre.length > 0 ? <EverydayMitreSummary techniques={result.mitre} /> : null}
-      <EverydayAiNote analysis={result.ai_analysis} />
+      {/* Section ids: the saved-report table of contents links to them. */}
+      <div id="rapor-ozet" className="scroll-mt-4">
+        <EverydayResultSummary result={result} />
+        <div className="mt-4">
+          <EverydayActions result={result} />
+        </div>
+      </div>
+      <div id="rapor-risk" className="scroll-mt-4">
+        <EverydayRiskAssessment result={result} />
+      </div>
+      <div id="rapor-provider" className="scroll-mt-4">
+        <ProviderResults providers={result.providers} audience="everyday" />
+      </div>
+      {result.mitre.length > 0 ? (
+        <div id="rapor-mitre" className="scroll-mt-4">
+          <EverydayMitreSummary techniques={result.mitre} />
+        </div>
+      ) : null}
+      <div id="rapor-ai" className="scroll-mt-4">
+        <EverydayAiNote analysis={result.ai_analysis} />
+      </div>
       {result.report_id ? (
         <Card title="Kaydedilmiş rapor">
           <Link

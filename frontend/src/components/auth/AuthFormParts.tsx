@@ -18,19 +18,18 @@ interface AuthCardProps {
 export function AuthCard({ title, description, children, footer }: AuthCardProps) {
   return (
     <div className="flex min-h-[70vh] items-center justify-center">
-      <section className="w-full max-w-md rounded-lg border border-surface-border bg-surface-raised">
-        <header className="border-b border-surface-border px-5 py-4">
+      <section className="glass-strong w-full max-w-md">
+        <header className="px-5 py-4">
           <div className="flex items-center gap-2">
-            <span className="text-accent text-lg font-bold" aria-hidden>
-              ◆
-            </span>
+            <span className="rail-logo" aria-hidden="true" />
             <h1 className="text-sm font-semibold text-slate-100">{title}</h1>
           </div>
           {description ? <p className="mt-2 text-xs text-slate-400">{description}</p> : null}
         </header>
+        <div className="divider-fade" aria-hidden="true" />
         <div className="space-y-4 p-5">{children}</div>
         {footer ? (
-          <footer className="space-y-1 border-t border-surface-border px-5 py-3 text-xs text-slate-400">
+          <footer className="space-y-1 bg-black/10 px-5 py-3 text-xs text-slate-400">
             {footer}
           </footer>
         ) : null}
@@ -153,7 +152,7 @@ export function SubmitButton({ busy, label, busyLabel, testId }: SubmitButtonPro
       disabled={busy}
       aria-busy={busy || undefined}
       data-testid={testId}
-      className="w-full rounded-md bg-accent px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
+      className="w-full rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110"
     >
       {busy ? busyLabel : label}
     </button>

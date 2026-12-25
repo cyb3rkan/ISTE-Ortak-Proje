@@ -74,7 +74,7 @@ function PrioritizedRecs({
               className="rounded-md border border-surface-border bg-surface p-2.5"
             >
               <div className="flex flex-wrap items-center gap-2">
-                <span
+                <span lang="en"
                   className={`rounded-sm border px-1.5 py-0.5 text-xs font-semibold uppercase ${cls}`}
                 >
                   {priority}
@@ -164,8 +164,10 @@ interface AIAnalysisPanelProps {
   analysis: AIAnalysisDTO;
   /**
    * `analyst` (varsayılan): tam panel. `everyday`: aynı AI analizi (özet,
-   * bulgular, öneriler, gerekçeler) — yalnızca SOC'a özel `analyst_note` ve AI
-   * çağrı metadata'sı (model, token, ham iz) gösterilmez.
+   * bulgular, gerekçeler) — SOC'a özel öneri listeleri (düz ve
+   * önceliklendirilmiş; ör. "host'u izole et"), `analyst_note` ve AI çağrı
+   * metadata'sı (model, token, ham iz) gösterilmez. Gündelik kullanıcının ne
+   * yapacağını rapordaki "Ne yapmalıyım?" bölümü söyler.
    */
   audience?: "analyst" | "everyday";
 }
@@ -266,12 +268,12 @@ export function AIAnalysisPanel({ analysis, audience = "analyst" }: AIAnalysisPa
 
       <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
         <StringList title="Temel bulgular" items={analysis.key_findings} />
-        <StringList title="Öneriler" items={flatRecommendations} />
+        {forAnalyst ? <StringList title="Öneriler" items={flatRecommendations} /> : null}
         <StringList title="Neden zararlı" items={analysis.why_malicious} />
         <StringList title="Neden güvenli" items={analysis.why_benign} />
       </div>
 
-      {analysis.prioritized_recommendations.length > 0 ? (
+      {forAnalyst && analysis.prioritized_recommendations.length > 0 ? (
         <div className="mt-4">
           <PrioritizedRecs recs={analysis.prioritized_recommendations} />
         </div>

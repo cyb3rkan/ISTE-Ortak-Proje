@@ -37,7 +37,8 @@ request takes its own rate-limit token (60 per minute, burst 10).
 | `data_source` | `ip_lookup` or `community` |
 
 The web API returns `classification`, `noise`, `riot`, `name`, `tags`,
-`first_seen` and `last_seen`. The AI layer receives the flags,
+`first_seen` and `last_seen`, and for the analyst and admin views also
+`actor`, `category`, `tor`, `vpn`, `organization`, `asn` and `country_code`. The AI layer receives the flags,
 classification, category, Tor/VPN flags, dates, tags, country, ASN and data
 source as facts, and `name`, `actor`, `organization` as quoted text.
 

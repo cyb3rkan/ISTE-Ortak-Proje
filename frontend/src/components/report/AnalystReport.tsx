@@ -1,104 +1,26 @@
 /**
  * Analist / SOC raporu — mevcut API'den gelen tüm teknik içerik.
  *
- * Sıra: SOC özeti → deterministik risk değerlendirmesi (+ kural tabanlı özet)
- * → sağlayıcılar → MITRE ATT&CK → AI yorumu. AI katmanı skoru değiştirmez ve
- * `ai_analysis.source` alanına göre etiketlenir.
+ * Sıra: A triaj özeti → B kaynak mutabakatı → C tespit → D altyapı → E tehdit
+ * bağlamı → F zaman çizelgesi → G pivot → MITRE ATT&CK → deterministik risk
+ * değerlendirmesi (+ kural tabanlı özet) → sağlayıcı alanları → AI yorumu →
+ * tehdit avı / STIX. AI katmanı skoru değiştirmez ve `ai_analysis.source`
+ * alanına göre etiketlenir. C–F yalnızca veri geldiyse görünür.
  */
 
 import { Link } from "react-router";
+import { AnalystTools } from "@/components/report/AnalystTools";
 
 import { Card } from "@/components/common/Card";
-import { CopyButton } from "@/components/common/CopyButton";
 import { AIAnalysisPanel } from "@/components/enrich/AIAnalysisPanel";
 import { ProviderResults } from "@/components/enrich/ProviderResults";
 import { RiskSummaryCard } from "@/components/enrich/RiskSummaryCard";
 import { MitreMatrix } from "@/components/mitre/MitreMatrix";
-import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
-import { revealInvisible, toDisplayString } from "@/lib/safeRender";
+import { PivotCard } from "@/components/soc/PivotCard";
+import { DetectionCard, InfrastructureCard, ObservationTimeline, ThreatContextCard } from "@/components/soc/SocEvidence";
+import { SourceConsensus, TriageSummary } from "@/components/soc/SocOverview";
+import { toDisplayString } from "@/lib/safeRender";
 import type { AIAnalysisDTO, EnrichmentDTO } from "@/types/api";
-
-const EVIDENCE_STATUS_LABEL: Readonly<Record<string, string>> = {
-  complete: "tam",
-  partial: "kısmi",
-  insufficient_data: "yetersiz veri",
-};
-
-function aiState(analysis: AIAnalysisDTO | null | undefined): string {
-  if (!analysis) return "yok";
-  if (analysis.source === "ai") return "AI anlatısı";
-  if (analysis.source === "deterministic") return "kullanılamadı (kural tabanlı özet)";
-  return "kaynak bildirilmedi";
-}
-
-function SocSummary({ result }: { result: EnrichmentDTO }) {
-  const { risk, meta } = result;
-  const requestId = typeof meta?.request_id === "string" ? meta.request_id : null;
-  const fromCache = meta?.from_cache === true;
-  const coverage = risk.provider_coverage;
-  const pct =
-    risk.detection_confidence != null && Number.isFinite(risk.detection_confidence)
-      ? `${Math.round(risk.detection_confidence * 100)}%`
-      : "—";
-  const coverageText = risk.evidence_status
-    ? `${EVIDENCE_STATUS_LABEL[risk.evidence_status] ?? risk.evidence_status}${
-        coverage && Number.isFinite(coverage.responded) && Number.isFinite(coverage.queried)
-          ? ` (${coverage.responded}/${coverage.queried})`
-          : ""
-      }`
-    : "bildirilmedi";
-
-  const facts: Array<{ label: string; value: string }> = [
-    { label: "Risk score", value: `${Math.round(risk.score)}/100` },
-    { label: "Detection confidence", value: pct },
-    { label: "Coverage", value: coverageText },
-    { label: "MITRE ATT&CK", value: `${result.mitre.length} eşleşme` },
-    { label: "AI", value: aiState(result.ai_analysis) },
-  ];
-
-  return (
-    <Card>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-xs uppercase tracking-wide text-slate-500">
-            Indicator · {result.ioc_type}
-          </p>
-          <p className="mt-0.5 break-all font-mono text-lg text-slate-100">
-            {/* Bidi/kontrol karakterleri görünür işaretlere çevrilir; kopyalanan değer ham kalır. */}
-            {revealInvisible(result.ioc)}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          {fromCache ? (
-            <span className="rounded-sm bg-slate-700/40 px-2 py-0.5 text-xs text-slate-400">
-              cache'den
-            </span>
-          ) : null}
-          <CopyButton value={result.ioc} label="IOC Kopyala" />
-        </div>
-      </div>
-
-      <div className="mt-3 flex flex-wrap items-center gap-2" data-testid="soc-summary">
-        <RiskLevelBadge level={risk.level} size="sm" />
-        {facts.map((fact) => (
-          <span
-            key={fact.label}
-            className="rounded-sm border border-surface-border bg-surface px-2 py-0.5 text-xs text-slate-300"
-          >
-            <span className="text-slate-500">{fact.label}: </span>
-            <span className="font-mono">{fact.value}</span>
-          </span>
-        ))}
-      </div>
-
-      {requestId ? (
-        <p className="mt-2 break-all font-mono text-xs text-slate-600">
-          request_id: {toDisplayString(requestId)}
-        </p>
-      ) : null}
-    </Card>
-  );
-}
 
 function AnalystAiSection({ analysis }: { analysis: AIAnalysisDTO | null | undefined }) {
   if (!analysis) {
@@ -133,18 +55,40 @@ export function AnalystReport({ result }: { result: EnrichmentDTO }) {
 
   return (
     <div className="space-y-4" data-testid="analyst-report">
-      <SocSummary result={result} />
+      {/* Section ids: the saved-report table of contents links to them. */}
+      <div id="rapor-ozet" className="scroll-mt-4 space-y-4">
+        <TriageSummary result={result} />
+        <SourceConsensus result={result} />
+      </div>
 
-      <RiskSummaryCard risk={result.risk} meta={result.meta} />
-      {deterministicNarrative ? <AIAnalysisPanel analysis={deterministicNarrative} /> : null}
+      <div id="rapor-soc" className="scroll-mt-4 space-y-4">
+        <DetectionCard result={result} />
+        <InfrastructureCard result={result} />
+        <ThreatContextCard result={result} />
+        <ObservationTimeline result={result} />
+        <PivotCard result={result} />
+      </div>
 
-      <ProviderResults
-        providers={result.providers}
-        audience="analyst"
-        breakdown={result.risk.breakdown ?? null}
-      />
-      <MitreMatrix techniques={result.mitre} />
-      <AnalystAiSection analysis={result.ai_analysis} />
+      <div id="rapor-mitre" className="scroll-mt-4">
+        <MitreMatrix techniques={result.mitre} />
+      </div>
+
+      <div id="rapor-risk" className="scroll-mt-4 space-y-4">
+        <RiskSummaryCard risk={result.risk} meta={result.meta} />
+        {deterministicNarrative ? <AIAnalysisPanel analysis={deterministicNarrative} /> : null}
+      </div>
+
+      <div id="rapor-provider" className="scroll-mt-4">
+        <ProviderResults
+          providers={result.providers}
+          audience="analyst"
+          breakdown={result.risk.breakdown ?? null}
+        />
+      </div>
+      <div id="rapor-ai" className="scroll-mt-4">
+        <AnalystAiSection analysis={result.ai_analysis} />
+      </div>
+      <AnalystTools result={result} />
 
       {result.report_id ? (
         <Card title="Kaydedilmiş Rapor">

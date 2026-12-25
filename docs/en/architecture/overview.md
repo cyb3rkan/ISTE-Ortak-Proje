@@ -62,7 +62,7 @@ Docker (`docker/docker-compose.yml`): `frontend` (nginx, host port 3000 →
 | `sanitize_ioc`, `IOCValidator` | `core/validator.py` | Refang, detect the type, validate |
 | `ProviderAggregator` | `core/aggregator.py` | Bounded worker pool, per-IOC deadline |
 | `BaseProvider` + providers | `providers/` | HTTPS requests, rate limit, retries, circuit breaker, parsing |
-| `RateLimiter` | `utils/rate_limiter.py` | Per-provider token buckets, shared by the process |
+| `RateLimiter` | `utils/rate_limiter.py` | Token buckets per provider key (by its digest), shared by the process |
 | `RiskScorer` | `core/scoring.py` | Deterministic score, reasons, evidence status, coverage |
 | `MITREMapper` | `mitre/mapper.py` | Signal-to-technique heuristics |
 | `AIAnalyzer` | `core/analyzer.py` | Optional Groq narrative, reply validation, deterministic fallback |
@@ -99,14 +99,15 @@ Step-by-step details, cache-hit behaviour and the Python API:
 ## 5. Concurrency and time bounds
 
 - Each `IOCEnricher` owns one `ProviderAggregator` with a worker pool of
-  `MAX_CONCURRENT_REQUESTS` threads (default 5), shared by all of its
+  `MAX_CONCURRENT_REQUESTS` threads (default 24), shared by all of its
   enrichments; the CLI and the web service each use one enricher.
 - Every IOC has a provider-phase deadline, `IOC_DEADLINE_SECONDS` (default
   60): unanswered providers become `timeout`, queued calls are cancelled, and
   a running call's waits and HTTP timeouts are shortened to the deadline.
-- Rate limiting is per provider and process-wide; waits are bounded by
-  `RATE_LIMIT_MAX_WAIT_SECONDS` and the deadline; HTTP 429 pauses the
-  provider without sleeping the caller.
+- Rate limiting is per provider key (one user's quota or 429 never holds
+  back another) and shared by the process; waits are bounded by
+  `RATE_LIMIT_MAX_WAIT_SECONDS` and the deadline; HTTP 429 pauses only that
+  key without sleeping the caller.
 - CLI `--file`, `enrich_batch()` and the web batch endpoint process IOCs one
   after another; the web batch also stops starting new IOCs after
   `IOC_WEB_BATCH_DEADLINE_SECONDS`.

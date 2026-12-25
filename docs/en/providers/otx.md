@@ -32,10 +32,14 @@ requests per minute, burst 10.
 | IP, domain | `pulse_count`, `pulse_references` (up to 5: pulse name, author), `reputation`, `country_code`, `country_name`, `asn`, `city`, `whois`, `alexa` |
 | Hash | `pulse_count`, `file_type`, `file_class` |
 | URL | `pulse_count`, `domain`, `alexa` |
+| every type | `tags`, `malware_families`, `industries` — collected from the pulses (first 50), deduplicated case-insensitively, at most 15 items of 64 characters each; a malware family is a string or a record's `display_name`/`name`/`id`. Absent when no pulse carries a value. |
 
 `pulse_info.count` is required: an answer without it is an `error`, never
-"0 pulses". The web API returns `pulse_count`, `reputation` and
-`country_code`. The AI layer receives `pulse_count`, reputation, country,
+"0 pulses". The web API returns `pulse_count`, `reputation`,
+`country_code`, `country_name`, `pulse_references` (name and author, at most
+5), `tags`, `malware_families` and `industries` (analyst and admin views); the plain
+report keeps only `pulse_count`. The MITRE mapper reads the tags (with
+the pulse names) for C2 terms. The AI layer receives `pulse_count`, reputation, country,
 ASN, `alexa` and file type/class as facts and the pulse names as quoted text;
 WHOIS text never reaches the model.
 

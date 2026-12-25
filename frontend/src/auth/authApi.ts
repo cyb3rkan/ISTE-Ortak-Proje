@@ -14,7 +14,8 @@
  */
 
 import { apiUrl } from "@/lib/config";
-import { problemCode } from "./accountApi";
+import { problemCode, readFieldErrors } from "./accountApi";
+import type { FieldError } from "./accountApi";
 import type { AuthUser, LoginRequest, MfaProof, TokenResponse } from "./authTypes";
 
 /** Name of the readable CSRF cookie the backend sets on login. */
@@ -24,11 +25,19 @@ export class AuthApiError extends Error {
   readonly status: number;
   /** RFC 7807 `type` code (e.g. "email-not-verified"), or null when absent. */
   readonly code: string | null;
-  constructor(message: string, status: number, code: string | null = null) {
+  /** Fields a 422 `request-validation` names (last `loc` part); empty otherwise. */
+  readonly fieldErrors: readonly FieldError[];
+  constructor(
+    message: string,
+    status: number,
+    code: string | null = null,
+    fieldErrors: readonly FieldError[] = [],
+  ) {
     super(message);
     this.name = "AuthApiError";
     this.status = status;
     this.code = code;
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -80,6 +89,7 @@ async function parseJsonOrThrow(
   if (!response.ok) {
     let detail = fallbackMessage;
     let code: string | null = null;
+    let fieldErrors: FieldError[] = [];
     if (isJson) {
       try {
         const body: unknown = await response.json();
@@ -87,12 +97,13 @@ async function parseJsonOrThrow(
           const rec = body as Record<string, unknown>;
           if (typeof rec.detail === "string") detail = rec.detail;
           code = problemCode(rec.type);
+          if (code === "request-validation") fieldErrors = readFieldErrors(rec);
         }
       } catch {
         /* keep fallback */
       }
     }
-    throw new AuthApiError(detail, response.status, code);
+    throw new AuthApiError(detail, response.status, code, fieldErrors);
   }
 
   if (!isJson) {

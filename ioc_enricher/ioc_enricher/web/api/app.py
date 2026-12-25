@@ -49,7 +49,8 @@ from .routers import (
 from .security.account_store import AccountStore
 from .security.mailer import build_mailer
 from .security.provider_key_check import check_provider_key
-from .security.provider_key_vault import build_vault
+from .security.account_store import AccountStoreUnavailable
+from .security.provider_key_vault import backfill_provider_key_fingerprints, build_vault
 from .security.token_store import build_token_denylist
 from .security.user_auth import (
     assert_dev_auth_bypass_allowed,
@@ -166,28 +167,6 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
 
     app.add_middleware(GZipMiddleware, minimum_size=1024)
 
-    # Tarayıcı kullanıcı-auth'u aktifse, frontend httpOnly refresh cookie'yi
-    # `credentials: "include"` ile gönderir; bu da `allow_credentials=True`
-    # ve açık (wildcard olmayan) bir origin listesi gerektirir — ikincisi
-    # settings._env_list tarafından zaten garanti edilir. Sadece API-key auth
-    # kullanılıyorsa credentials kapalı kalır, böylece yanlışlıkla bir cookie
-    # isteği yetkilendiremez.
-    cors_allow_credentials = settings.user_auth_enabled
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=list(settings.cors_allowed_origins),
-        allow_credentials=cors_allow_credentials,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-        allow_headers=[
-            "Content-Type",
-            "X-Request-ID",
-            "Authorization",
-            "X-CSRF-Token",
-        ],
-        expose_headers=["X-Request-ID"],
-        max_age=600,
-    )
-
     # Rate limiting — only configured when enabled (so unit tests of the
     # business logic can run without tripping limits).
     if settings.rate_limit_enabled:
@@ -220,6 +199,15 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # Auth endpoints: throttle password guessing (and the Argon2 CPU it
         # costs) and refresh-token hammering, per client identity.
         limiter.configure("auth_login", settings.login_rate_limit_per_minute)
+        from .middleware.rate_limit import (
+            LOGIN_ACCOUNT_ROUTE_KEY,
+            LOGIN_ACCOUNT_WINDOW_SECONDS,
+        )
+
+        limiter.configure(
+            LOGIN_ACCOUNT_ROUTE_KEY, settings.login_account_rate_limit,
+            window_seconds=LOGIN_ACCOUNT_WINDOW_SECONDS,
+        )
         limiter.configure("auth_refresh", settings.refresh_rate_limit_per_minute)
         # Account flows: e-mail sending (register / resend / forgot) and code
         # guessing (verify / reset).
@@ -251,6 +239,32 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     app.add_middleware(RequestIDMiddleware)
     app.add_middleware(
         BodySizeLimitMiddleware, max_body_bytes=settings.max_request_body_bytes
+    )
+
+    # CORS is registered last so it is the OUTERMOST middleware: the 413 of
+    # the body-size limit and the 429 of the rate limiter must carry the CORS
+    # headers too, otherwise the browser hides them as network errors.
+    #
+    # Tarayıcı kullanıcı-auth'u aktifse, frontend httpOnly refresh cookie'yi
+    # `credentials: "include"` ile gönderir; bu da `allow_credentials=True`
+    # ve açık (wildcard olmayan) bir origin listesi gerektirir — ikincisi
+    # settings._env_list tarafından zaten garanti edilir. Sadece API-key auth
+    # kullanılıyorsa credentials kapalı kalır, böylece yanlışlıkla bir cookie
+    # isteği yetkilendiremez.
+    cors_allow_credentials = settings.user_auth_enabled
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(settings.cors_allowed_origins),
+        allow_credentials=cors_allow_credentials,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=[
+            "Content-Type",
+            "X-Request-ID",
+            "Authorization",
+            "X-CSRF-Token",
+        ],
+        expose_headers=["X-Request-ID"],
+        max_age=600,
     )
 
     # ------------------------------------------------------------------
@@ -301,6 +315,12 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     # Users' own provider API keys: encrypted with this vault; None = feature
     # off (keys cannot be stored, enrichment uses the server keys).
     app.state.provider_key_vault = build_vault(settings)
+    # Keys stored before the one-account-per-key rule get their fingerprint.
+    if app.state.provider_key_vault is not None and app.state.account_store is not None:
+        try:
+            backfill_provider_key_fingerprints(app.state.account_store, app.state.provider_key_vault)
+        except AccountStoreUnavailable:
+            log.warning("provider-key-fingerprint-backfill-skipped: account store unavailable")
     app.state.provider_key_checker = check_provider_key
     if settings.user_auth_enabled and settings.registration_enabled:
         if not app.state.mailer.configured:

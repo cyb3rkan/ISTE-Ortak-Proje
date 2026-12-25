@@ -1,9 +1,21 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
+import { Icon } from "@/components/common/Icon";
+
+import { detectIocKind, IOC_KIND_LABEL } from "@/lib/iocKind";
 import { IOC_TYPES } from "@/types/api";
 import type { EnrichRequest, IocType } from "@/types/api";
 
 const MAX_IOC_LEN = 2048;
+
+/** Harmless, well-known samples (EICAR is the anti-virus test file's MD5). */
+const EXAMPLES: ReadonlyArray<{ tag: string; value: string; short?: string }> = [
+  { tag: "IP", value: "8.8.8.8" },
+  { tag: "DOMAIN", value: "example.com" },
+  { tag: "URL", value: "https://example.com/login" },
+  { tag: "HASH", value: "44d88612fea8a8f36de82e1278abb02f", short: "44d88612…abb02f" },
+  { tag: "E-POSTA", value: "user@example.com" },
+];
 
 type ReportFormat = NonNullable<EnrichRequest["save_report_format"]>;
 
@@ -16,11 +28,31 @@ const REPORT_OPTIONS: ReadonlyArray<{ value: ReportFormat | ""; label: string }>
 interface EnrichFormProps {
   onSubmit: (payload: EnrichRequest) => void;
   submitting: boolean;
+  /** Analysis not allowed right now (e.g. no verified provider key). */
+  disabled?: boolean;
+  /** Id of the element that explains why the form is disabled. */
+  disabledReasonId?: string;
+  /** Pre-filled indicator (e.g. from the command palette). */
+  initialIoc?: string;
+  /** Called with the raw input whenever it changes (typing or an example). */
+  onIocChange?: (value: string) => void;
 }
 
 /** Client-side korumaları içeren tekli IOC analiz formu. */
-export function EnrichForm({ onSubmit, submitting }: EnrichFormProps) {
-  const [ioc, setIoc] = useState("");
+export function EnrichForm({
+  onSubmit,
+  submitting,
+  disabled = false,
+  disabledReasonId,
+  initialIoc = "",
+  onIocChange,
+}: EnrichFormProps) {
+  const [ioc, setIocState] = useState(initialIoc);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const setIoc = (value: string) => {
+    setIocState(value);
+    onIocChange?.(value);
+  };
   const [iocType, setIocType] = useState<IocType>("auto");
   const [useCache, setUseCache] = useState(true);
   const [reportFormat, setReportFormat] = useState<ReportFormat | "">("");
@@ -28,6 +60,7 @@ export function EnrichForm({ onSubmit, submitting }: EnrichFormProps) {
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
+    if (disabled) return; // e.g. Enter in the input while the button is disabled
     const trimmed = ioc.trim();
     if (!trimmed) {
       setValidationError("Lütfen bir IOC değeri girin.");
@@ -52,23 +85,29 @@ export function EnrichForm({ onSubmit, submitting }: EnrichFormProps) {
       <div>
           <label
             htmlFor="ioc-input"
-            className="mb-1 block text-xs font-medium text-slate-400"
+            className="mb-1.5 block text-xs font-medium text-slate-300"
           >
             IOC (indicator)
           </label>
+        <div className="gradient-border flex items-center gap-3 rounded-2xl bg-[linear-gradient(180deg,rgb(50_50_100/0.42),rgb(24_24_50/0.3))] px-4 shadow-[0_0_0_5px_rgb(99_102_241/0.07),0_10px_34px_rgb(0_0_0/0.3)] focus-within:shadow-[0_0_0_5px_rgb(99_102_241/0.2),0_10px_34px_rgb(0_0_0/0.3)]">
+        <Icon name="search" className="h-5 w-5 text-indigo-300" />
         <input
           id="ioc-input"
           name="ioc"
           type="text"
           value={ioc}
+          ref={inputRef}
           onChange={(e) => setIoc(e.target.value)}
           maxLength={MAX_IOC_LEN}
           placeholder="8.8.8.8 · evil.example.com · https://… · hash · user@host"
           autoComplete="off"
           spellCheck={false}
           data-testid="enrich-ioc"
-          className="w-full rounded-md border border-surface-border bg-surface px-3 py-2 font-mono text-sm text-slate-100 outline-hidden focus:border-accent/60"
+          className="min-w-0 flex-1 bg-transparent py-3.5 font-mono text-[15px] text-slate-100 outline-hidden placeholder:font-sans placeholder:text-slate-500"
         />
+        {iocType === "auto" && ioc.trim() ? <DetectedType value={ioc} /> : null}
+        <span className="kbd hidden sm:inline-flex">Enter</span>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-end gap-4">
@@ -128,12 +167,34 @@ export function EnrichForm({ onSubmit, submitting }: EnrichFormProps) {
 
         <button
           type="submit"
-          disabled={submitting}
+          disabled={submitting || disabled}
+          aria-describedby={disabled && disabledReasonId ? disabledReasonId : undefined}
           data-testid="enrich-submit"
-          className="ml-auto rounded-md bg-accent px-4 py-2 text-sm font-semibold text-surface transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+          className="ml-auto rounded-xl bg-[linear-gradient(135deg,#6366f1,#4f46e5)] px-5 py-2.5 text-sm font-semibold text-white shadow-[0_6px_20px_rgb(79_70_229/0.35)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {submitting ? "Analiz ediliyor…" : "Analiz Et"}
         </button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 text-[13px]">
+        <span className="mr-1 text-slate-400">Örnekle dene:</span>
+        {EXAMPLES.map((example) => (
+          <button
+            key={example.value}
+            type="button"
+            disabled={disabled}
+            aria-label={`Örnek IOC: ${example.value}`}
+            onClick={() => {
+              setIoc(example.value);
+              setValidationError(null);
+              inputRef.current?.focus();
+            }}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-surface-border bg-white/[0.03] px-3 py-1 text-slate-300 transition hover:border-indigo-400/50 hover:bg-indigo-500/10 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span lang="en" className="text-[10.5px] font-bold tracking-wider text-indigo-300">{example.tag}</span>
+            <span className="truncate font-mono">{example.short ?? example.value}</span>
+          </button>
+        ))}
       </div>
 
       {validationError ? (
@@ -142,5 +203,23 @@ export function EnrichForm({ onSubmit, submitting }: EnrichFormProps) {
         </p>
       ) : null}
     </form>
+  );
+}
+
+/** Live, client-side type hint; the server still validates and decides. */
+function DetectedType({ value }: { value: string }) {
+  const kind = detectIocKind(value);
+  return (
+    <span
+      data-testid="detected-type"
+      aria-live="polite"
+      className={`hidden shrink-0 rounded-full border px-2.5 py-0.5 text-xs sm:inline-flex ${
+        kind
+          ? "border-indigo-400/35 bg-indigo-500/10 text-indigo-200"
+          : "border-surface-border text-slate-400"
+      }`}
+    >
+      {kind ? `Algılanan tür: ${IOC_KIND_LABEL[kind]}` : "Tür tanınmadı"}
+    </span>
   );
 }

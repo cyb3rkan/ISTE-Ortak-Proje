@@ -31,7 +31,10 @@ Report comments are attacker-influenced free text: they stay in the
 CLI/cache data and are **never** returned by the web API or sent to the AI
 layer. The web API returns the confidence, report counts, categories, flags
 `is_public`/`is_whitelisted`, country, ISP, domain, usage type and last report
-time. The AI layer receives the confidence, flags (including `is_tor`), counts,
+time, and for the analyst and admin views also `is_tor`, `country_name`,
+`hostnames` and `recent_reports` — each report cut down to `reported_at`,
+`categories` and `reporter_country` (at most 5; the comment never leaves).
+The AI layer receives the confidence, flags (including `is_tor`), counts,
 country, usage type and last report time as facts, and `isp` as quoted text.
 
 ---

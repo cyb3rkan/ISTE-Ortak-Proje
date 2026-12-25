@@ -253,6 +253,17 @@ export function getCacheStats(signal?: AbortSignal): Promise<CacheStatsDTO> {
   return request<CacheStatsDTO>("/cache", { signal });
 }
 
+export interface ClearCacheResponse {
+  cleared: boolean;
+  removed_entries: number;
+  message: string;
+}
+
+/** DELETE /cache?confirm=true — admin only; the server enforces the role. */
+export function clearCache(): Promise<ClearCacheResponse> {
+  return request<ClearCacheResponse>("/cache?confirm=true", { method: "DELETE" });
+}
+
 export function getReport(
   reportId: string,
   signal?: AbortSignal,
@@ -302,9 +313,29 @@ function validationMessage(err: ApiError): string | null {
   return Array.from(new Set(reasons)).join(" · ").slice(0, 500);
 }
 
+/** 403 `provider-key-required` (sıkı mod) için yedek mesaj. */
+export const PROVIDER_KEY_REQUIRED_MESSAGE =
+  "Analiz için doğrulanmış bir provider API key'i gerekli. API Key'lerim sayfasından key ekleyip doğrulayın.";
+
+/** Sunucu analizi doğrulanmış provider key'i olmadığı için reddetti mi? */
+export function isProviderKeyRequired(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 403 &&
+    typeof err.problem?.type === "string" &&
+    err.problem.type.endsWith("/provider-key-required")
+  );
+}
+
 /** Herhangi bir throw edilen değeri UI için güvenli ve okunabilir mesaja çevirir. */
 export function describeError(err: unknown): string {
   if (err instanceof ApiError) {
+    if (isProviderKeyRequired(err)) {
+      // The backend's detail is fixed Turkish text (and says when a
+      // registered account is needed); fall back when it is missing.
+      const detail = err.problem?.detail?.trim();
+      return detail ? detail : PROVIDER_KEY_REQUIRED_MESSAGE;
+    }
     if (err.status === 429) return rateLimitMessage(err);
     if (err.status === 422) return validationMessage(err) ?? err.message;
     return err.message;

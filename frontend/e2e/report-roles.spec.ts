@@ -6,8 +6,8 @@ import { installApiMock } from "./mock";
 
 /**
  * Role-based report view: the session role (from /auth/refresh + /auth/me)
- * selects the report. Only `analyst` gets the SOC report; `admin` and any
- * unrecognised role get the everyday report. Rendered from the backend-mapper
+ * selects the report. `analyst` and `admin` get the SOC report; any
+ * unrecognised role gets the everyday report. Rendered from the backend-mapper
  * fixture (e2e/fixtures/scoring-dtos.json); no provider calls.
  *
  * NOTE: this is a presentation boundary only — the mocked API (like the real
@@ -53,14 +53,13 @@ for (const viewport of [
   test.describe(`report roles @ ${viewport.width}px`, () => {
     test.use({ viewport });
 
-    test("an admin account gets the everyday report, labelled with its role", async ({ page }) => {
+    test("an admin account gets the technical report, labelled with its role", async ({ page }) => {
       await analyze(page, "admin");
       await expect(page.getByTestId("report-audience-notice")).toContainText(
         "Hesap rolü: Yönetici",
       );
-      await expectEverydayWithoutSoc(page);
-      // Shodan's failure is named, not shown as a clean result.
-      await expect(page.getByText("Auth hatası (HTTP 401/403)")).toBeVisible();
+      await expect(page.getByTestId("analyst-report")).toBeVisible();
+      await expect(page.getByTestId("everyday-report")).toHaveCount(0);
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     });
 
@@ -79,7 +78,8 @@ for (const viewport of [
         "Hesap rolü: SOC Ekip Üyesi",
       );
       await expect(page.getByTestId("analyst-report")).toBeVisible();
-      await expect(page.getByTestId("soc-summary")).toContainText("Coverage: kısmi (4/5)");
+      await expect(page.getByTestId("soc-summary")).toContainText("kısmi (4/5)");
+      await expect(page.getByRole("region", { name: "Kaynak mutabakatı" })).toBeVisible();
       await expect(page.getByRole("link", { name: "T1090" })).toBeVisible();
 
       await openAllDetails(page);

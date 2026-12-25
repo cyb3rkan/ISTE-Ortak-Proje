@@ -40,8 +40,9 @@ From `data.attributes.last_analysis_stats` and the attributes:
 Missing or mistyped values are `None`. The web API (allow-list in
 `web/mappers.py`) returns the counts, `total_engines`, `no_result_engines`,
 `reputation`, `last_analysis_date`, `country`, `asn`, `as_owner`,
-`categories` and the URL fields; `registrar`, `file_type` and `file_size`
-stay in the CLI/cache data. The AI layer receives the counts, reputation, dates, country,
+`categories`, the URL fields, `registrar` and the file fields `file_type`,
+`file_size`, `md5`, `sha1`, `sha256` (analyst and admin views only; the
+plain report drops them). The AI layer receives the counts, reputation, dates, country,
 ASN, file type/size, categories, URL status/content type/tags as facts, and
 `title`, `as_owner`, `registrar` only as short quoted text.
 

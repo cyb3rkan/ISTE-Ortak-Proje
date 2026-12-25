@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 
 import { ProviderStatusGrid } from "@/components/providers/ProviderStatusGrid";
@@ -21,15 +22,24 @@ const PROVIDERS: ProviderStatusDTO[] = [
   },
 ];
 
+// The status badges are links to API Key'lerim, so the grid needs a router.
+function renderGrid() {
+  return render(
+    <MemoryRouter>
+      <ProviderStatusGrid providers={PROVIDERS} />
+    </MemoryRouter>,
+  );
+}
+
 describe("ProviderStatusGrid", () => {
   it("renders a card per provider", () => {
-    render(<ProviderStatusGrid providers={PROVIDERS} />);
+    renderGrid();
     expect(screen.getByText("VirusTotal")).toBeInTheDocument();
     expect(screen.getByText("Shodan")).toBeInTheDocument();
   });
 
   it("shows configured / enabled badges", () => {
-    render(<ProviderStatusGrid providers={PROVIDERS} />);
+    renderGrid();
     // Locale-tolerant: rely on stable data-testid wrappers rather than the
     // localised badge text ("Configured"/"Yapılandırıldı", etc.).
     expect(screen.getByTestId("badge-configured")).toBeInTheDocument();
@@ -39,7 +49,7 @@ describe("ProviderStatusGrid", () => {
   });
 
   it("renders last_error as text and never executes embedded HTML", () => {
-    const { container } = render(<ProviderStatusGrid providers={PROVIDERS} />);
+    const { container } = renderGrid();
     // The error string is shown verbatim as text...
     expect(
       screen.getByText(/connection refused/i),

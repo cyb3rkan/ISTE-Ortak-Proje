@@ -39,9 +39,10 @@ API'nin hızı; premium anahtar için `PROVIDER_RATE_LIMITS` ile artırılır).
 
 Eksik veya tipi yanlış değerler `None` olur. Web API (`web/mappers.py`
 allowlist'i) sayıları, `total_engines`, `no_result_engines`, `reputation`,
-`last_analysis_date`, `country`, `asn`, `as_owner`, `categories` ve URL
-alanlarını döndürür; `registrar`, `file_type` ve `file_size` CLI/önbellek
-verisinde kalır. AI katmanı sayıları, itibarı, tarihleri, ülkeyi, ASN'yi,
+`last_analysis_date`, `country`, `asn`, `as_owner`, `categories`, URL
+alanlarını, `registrar` ile dosya alanları `file_type`, `file_size`, `md5`,
+`sha1` ve `sha256`'yı döndürür (yalnızca analist ve admin görünümleri; sade
+rapor bunları atar). AI katmanı sayıları, itibarı, tarihleri, ülkeyi, ASN'yi,
 dosya tür/boyutunu, kategorileri, URL durum/içerik türü/etiketlerini olgu
 olarak; `title`, `as_owner`, `registrar` alanlarını yalnızca kısa alıntı
 metni olarak alır.

@@ -2,21 +2,32 @@
 
 ## 1. Overview
 
-Provider calls are paced by a per-provider **token bucket**
+Provider calls are paced by a per-API-key **token bucket**
 (`utils/rate_limiter.py`), bounded by per-request timeouts and a per-IOC
 deadline, and protected by a per-provider circuit breaker
 (`providers/base.py`). None of these waits without limit: when a provider
 cannot be called in time the result says so (`rate_limited`, `timeout` or
 `error`) and the enrichment continues with the other providers.
 
-`ioc_enricher/tests/test_provider_limits.py` covers the behaviour described
-here.
+`ioc_enricher/tests/test_provider_limits.py` and
+`ioc_enricher/tests/test_rate_limiter_per_key.py` (per-key buckets) cover the
+behaviour described here.
 
 ---
 
 ## 2. Token buckets
 
-Each provider has one bucket, shared by every thread of the process. A caller
+Each provider **key** has its own bucket, shared by every thread of the
+process. Provider quotas (for example VirusTotal's 4 requests per minute) and
+HTTP 429 pauses belong to a key: in strict own-key mode, one user's exhausted
+quota or 429 never holds back anyone else using the same provider with their
+own key (or the server key). Provider instances built with the same key share
+one bucket. A bucket is identified by an HMAC-SHA256 digest with a
+per-process random key (`credential_id`), never by the key itself; the key
+never reaches the limiter, the logs or error messages. Buckets back at full
+capacity and not paused (no different from new ones) are dropped at most
+every 5 minutes, and at most 10,000 buckets are kept (least recently used
+dropped first). The limits in the table apply to each key separately. A caller
 reserves its token under the bucket lock and then waits for its turn
 **outside** the lock, so concurrent callers queue up one token each.
 
@@ -64,10 +75,10 @@ A worker is therefore never pinned for a whole quota window.
 
 ## 4. HTTP 429
 
-On HTTP 429 the provider bucket is **paused** — the calling thread does not
+On HTTP 429 only that key's bucket is **paused** — the calling thread does not
 sleep — for the `Retry-After` value (seconds or an HTTP date), bounded to
 1–3600 seconds, or 60 seconds when the header is missing or unusable. Requests
-for that provider wait for the end of the pause only within their own budget;
+with that key wait for the end of the pause only within their own budget;
 otherwise they answer `rate_limited`. A 429 never trips the circuit breaker.
 
 ---
@@ -79,7 +90,7 @@ otherwise they answer `rate_limited`. A 429 never trips the circuit breaker.
 | connect timeout | 10 s (`BaseProvider.CONNECT_TIMEOUT_SECONDS`) | TCP/TLS connect. |
 | `REQUEST_TIMEOUT` | `30` | Read timeout of one provider request. |
 | `IOC_DEADLINE_SECONDS` | `60` (`0` = off) | Time budget of the provider phase of one IOC. |
-| `MAX_CONCURRENT_REQUESTS` | `5` | Provider calls in flight at once; one worker pool shared by every enrichment of the same `IOCEnricher` (the CLI and the web service each use one). |
+| `MAX_CONCURRENT_REQUESTS` | `24` | Provider calls in flight at once; one worker pool shared by every enrichment of the same `IOCEnricher` (the CLI and the web service each use one). |
 
 At the deadline, providers that have not answered are reported as `timeout`
 ("No answer within the …s enrichment deadline"), answers already in are kept,

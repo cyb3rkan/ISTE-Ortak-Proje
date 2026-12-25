@@ -34,10 +34,13 @@ from ..security.account_store import (
     PROVIDER_IDS,
     AccountStore,
     AccountStoreUnavailable,
+    AuditEntry,
+    ProviderKeyInUse,
     ProviderKeyRecord,
 )
 from ..security.auth import (
     AuthUnavailableError,
+    ProviderKeyInUseError,
     ProviderKeyNotConfiguredError,
     StoredAccountRequiredError,
 )
@@ -50,6 +53,9 @@ from ..security.provider_key_vault import ProviderKeyVault, VaultError
 from ..security.user_auth import AuthenticatedUser, account_store, require_user
 
 log = logging.getLogger("ioc_enricher.web.auth")
+
+#: Check outcomes that mean the provider refused the key itself.
+_KEY_REJECTED = frozenset({"invalid", "permission_denied"})
 
 router = APIRouter(tags=["provider-keys"], prefix="/me/provider-keys")
 
@@ -175,8 +181,30 @@ def save_key(
     nonce, ciphertext = vault.encrypt(user.account_id, provider, payload.api_key)
     last4 = payload.api_key[-4:] if len(payload.api_key) >= _LAST4_MIN_LEN else None
     try:
-        store.save_provider_key(user.account_id, provider, nonce, ciphertext, last4=last4)
+        store.save_provider_key(
+            user.account_id, provider, nonce, ciphertext, last4=last4,
+            fingerprint=vault.fingerprint(provider, payload.api_key),
+        )
         record = _record(store, user.account_id, provider)
+    except ProviderKeyInUse as exc:
+        # One account per key. The other account is never named; the attempt
+        # is audited (provider only) so an administrator can follow it up.
+        try:
+            store.record_audit(
+                AuditEntry(
+                    actor=user.username, actor_account_id=user.account_id,
+                    action="provider-key-duplicate", detail=provider,
+                ),
+                user.account_id,
+            )
+        except AccountStoreUnavailable:
+            log.warning("provider-key-duplicate-audit-skipped user_id=%s", user.account_id)
+        log.warning("provider-key-duplicate user_id=%s provider=%s", user.account_id, provider)
+        raise ProviderKeyInUseError(
+            "Bu API key başka bir hesapta kayıtlı; bir key yalnızca tek bir hesapta "
+            "kullanılabilir. Key size aitse ve çalınmış olabileceğini düşünüyorsanız "
+            "provider panelinden yenileyip yeni key'i kaydedin."
+        ) from exc
     except AccountStoreUnavailable as exc:
         raise _unavailable() from exc
     log.info("provider-key-saved user_id=%s provider=%s", user.account_id, provider)
@@ -207,6 +235,11 @@ def check_key(
         else:
             checker: ProviderKeyChecker = request.app.state.provider_key_checker
             status = checker(provider, plaintext)
+    # A transient failure (rate limit, unreachable provider, unexpected
+    # error) says nothing about the key: a verified key stays verified and
+    # usable; only the provider's rejection takes it away.
+    if record.status == "verified" and status not in _KEY_REJECTED:
+        status = "verified"
     try:
         store.set_provider_key_status(user.account_id, provider, status)
         record = _record(store, user.account_id, provider)

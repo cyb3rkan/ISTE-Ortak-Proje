@@ -16,7 +16,8 @@ class TestReports:
             {
                 "report_id": _UUID,
                 "format": "json",
-                "content": {"hello": "world"},
+                "content": {"ioc": "8.8.8.8", "ioc_type": "ipv4",
+                            "risk": {"score": 0, "level": "LOW"}},
                 "metadata": {},
                 "created_at": None,
             },
@@ -26,6 +27,18 @@ class TestReports:
         body = r.json()
         assert body["report_id"] == _UUID
         assert body["format"] == "json"
+
+    def test_json_report_that_is_not_a_report_is_not_served(
+        self, client: TestClient, fake_service: FakeService
+    ) -> None:
+        # The reader's view cannot be applied to content that is not a
+        # report, so it is never served as-is (fail closed).
+        fake_service.add_report(
+            _UUID,
+            {"report_id": _UUID, "format": "json", "content": {"hello": "world"},
+             "metadata": {}, "created_at": None},
+        )
+        assert client.get(f"/api/v1/reports/{_UUID}").status_code == 404
 
     def test_missing_returns_404(self, client: TestClient) -> None:
         r = client.get(f"/api/v1/reports/{_UUID}")

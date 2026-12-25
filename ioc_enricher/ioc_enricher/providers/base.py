@@ -23,11 +23,13 @@ from urllib3.util.retry import Retry
 
 from ..models import IOCType, ProviderResult, ProviderStatus
 from ..utils.logger import get_logger
-from ..utils.rate_limiter import RateLimiter, retry_after_seconds
+from ..utils.rate_limiter import RateLimiter, credential_id, retry_after_seconds
 
 log = get_logger(__name__)
 
-# Shared rate limiter instance (injected by the orchestrator)
+# Shared rate limiter instance (injected by the orchestrator). Buckets are per
+# API key (see ``credential_id``), so one key's quota or 429 pause never holds
+# back another key of the same provider.
 _default_limiter = RateLimiter()
 
 # Deadline (a ``time.monotonic()`` reading) of the enrichment the current
@@ -140,6 +142,8 @@ class BaseProvider(ABC):
         rate_limiter: Optional[RateLimiter] = None,
     ) -> None:
         self._api_key = api_key          # never logged
+        # Rate-limit bucket identity: a keyed digest, never the key itself.
+        self._limit_credential = credential_id(api_key)
         self._timeout = timeout
         self._limiter = rate_limiter or _default_limiter
         self._session = self._build_session()
@@ -277,7 +281,8 @@ class BaseProvider(ABC):
 
         # Rate limiting before each request; never waits past the deadline.
         if not self._limiter.wait(
-            self.name, max_wait=None if deadline is None else deadline - now
+            self.name, max_wait=None if deadline is None else deadline - now,
+            credential=self._limit_credential,
         ):
             return ProviderResult(
                 provider=self.name,
@@ -316,7 +321,8 @@ class BaseProvider(ABC):
                 # A rate limit, not an outage: the limiter pauses the provider
                 # for its Retry-After (bounded); the circuit is left alone.
                 paused = self._limiter.backoff(
-                    self.name, retry_after_seconds(resp.headers.get("Retry-After"))
+                    self.name, retry_after_seconds(resp.headers.get("Retry-After")),
+                    credential=self._limit_credential,
                 )
                 return ProviderResult(
                     provider=self.name,

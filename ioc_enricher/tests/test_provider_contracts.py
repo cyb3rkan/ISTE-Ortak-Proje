@@ -48,10 +48,10 @@ _HASH = "a" * 64
 class _NoWait:
     """Rate-limiter stand-in: tests never sleep or share the global limiter."""
 
-    def wait(self, provider: str, max_wait=None) -> bool:
+    def wait(self, provider: str, max_wait=None, *, credential=None) -> bool:
         return True
 
-    def backoff(self, provider: str, delay=None) -> float:
+    def backoff(self, provider: str, delay=None, *, credential=None) -> float:
         return 60.0
 
 

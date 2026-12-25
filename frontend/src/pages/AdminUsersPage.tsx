@@ -50,6 +50,8 @@ const AUDIT_PAGE_SIZE = 20;
 const AUDIT_ACTIONS: Readonly<Record<string, string>> = {
   role: "Rol",
   "role-request": "SOC talebi",
+  "role-request-submitted": "SOC talebi gönderildi",
+  "provider-key-duplicate": "Başka hesaptaki API key denemesi",
   status: "Durum",
   delete: "Silme",
   "mfa-enable": "MFA açıldı",
@@ -98,7 +100,7 @@ function ConfirmDeleteDialog({ username, busy, onConfirm, onCancel }: ConfirmDia
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="w-full max-w-sm rounded-lg border border-surface-border bg-surface-raised p-5"
+        className="glass-strong w-full max-w-sm p-5"
       >
         <h2 id={titleId} className="font-semibold text-slate-100">
           {username} hesabı silinsin mi?
@@ -365,7 +367,7 @@ function UserRow({ user, actor, onUpdated, onDeleted }: UserRowProps) {
               onClick={() =>
                 void run(() => decideRoleRequest(user.id, "approve"), `${user.username}: SOC talebi onaylandı.`)
               }
-              className="min-h-9 rounded-md bg-accent px-3 text-xs font-medium text-white disabled:opacity-50"
+              className="min-h-9 rounded-xl px-3 text-xs font-medium disabled:opacity-50 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110 transition"
             >
               Onayla
             </button>

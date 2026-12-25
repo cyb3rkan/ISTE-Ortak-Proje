@@ -62,7 +62,7 @@ function NumericBreakdown({
           return (
             <li key={provider} className="space-y-1">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-mono uppercase text-accent">
+                <span lang="en" className="font-mono uppercase text-accent">
                   {PROVIDER_LABELS[provider] ?? provider}
                 </span>
 
@@ -80,7 +80,7 @@ function NumericBreakdown({
                 aria-label={`${PROVIDER_LABELS[provider] ?? provider} skor katkısı`}
               >
                 <div
-                  className="h-full rounded-sm bg-accent"
+                  className="h-full rounded-sm bar-grad-indigo"
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -161,7 +161,7 @@ function SignalFallback({ points }: { points: string[] }) {
             key={provider}
             className="rounded-md border border-surface-border bg-surface p-2"
           >
-            <span className="font-mono text-xs uppercase text-accent">
+            <span lang="en" className="font-mono text-xs uppercase text-accent">
               {provider}
             </span>
 

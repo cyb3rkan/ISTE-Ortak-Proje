@@ -35,8 +35,11 @@ açan bir proxy görebilir). İstemci tarafı hız: dakikada 60 istek, burst 10.
 
 Web API `ports`, `hostnames`, ülke, `org` (`organization` alanından), `isp`,
 `asn`, `os`, `tags`, `vulns_count`, `last_update` ve alan adları için
-`resolved_ip` döndürür — servis banner'larını (ham internet metni) asla
-döndürmez. Alan adı araması yalnızca `resolved_ip` döndürür (uydurulmuş
+`resolved_ip` döndürür; analist ve admin görünümleri ayrıca `city`,
+`domains`, `vulns` (CVE kimlikleri, en fazla 20; `vulns_count` tam sayı
+olarak kalır) ve yalnızca `port`, `transport`, `product`, `version`
+alanlarına indirilmiş `services` (en fazla 20) alır — servis banner'ları (ham
+internet metni) asla döndürülmez. Alan adı araması yalnızca `resolved_ip` döndürür (uydurulmuş
 organizasyon veya CVE sayısı yok). AI katmanı ülke, ASN, işletim sistemi,
 portlar, etiketler, CVE kimlikleri ve `last_update` alanlarını olgu olarak;
 `organization`/`isp` alanlarını alıntı metni olarak alır.

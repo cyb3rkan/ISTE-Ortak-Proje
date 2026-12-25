@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 from typing import Any, Dict, FrozenSet, Tuple
 
+from ..core.redact import redact_url
 from ..models import IOCType, ProviderResult, ProviderStatus
 from ._fields import InvalidResponse, count, integer, required_count, text, text_list
 from .base import BaseProvider
@@ -67,8 +68,10 @@ class VirusTotalProvider(BaseProvider):
         Query VirusTotal for a URL.
 
         VirusTotal requires the URL to be base64url-encoded (no padding).
+        The redacted URL is looked up: credentials and secret-shaped
+        parameter values never leave the process (see ``core.redact``).
         """
-        url_id = base64.urlsafe_b64encode(url.encode()).decode().rstrip("=")
+        url_id = base64.urlsafe_b64encode(redact_url(url).encode()).decode().rstrip("=")
         result = self._request("GET", f"{self.BASE_URL}/urls/{url_id}")
         return self._parse_standard(result, "url", url)
 

@@ -14,12 +14,19 @@ from datetime import datetime, timezone
 from typing import Dict, List, Tuple
 
 import pytest
+from fastapi import Depends
 from fastapi.testclient import TestClient
 
 from ioc_enricher.models.ioc import IOCType
 from ioc_enricher.models.result import EnrichmentResult, RiskLevel, RiskScore, ScoreBreakdown
 from ioc_enricher.web.api.app import create_app
 from ioc_enricher.web.api.deps import get_enrichment_service
+from ioc_enricher.web.api.provider_credentials import (
+    EnrichmentCredentials,
+    enrichment_credentials,
+)
+from ioc_enricher.web.api.security.auth import Principal
+from ioc_enricher.web.api.security.user_auth import require_api_key_or_user
 from ioc_enricher.web.api.security.password import hash_password
 from ioc_enricher.web.report_store import ReportStore
 from ioc_enricher.web.schemas import EnrichRequest
@@ -45,6 +52,15 @@ class _Enricher:
             execution_time=0.1,
             timestamp=datetime(2026, 11, 1, tzinfo=timezone.utc),
         )
+
+
+def _any_principal_may_enrich(
+    principal: Principal = Depends(require_api_key_or_user),
+) -> EnrichmentCredentials:
+    # Ownership is the subject here, not provider keys (strict own-key mode is
+    # covered by test_provider_key_gate.py): every principal enriches, each
+    # in its own cache namespace.
+    return EnrichmentCredentials(None, f"test-{principal.subject}")
 
 
 class _Mailer:
@@ -80,6 +96,7 @@ def client(tmp_path, admin_hash) -> TestClient:
         enricher=_Enricher(), report_store=ReportStore(base_dir=tmp_path / "reports")
     )
     app.dependency_overrides[get_enrichment_service] = lambda: service
+    app.dependency_overrides[enrichment_credentials] = _any_principal_may_enrich
     app.state.mailer = _Mailer()
     return TestClient(app, raise_server_exceptions=False)
 
@@ -159,7 +176,7 @@ def test_owner_is_never_part_of_the_served_report(client):
     ayse = _user(client, "ayse")
     report_id = _save(client, ayse)
     body = client.get(f"/api/v1/reports/{report_id}", headers=ayse).json()
-    assert set(body["metadata"]) <= {"request_id", "ioc_type"}
+    assert set(body["metadata"]) <= {"request_id", "ioc_type", "audience"}
     assert "user:" not in str(body)
 
 

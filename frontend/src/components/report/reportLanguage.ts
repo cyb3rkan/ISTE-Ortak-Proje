@@ -63,14 +63,27 @@ export function plainIocType(iocType: string): string {
  * ISO tarih dizesini veya epoch saniyesini (VirusTotal `last_analysis_date`)
  * okunur yerel tarihe çevirir. Çözümlenemeyen değer için `null` döner.
  */
+// ISO date-time without an offset. The backend stamps results with naive
+// `datetime.utcnow()` and some providers send naive UTC too; reading them as
+// local time would shift every time by the viewer's UTC offset.
+const NAIVE_ISO_DATETIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+
+/** Parse a timestamp string to epoch ms; offset-less date-times are UTC. */
+export function parseTimestamp(value: string): number | null {
+  const text = value.trim();
+  if (!text) return null;
+  const parsed = Date.parse(NAIVE_ISO_DATETIME.test(text) ? `${text}Z` : text);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
 export function formatTimestamp(value: unknown): string | null {
   let date: Date | null = null;
   if (typeof value === "number" && Number.isFinite(value) && value > 0) {
     // Epoch saniye (VT) — milisaniye değil.
     date = new Date(value * 1000);
-  } else if (typeof value === "string" && value.trim()) {
-    const parsed = Date.parse(value);
-    if (!Number.isNaN(parsed)) date = new Date(parsed);
+  } else if (typeof value === "string") {
+    const parsed = parseTimestamp(value);
+    if (parsed != null) date = new Date(parsed);
   }
   if (!date || Number.isNaN(date.getTime())) return null;
   return new Intl.DateTimeFormat("tr-TR", {

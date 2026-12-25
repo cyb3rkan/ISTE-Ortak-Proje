@@ -6,6 +6,7 @@
  * uzunluk sınırları, tekrar eden kayıtların kaldırılması vb.) — bu katman
  * yalnızca kullanıcıya hızlı ve anlaşılır geri bildirim sağlar.
  */
+import { analyzeBatchLines } from "@/lib/iocExtract";
 
 export const MAX_BATCH_SIZE = 50;
 export const MAX_IOC_LEN = 2048;
@@ -26,10 +27,8 @@ export interface ParsedBatch {
  * Boş / yalnızca boşluk içeren satırlar atılır; tekrar eden kayıtlar kaldırılır.
  */
 export function parseBatchInput(raw: string): ParsedBatch {
-  const lines = raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
+  // Defanged notation (hxxp, [.]) is corrected; the preview shows it.
+  const lines = analyzeBatchLines(raw).map((line) => line.value);
 
   const seen = new Set<string>();
   const iocs: string[] = [];

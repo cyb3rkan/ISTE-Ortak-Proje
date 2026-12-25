@@ -23,7 +23,9 @@ argument: argv ends up in shell history and process listings.
 """
 from __future__ import annotations
 
+import os
 import sys
+import threading
 
 from argon2 import PasswordHasher
 from argon2.exceptions import (
@@ -37,6 +39,16 @@ from argon2.exceptions import (
 # parameters.
 _hasher = PasswordHasher()
 
+# Process-wide cap on simultaneous Argon2 computations. Each one takes the
+# library's memory cost (~64 MiB) and several CPU lanes; unauthenticated
+# routes (login, register, reset-password) hash or verify on every request,
+# so without a cap a burst runs one per threadpool worker at once. Callers
+# beyond the cap wait for a slot: the work is the same, only its peak memory
+# and CPU are bounded. Hashing itself is never skipped, so the response time
+# still does not tell a known account from an unknown one.
+ARGON2_MAX_CONCURRENCY = max(2, os.cpu_count() or 2)
+_argon2_slots = threading.BoundedSemaphore(ARGON2_MAX_CONCURRENCY)
+
 
 def hash_password(password: str) -> str:
     """
@@ -47,7 +59,8 @@ def hash_password(password: str) -> str:
     """
     if not isinstance(password, str) or not password:
         raise ValueError("password must be a non-empty string")
-    return _hasher.hash(password)
+    with _argon2_slots:
+        return _hasher.hash(password)
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
@@ -60,7 +73,8 @@ def verify_password(password: str, stored_hash: str) -> bool:
     if not password or not stored_hash:
         return False
     try:
-        return _hasher.verify(stored_hash, password)
+        with _argon2_slots:
+            return _hasher.verify(stored_hash, password)
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
     except Exception:  # noqa: BLE001 — defensive: never raise from a verify

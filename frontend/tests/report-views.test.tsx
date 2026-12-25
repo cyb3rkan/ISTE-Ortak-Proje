@@ -1,8 +1,9 @@
 /**
  * Rol bazlı rapor görünümü.
  *
- *  - Görünüm oturum rolünden seçilir; yalnızca `analyst` analist görünümünü
- *    alır. `admin`, bilinmeyen ve eksik rol en az ayrıcalıklı (günlük) görünümü alır.
+ *  - Görünüm oturum rolünden seçilir; `analyst` ve `admin` analist (teknik)
+ *    görünümünü alır (admin ayrıca yönetim panelini görür). Bilinmeyen ve eksik
+ *    rol en az ayrıcalıklı (günlük) görünümü alır.
  *  - Günlük görünüm analist içeriğini DOM'a hiç koymaz.
  *  - Risk score ile detection confidence ayrı açıklanır; başarısız sağlayıcı temiz
  *    gösterilmez; grafikler yalnızca gerçek metriklerden çizilir.
@@ -135,7 +136,7 @@ function SessionProbe() {
 describe("rapor görünümü — rol çözümleme", () => {
   it.each([
     ["analyst", "analyst"],
-    ["admin", "everyday"],
+    ["admin", "analyst"],
     ["Analyst", "everyday"],
     ["Admin", "everyday"],
     ["viewer", "everyday"],
@@ -151,7 +152,7 @@ describe("rapor görünümü — rol çözümleme", () => {
 
   it.each([
     [authValue("authenticated", "analyst"), "analyst"],
-    [authValue("authenticated", "admin"), "everyday"],
+    [authValue("authenticated", "admin"), "analyst"],
     [authValue("authenticated", "superuser"), "everyday"],
     [authValue("anonymous", null), "everyday"],
     [authValue("unknown", "analyst"), "everyday"],
@@ -180,7 +181,7 @@ describe("hesap rolü etiketi", () => {
   });
 
   it.each([
-    [authValue("authenticated", "admin"), "everyday|Yönetici"],
+    [authValue("authenticated", "admin"), "analyst|Yönetici"],
     [authValue("authenticated", "analyst"), "analyst|SOC Ekip Üyesi"],
     [authValue("authenticated", "auditor"), "everyday|Rol bilinmiyor"],
     [authValue("anonymous", null), "everyday|null"],
@@ -202,7 +203,7 @@ describe("hesap rolü etiketi", () => {
     const notice = screen.getByTestId("report-audience-notice");
     expect(notice).toHaveTextContent("Sade rapor");
     expect(notice).toHaveTextContent("Hesap rolü: Yönetici");
-    expect(notice).toHaveTextContent(/yalnızca SOC Ekip Üyesi rolündeki hesaplara/);
+    expect(notice).toHaveTextContent(/yalnızca SOC Ekip Üyesi ve Yönetici rolündeki hesaplara/);
     expect(within(notice).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
@@ -275,13 +276,13 @@ describe("günlük kullanıcı raporu", () => {
     expect(screen.getByTestId("low-score-note")).toBeInTheDocument();
   });
 
-  it("source=ai ise tam AI analizini AI etiketiyle gösterir; analist notunu ve model metadata'sını göstermez", () => {
+  it("source=ai ise AI analizini AI etiketiyle gösterir; SOC önerilerini, analist notunu ve model metadata'sını göstermez", () => {
     renderView(dto(), "everyday");
     expect(screen.getByTestId("everyday-ai-badge")).toHaveTextContent(/AI tarafından üretilmiş/);
     expect(screen.getByRole("heading", { name: "AI Analizi" })).toBeInTheDocument();
     expect(screen.getByText(AI.summary)).toBeInTheDocument();
     expect(screen.getByText("AbuseIPDB yüksek güven bildiriyor")).toBeInTheDocument();
-    expect(screen.getByText("Perimeter'da engelle")).toBeInTheDocument();
+    expect(screen.queryByText("Perimeter'da engelle")).not.toBeInTheDocument();
     expect(screen.queryByText(/firewall loglarında/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("audit-trail-toggle")).not.toBeInTheDocument();
   });
@@ -365,9 +366,9 @@ describe("analist raporu", () => {
   it("SOC özeti, deterministik bölüm, MITRE ID'leri ve AI katmanını gösterir", () => {
     renderView(dto(), "analyst");
     const summary = screen.getByTestId("soc-summary");
-    expect(summary).toHaveTextContent("Risk score: 44/100");
-    expect(summary).toHaveTextContent("Coverage: kısmi (4/5)");
-    expect(summary).toHaveTextContent("AI: AI anlatısı");
+    expect(summary).toHaveTextContent("Risk score44/100");
+    expect(summary).toHaveTextContent("Kapsamkısmi (4/5)");
+    expect(screen.getByRole("region", { name: "Triaj özeti" })).toHaveTextContent("AI yorumu: AI anlatısı");
     expect(screen.getByText("AbuseIPDB: 100% abuse confidence, 409 reports.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "T1090" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "AI Analizi" })).toBeInTheDocument();

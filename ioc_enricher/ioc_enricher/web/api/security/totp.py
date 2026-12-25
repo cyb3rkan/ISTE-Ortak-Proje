@@ -10,12 +10,16 @@ Recovery codes are 10 random characters (about 50 bits each) shown once at
 activation; only an HMAC digest of each is stored.
 
 Run ``python -m ioc_enricher.web.api.security.totp`` to generate a secret
-for the env bootstrap administrator (``IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET``).
-Secrets and codes are never logged by this module.
+for the env bootstrap administrator (``IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET``),
+with instructions for adding it to an authenticator app, and
+``... totp --verify`` to check the code a phone shows against the configured
+secret. Secrets and codes are never logged by this module.
 """
 from __future__ import annotations
 
+import argparse
 import base64
+import os
 import binascii
 import hashlib
 import hmac
@@ -136,14 +140,79 @@ def normalize_recovery_code(raw: str) -> Optional[str]:
     return cleaned if _RECOVERY_RE.fullmatch(cleaned) else None
 
 
-def main(argv: Optional[Sequence[str]] = None) -> int:
-    """Print a new secret for the env bootstrap administrator."""
+BOOTSTRAP_SECRET_ENV = "IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET"
+_CLI = "python -m ioc_enricher.web.api.security.totp"
+
+
+def _grouped(secret: str) -> str:
+    """*secret* in 4-character groups — easier to type into a phone."""
+    return " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+
+
+def _generate() -> int:
     secret = generate_secret()
-    print("Add this line to the server environment (keep it secret):\n")
-    print(f"IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET={secret}\n")
-    print("Then add it to an authenticator app, by hand or from this URI:\n")
-    print(otpauth_uri(secret, "bootstrap-admin"))
+    print("1) Bu satırı sunucunun .env dosyasına ekleyin (gizli tutun; varsa eskisinin yerine):\n")
+    print(f"   {BOOTSTRAP_SECRET_ENV}={secret}\n")
+    print("2) Telefonunuzda bir kimlik doğrulayıcı uygulama açın (Google Authenticator,")
+    print("   Microsoft Authenticator, Authy, 2FAS, Bitwarden …) ve yeni hesap ekleyin:")
+    print('   "Kurulum anahtarı gir" / "Enter a setup key" seçeneğini kullanın.')
+    print(f"   Hesap adı:        {ISSUER} (bootstrap admin)")
+    print(f"   Kurulum anahtarı: {_grouped(secret)}")
+    print(f"   Anahtar türü:     zaman tabanlı (TOTP), 6 hane, 30 saniye, SHA1")
+    print("   Uygulama artık her 30 saniyede yeni bir 6 haneli kod gösterir.\n")
+    print("   QR okutabilen bir araç kullanıyorsanız aynı bilgi bu URI'dedir:")
+    print(f"   {otpauth_uri(secret, 'bootstrap-admin')}\n")
+    print("3) Backend'i yeniden başlatın, sonra telefonu kontrol edin:")
+    print(f"   {_CLI} --verify")
+    print("   Girişte parolanın ardından bu uygulamadaki kodu yazın.")
     return 0
+
+
+def _verify() -> int:
+    """Compare the code a phone shows with the configured secret.
+
+    Prints only whether they match — never the secret or the expected code.
+    """
+    # Same .env rules as the server (``IOC_ENRICHER_DOTENV`` / <cwd>/.env).
+    from ....utils.config import load_env_file
+
+    load_env_file()
+    secret = os.environ.get(BOOTSTRAP_SECRET_ENV, "").strip()
+    if not secret:
+        print(f"{BOOTSTRAP_SECRET_ENV} tanımlı değil. Önce yeni bir anahtar üretin: {_CLI}")
+        return 2
+    if not is_valid_secret(secret):
+        print(
+            f"{BOOTSTRAP_SECRET_ENV} kullanılamıyor (base32 değil veya 128 bitten kısa); "
+            f"sunucu da bu anahtarı yok sayar. Yeni bir anahtar üretin: {_CLI}"
+        )
+        return 2
+    code = re.sub(r"\s+", "", input("Kimlik doğrulayıcı uygulamadaki 6 haneli kod: "))
+    if not _CODE_RE.fullmatch(code):
+        print("Kod 6 haneli bir sayı olmalı.")
+        return 1
+    if matching_step(secret, code) is None:
+        print("Kod eşleşmedi. Olası nedenler:")
+        print("  - Uygulamadaki hesap bu anahtarla eklenmemiş (anahtar değiştiyse eski kaydı silip yeniden ekleyin).")
+        print("  - Telefonun saati kaymış: tarih/saat ayarında otomatik saati açın.")
+        print("  - Kodun süresi doldu: uygulamadaki yeni kodla tekrar deneyin.")
+        return 1
+    print("Kod eşleşti: telefonunuz bu sunucunun admin girişi için hazır.")
+    return 0
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    """Generate a bootstrap-admin secret (default) or ``--verify`` a phone."""
+    parser = argparse.ArgumentParser(
+        prog=_CLI,
+        description="Bootstrap admin için TOTP anahtarı üretir veya telefondaki kodu doğrular.",
+    )
+    parser.add_argument(
+        "--verify", action="store_true",
+        help=f".env'deki {BOOTSTRAP_SECRET_ENV} ile telefondaki kodu karşılaştırır.",
+    )
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    return _verify() if args.verify else _generate()
 
 
 if __name__ == "__main__":  # pragma: no cover

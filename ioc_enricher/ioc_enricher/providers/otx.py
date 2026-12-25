@@ -9,6 +9,7 @@ from __future__ import annotations
 import urllib.parse
 from typing import Any, Dict, FrozenSet, List, Tuple
 
+from ..core.redact import redact_url
 from ..models import IOCType, ProviderResult
 from ._fields import InvalidResponse, integer, required_count, text
 from .base import BaseProvider
@@ -29,6 +30,57 @@ def _pulse_info(raw: Dict[str, Any]) -> Tuple[int, List[Dict[str, Any]]]:
     return pulse_count, (
         [p for p in pulses if isinstance(p, dict)] if isinstance(pulses, list) else []
     )
+
+
+#: Bounds of the pulse context lists (``tags``, ``malware_families``,
+#: ``industries``): pulses read, items kept, characters per item.
+_CONTEXT_PULSES = 50
+_CONTEXT_ITEMS = 15
+_CONTEXT_ITEM_LEN = 64
+
+# A malware family is a string or a record; the first string among these keys
+# names it.
+_FAMILY_NAME_KEYS = ("display_name", "name", "id")
+
+
+def _family_name(item: Any) -> Any:
+    if isinstance(item, dict):
+        for key in _FAMILY_NAME_KEYS:
+            if isinstance(item.get(key), str):
+                return item[key]
+        return None
+    return item
+
+
+def _pulse_context(pulses: List[Dict[str, Any]]) -> Dict[str, List[str]]:
+    """
+    Deduplicated ``tags``, ``malware_families`` and ``industries`` across the
+    pulses; a list no pulse carries a value for is left out.
+    """
+    context: Dict[str, List[str]] = {}
+    for field in ("tags", "malware_families", "industries"):
+        seen: set = set()
+        values: List[str] = []
+        for pulse in pulses[:_CONTEXT_PULSES]:
+            items = pulse.get(field)
+            if not isinstance(items, list):
+                continue
+            for item in items:
+                if field == "malware_families":
+                    item = _family_name(item)
+                name = text(item, _CONTEXT_ITEM_LEN)
+                name = name.strip() if name else None
+                if not name or name.casefold() in seen:
+                    continue
+                seen.add(name.casefold())
+                values.append(name)
+                if len(values) >= _CONTEXT_ITEMS:
+                    break
+            if len(values) >= _CONTEXT_ITEMS:
+                break
+        if values:
+            context[field] = values
+    return context
 
 
 class OTXProvider(BaseProvider):
@@ -80,7 +132,7 @@ class OTXProvider(BaseProvider):
             return result
         raw = result.data
         try:
-            pulse_count, _ = _pulse_info(raw)
+            pulse_count, pulses = _pulse_info(raw)
         except InvalidResponse as exc:
             return self._invalid(result, str(exc))
         result.data = {
@@ -88,11 +140,13 @@ class OTXProvider(BaseProvider):
             "pulse_count": pulse_count,
             "file_type": text(raw.get("file_type"), 64),
             "file_class": text(raw.get("file_class"), 64),
+            **_pulse_context(pulses),
         }
         return result
 
     def lookup_url(self, url: str) -> ProviderResult:
-        encoded = urllib.parse.quote(url, safe="")
+        # Only the redacted URL leaves the process (see ``core.redact``).
+        encoded = urllib.parse.quote(redact_url(url), safe="")
         result = self._request(
             "GET", f"{self.BASE_URL}/indicators/url/{encoded}/general"
         )
@@ -100,7 +154,7 @@ class OTXProvider(BaseProvider):
             return result
         raw = result.data
         try:
-            pulse_count, _ = _pulse_info(raw)
+            pulse_count, pulses = _pulse_info(raw)
         except InvalidResponse as exc:
             return self._invalid(result, str(exc))
         result.data = {
@@ -108,6 +162,7 @@ class OTXProvider(BaseProvider):
             "pulse_count": pulse_count,
             "domain": text(raw.get("domain")),
             "alexa": text(raw.get("alexa")),
+            **_pulse_context(pulses),
         }
         return result
 
@@ -141,5 +196,6 @@ class OTXProvider(BaseProvider):
             "city": text(raw.get("city"), 64),
             "whois": text(raw.get("whois")),
             "alexa": text(raw.get("alexa")),
+            **_pulse_context(pulses),
         }
         return result

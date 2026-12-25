@@ -246,12 +246,12 @@ class TestClientIdentityResolver:
     def test_ipv6_chain(self) -> None:
         r = ClientIdentityResolver(trust_proxy=True, trusted_proxies=["fd00::/8"])
         req = _request("fd00::1", "2001:db8::bad, 2001:db8::5")
-        assert r.resolve(req) == "2001:db8::5"
+        assert r.resolve(req) == "2001:db8::/64"  # IPv6: bucketed per /64
 
     def test_ipv6_normalised(self) -> None:
         r = ClientIdentityResolver(trust_proxy=True, trusted_proxies=["fd00::/8"])
         req = _request("fd00::1", "2001:DB8:0:0::5")
-        assert r.resolve(req) == "2001:db8::5"
+        assert r.resolve(req) == "2001:db8::/64"  # IPv6: bucketed per /64
 
     def test_ipv4_mapped_ipv6_peer_matches_ipv4_network(self) -> None:
         r = ClientIdentityResolver(trust_proxy=True, trusted_proxies=["10.0.0.0/8"])
@@ -259,7 +259,7 @@ class TestClientIdentityResolver:
 
     def test_bracketed_ipv6_and_port_forms(self) -> None:
         r = ClientIdentityResolver(trust_proxy=True, trusted_proxies=["10.0.0.0/8"])
-        assert r.resolve(_request("10.0.0.2", "[2001:db8::5]:443")) == "2001:db8::5"
+        assert r.resolve(_request("10.0.0.2", "[2001:db8::5]:443")) == "2001:db8::/64"
         assert r.resolve(_request("10.0.0.2", "1.2.3.4:5555")) == "1.2.3.4"
 
     def test_no_peer(self) -> None:

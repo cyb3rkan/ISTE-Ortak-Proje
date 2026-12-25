@@ -24,6 +24,8 @@ import { ProtectedRoute } from "@/auth/ProtectedRoute";
 import { LoginPage } from "@/pages/LoginPage";
 import { getAccessToken } from "@/auth/tokenStore";
 import { useAuth } from "@/auth/useAuth";
+import { logAnalyses, readAnalysisLog } from "@/lib/analysisLog";
+import { pushRecent, readRecent } from "@/lib/recentAnalyses";
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -192,6 +194,39 @@ describe("auth flow", () => {
     expect(logoutCall).toBeDefined();
     const headers = (logoutCall?.[1] as RequestInit).headers as Record<string, string>;
     expect(headers.Authorization).toBe("Bearer access-token-abc123");
+  });
+
+  it("forgets the tab's recent analyses on logout", async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse(LOGIN_OK, 200)) // /auth/refresh
+      .mockResolvedValueOnce(jsonResponse({ username: "admin", role: "admin" }, 200)) // /auth/me
+      .mockResolvedValueOnce(jsonResponse({ logged_out: true }, 200)); // /auth/logout
+    pushRecent("admin", { ioc: "8.8.8.8", iocType: "ipv4", level: "LOW", score: 0, at: 1 });
+    logAnalyses("admin", [{ ioc: "8.8.8.8", ioc_type: "ipv4", risk: { score: 0, level: "LOW", reasons: [] }, providers: [], mitre: [], meta: {} }]);
+
+    function LogoutButton() {
+      const { logout } = useAuth();
+      return (
+        <button type="button" onClick={() => void logout()}>
+          sign out
+        </button>
+      );
+    }
+    render(
+      <MemoryRouter>
+        <AuthProvider>
+          <LogoutButton />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(getAccessToken()).toBe("access-token-abc123"));
+    expect(readRecent("admin")).toHaveLength(1);
+
+    await userEvent.click(screen.getByRole("button", { name: "sign out" }));
+
+    await waitFor(() => expect(getAccessToken()).toBeNull());
+    expect(readRecent("admin")).toEqual([]);
+    expect(readAnalysisLog("admin").entries).toEqual([]);
   });
 
   it("hydrates the session from a valid refresh cookie on mount", async () => {

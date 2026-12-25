@@ -15,6 +15,10 @@ from fastapi.testclient import TestClient
 
 from ioc_enricher.web.api.app import create_app
 from ioc_enricher.web.api.deps import get_enrichment_service
+from ioc_enricher.web.api.provider_credentials import (
+    EnrichmentCredentials,
+    enrichment_credentials,
+)
 from ioc_enricher.web.api.middleware.rate_limit import (
     InMemoryRateLimiter,
     RedisRateLimiter,
@@ -159,6 +163,10 @@ class TestDailyQuota:
         current = {"subject": "user:1"}
         client.app.dependency_overrides[require_api_key_or_user] = lambda: Principal(
             auth_type="user", scope="analyst", subject=current["subject"]
+        )
+        # The quota is the subject, not provider keys (see test_provider_key_gate.py).
+        client.app.dependency_overrides[enrichment_credentials] = lambda: EnrichmentCredentials(
+            None, "test-" + current["subject"]
         )
         assert client.post("/api/v1/enrich/batch", json={"iocs": _ips(2)}).status_code == 200
         _assert_rate_limited(client.post("/api/v1/enrich", json={"ioc": "9.9.9.9"}))

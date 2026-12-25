@@ -25,8 +25,14 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 | 401  | `authentication-required`     | Geçersiz kullanıcı adı/e-posta veya parola (genel mesaj). |
 | 403  | `email-not-verified`          | Parola doğru ama e-posta doğrulanmamış. Giriş yapılamaz. |
 | 404  | `http-404`                    | Kullanıcı auth'u kapalı; `POST /register` için ayrıca kayıt kapalı. Doğrulama/sıfırlama uçları kayıt kapalıyken de mevcut hesaplar için çalışır. |
+| 403  | `stored-account-required`     | İşlem kayıtlı (veritabanındaki) bir hesap ister; env başlangıç yöneticisi alır. |
+| 403  | `provider-key-required`       | Analiz (`/enrich`, `/enrich/batch`) için kullanıcının doğrulanmış provider key'i yok. |
 | 409  | `username-taken`              | Kullanıcı adı kullanımda veya ayrılmış. |
+| 409  | `provider-key-in-use`         | Bu provider key'i başka bir hesapta kayıtlı (bir key yalnızca tek hesapta). |
+| 409  | `provider-key-not-configured` | Kayıtlı key yokken doğrulama istendi. |
+| 409  | `role-request-not-allowed`    | Rol talebi yalnızca `user` rolündeki hesaplar için; ya da hesap bu sırada değişti. |
 | 422  | `request-validation`          | Alan doğrulaması (biçim, parola politikası, bilinmeyen alan). `errors[]` listesi döner. |
+| 422  | `validation`                  | Analizde IOC reddedildi; bu IOC türünü destekleyen kullanılabilir bir key'in yoksa da bu yanıt döner (bkz. "Analizde kullanım"). |
 | 429  | `rate-limit`                  | Hız sınırı; `Retry-After` başlığı vardır. |
 | 503  | `authentication-unavailable`  | JWT yapılandırması veya hesap veritabanı kullanılamıyor. |
 
@@ -162,12 +168,31 @@ sınırı kovasını, `/me/email/confirm` kod kovasını kullanır.
 | `POST /me/password` | `{ "current_password": str, "new_password": str }` (parola politikası kayıtla aynı) | **200** `TokenResponse` — diğer tüm oturumlar düşer, bu cihaz yeni token alır (yeni oturum ailesi) |
 | `POST /me/email` | `{ "new_email": str, "current_password": str }` | **202** `{ "status": "accepted" }` — her durumda aynı; adres başka hesaptaysa e-posta gönderilmez. Kod YENİ adrese gider (8 hane, 30 dk) |
 | `POST /me/email/confirm` | `{ "code": "8 haneli rakam" }` | **200** `{ "done": true }` — adres değişir; eski adrese kod içermeyen bilgilendirme gider |
+| `POST /me/role-request` | `{ "role": "analyst" }` | **200** `{ "role": "user", "requested_role": "analyst" }` — SOC rolü talebi; yetki vermez, yönetici onayını bekler |
 | `POST /me/sessions/revoke` | — | **200** `{ "done": true }` — bu cihaz dahil tüm oturumlar düşer; cookie'ler temizlenir |
 | `DELETE /me` | `{ "current_password": str }` | **200** `{ "done": true }` — hesap, kodları ve provider key'leri silinir; kullanıcı adı 24 saat rezerve kalır. Yönetici hesabı kendini silemez (403 `admin-protected`) |
 
 Hatalar: 400 `invalid-code` (yalnız confirm), 401, 403 (yukarıdakiler),
+409 `role-request-not-allowed` (yalnız role-request),
 422 `request-validation` (alan sebepleri `errors[]` içinde), 429, 503
 (e-posta gönderimi yapılandırılmamışsa `/me/email`).
+
+**SOC rolü talebi (`POST /me/role-request`).** Kayıtta SOC seçmemiş bir
+`user` hesabı sonradan da SOC (`analyst`) rolünü talep edebilir; kayıttaki
+taleple aynı şekilde işler:
+
+- Yalnızca `"analyst"` istenebilir; başka her değer (`"admin"` dahil) **422**.
+- Talep yetki vermez: hesap, yönetici onaylayana kadar `user` kalır. Bekleyen
+  talep `UserInfo.role_request` ve `AdminUser.requested_role` alanlarında görünür.
+- Bekleyen talep varken tekrar istemek bir şey değiştirmez (aynı **200**).
+- Hesap `user` değilse (zaten `analyst` / `admin`) veya istek sırasında hesap
+  değiştiyse (karar verildi, rol değişti, pasifleştirildi) **409**
+  `role-request-not-allowed`. Env başlangıç yöneticisi 403 `stored-account-required`.
+- Talep denetim kaydına `role-request-submitted` (`user->analyst`) olarak yazılır.
+- Yönetici `POST /admin/users/{id}/role-request` ile `approve` (rol `analyst`
+  olur) veya `reject` (talep kapanır, rol değişmez) kararı verir; bekleyen talep
+  yoksa **409** `no-pending-request`. Rol değişikliği mevcut oturumlara hemen
+  yansır.
 
 `POST /me/email` yeni kod üretemezse (son 60 sn içinde bu hesaba bir kod
 gitmişse ya da günlük kod hakkı dolmuşsa) **429** + `Retry-After` döner;
@@ -263,7 +288,10 @@ null), "target_id", "action", "detail" }`. `action`: `role` (`user->analyst`),
 `role-request` (`approve: user->analyst` | `reject`), `status`
 (`active->inactive`), `delete` (`username=… role=…`), `mfa-enable`,
 `mfa-disable`. Değişiklikle aynı transaction'da yazılır; reddedilen değişiklik
-yazılmaz. E-posta, parola, kod veya secret içermez.
+yazılmaz. Ayrıca kullanıcının kendi eylemleri: `role-request-submitted`
+(`user->analyst`) ve `provider-key-duplicate` (detay yalnızca provider id'si;
+başka hesaba kayıtlı bir key kaydedilmek istendi, reddedildi). E-posta,
+parola, kod, key veya secret içermez.
 
 Hatalar:
 - 403 `mfa-required` — yönetici MFA zorunlu ve oturum MFA'dan geçmedi.
@@ -297,15 +325,51 @@ Ham key **hiçbir yanıtta dönmez**; `last4` yalnızca 16+ karakterli key'lerde
 | `POST /me/provider-keys/{provider}/check` | — | **200** `ProviderKey` (gerçek provider sonucu) |
 | `DELETE /me/provider-keys/{provider}` | — | **200** `ProviderKey` (`not_configured`) |
 
-Hatalar: 422 (biçim / bilinmeyen provider), 409 `provider-key-not-configured`
-(kayıtlı key yokken doğrulama), 503 `authentication-unavailable` (şifreleme
-anahtarı yapılandırılmamış — key kaydedilmez), 429 (dakikada 10).
+Hatalar: 422 (biçim / bilinmeyen provider), 403 `stored-account-required`
+(env başlangıç yöneticisi), 409 `provider-key-in-use` (key başka bir hesapta
+kayıtlı — yalnızca kaydetmede), 409 `provider-key-not-configured` (kayıtlı key
+yokken doğrulama), 503 `authentication-unavailable` (şifreleme anahtarı
+yapılandırılmamış — key kaydedilmez), 429 (dakikada 10).
 
-Doğrulama provider'a tek bir zararsız istek atar (`8.8.8.8`; ZeroBounce için
-kredi harcamayan sandbox adresi `valid@example.com`). `verified` yalnızca bu
-kontrolden gelir.
+**Bir key yalnızca tek hesapta.** Kaydedilen her key'in, şifreleme
+anahtarından türetilmiş anahtarla hesaplanan tek yönlü bir HMAC parmak izi
+saklanır; aynı provider için aynı parmak izi ikinci bir hesapta kaydedilemez
+(veritabanında benzersiz indeks, atomik). Yanıt **409** `provider-key-in-use`
+olur; diğer hesap hiçbir yanıtta adlandırılmaz, deneme denetim kaydına
+`provider-key-duplicate` olarak yazılır. Aynı hesabın kendi key'ini yeniden
+kaydetmesi engellenmez. Bu kuraldan önce iki hesapta kayıtlı olan key'ler
+açılışta parmak izi alamaz ve iki hesapta da çalışmaya devam eder (logda
+yalnızca sayı uyarısı).
 
-**Analizde kullanım:** Kullanıcının key'i olan provider'larda o key, olmayanlarda
-sunucu (`.env`) key'i kullanılır. Kendi key'iyle yapılan analizler yalnızca o
-kullanıcının cache'inde tutulur; paylaşılan cache'ten sonuç almaz, paylaşılan
-cache'e yazmaz. Key'ler AES-256-GCM ile şifrelenir (`IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY`).
+Kaydetme her zaman `saved_unverified` döndürür. Doğrulama provider'a tek bir
+zararsız istek atar (`8.8.8.8`; ZeroBounce için kredi harcamayan sandbox
+adresi `valid@example.com`). `verified` yalnızca bu kontrolden gelir. Daha
+önce `verified` olan bir key, geçici bir sonuçta (`rate_limited`,
+`provider_unreachable`, `unexpected_error`) `verified` kalır; yalnızca
+provider'ın reddi (`invalid`, `permission_denied`) bu durumu kaldırır.
+
+**Analizde kullanım (sıkı mod).** Oturum açmış bir kullanıcı (yöneticiler
+dahil) analizi **yalnızca kendi doğrulanmış (`verified`) key'leriyle** yapar.
+Sunucu (`.env`) key'i yedek değildir: key'i olmayan provider o analizde
+sorgulanmaz. Kaydedilmiş ama doğrulanmamış, doğrulaması başarısız olmuş veya
+çözülemeyen key'ler kullanılmaz.
+
+- Hiç doğrulanmış key yoksa `/enrich` ve `/enrich/batch` **403**
+  `provider-key-required` döner. Kontrol rota çalışmadan önce yapılır: IOC
+  kotasından birim düşülmez, hiçbir provider çağrılmaz.
+- Env başlangıç yöneticisi key saklayamadığı için analizde **403**
+  `stored-account-required` alır.
+- Doğrulanmış key'ler var ama hiçbiri bu IOC türünü desteklemiyorsa (örneğin
+  yalnızca ZeroBounce key'i olan bir kullanıcının IP analizi) **422** `validation` döner; mesaj, türü
+  destekleyen provider'ları sayar. Toplu analizde bu, ilgili öğenin
+  `errors[]` kaydında `error_type: "validation_error"` olarak görünür.
+- Şifreleme anahtarı yapılandırılmamışsa veya key'ler okunamıyorsa **503**
+  `authentication-unavailable`.
+- API key ile gelen sunucudan sunucuya istemciler sunucu key'lerini kullanır.
+
+Kendi key'iyle yapılan analizler yalnızca o kullanıcının cache'inde tutulur;
+paylaşılan cache'ten sonuç almaz, paylaşılan cache'e yazmaz. Provider hız
+sınırları ve HTTP 429 duraklamaları key başınadır: bir kullanıcının kotası
+başka bir kullanıcıyı etkilemez (bkz.
+[Rate Limiter](../features/rate-limiter.md)). Key'ler AES-256-GCM ile
+şifrelenir (`IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY`).

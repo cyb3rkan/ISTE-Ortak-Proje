@@ -7,7 +7,7 @@
  * server (`credentials: "include"` in `apiRequest`).
  */
 
-import { apiRequest } from "@/lib/api";
+import { ApiError, apiRequest } from "@/lib/api";
 import type { TokenResponse } from "./authTypes";
 
 export function changePassword(currentPassword: string, newPassword: string): Promise<TokenResponse> {
@@ -27,6 +27,21 @@ export async function requestEmailChange(newEmail: string, currentPassword: stri
 
 export async function confirmEmailChange(code: string): Promise<void> {
   await apiRequest<unknown>("/me/email/confirm", { method: "POST", body: { code } });
+}
+
+export interface RoleRequestStatus {
+  role: string;
+  requested_role: string;
+}
+
+/** POST /me/role-request — asks for the SOC role; an administrator decides. */
+export async function requestSocRole(): Promise<RoleRequestStatus> {
+  const result = await apiRequest<unknown>("/me/role-request", { method: "POST", body: { role: "analyst" } });
+  const v = (result ?? {}) as Record<string, unknown>;
+  if (typeof v.role !== "string" || typeof v.requested_role !== "string") {
+    throw new ApiError("Sunucudan beklenmeyen bir rol talebi yanıtı alındı.", 200, null);
+  }
+  return { role: v.role, requested_role: v.requested_role };
 }
 
 /** Signs out every device, this one included. */

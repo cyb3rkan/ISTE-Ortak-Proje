@@ -1,0 +1,120 @@
+/**
+ * STIX 2.1 bundle from enrichment results, built in the browser (nothing is
+ * sent anywhere). One `indicator` per IOC with a STIX pattern, plus the
+ * mapped MITRE ATT&CK techniques as `attack-pattern` objects linked with
+ * `indicates` relationships. Pattern string literals are escaped (\ and ').
+ */
+import { parseTimestamp } from "@/components/report/reportLanguage";
+import { normalizeRiskLevel } from "@/lib/format";
+import type { EnrichmentDTO } from "@/types/api";
+
+interface StixObject {
+  type: string;
+  id: string;
+  [key: string]: unknown;
+}
+
+export interface StixBundle {
+  type: "bundle";
+  id: string;
+  objects: StixObject[];
+}
+
+function uuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+
+const literal = (value: string) => `'${value.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`;
+
+/** STIX pattern for an IOC, or null when the type has no STIX mapping. */
+export function stixPattern(ioc: string, iocType: string): string | null {
+  const v = literal(ioc);
+  switch (iocType.toLowerCase()) {
+    case "ipv4": return `[ipv4-addr:value = ${v}]`;
+    case "ipv6": return `[ipv6-addr:value = ${v}]`;
+    case "domain": return `[domain-name:value = ${v}]`;
+    case "url": return `[url:value = ${v}]`;
+    case "email": return `[email-addr:value = ${v}]`;
+    case "md5": return `[file:hashes.MD5 = ${v}]`;
+    case "sha1": return `[file:hashes.'SHA-1' = ${v}]`;
+    case "sha256": return `[file:hashes.'SHA-256' = ${v}]`;
+    default: return null;
+  }
+}
+
+function indicatorTypes(level: string): string[] {
+  const l = normalizeRiskLevel(level);
+  if (l === "CRITICAL" || l === "HIGH") return ["malicious-activity"];
+  if (l === "MEDIUM") return ["anomalous-activity"];
+  return ["unknown"];
+}
+
+function isoOr(value: unknown, fallback: string): string {
+  // Naive server timestamps are UTC (see parseTimestamp).
+  const t = typeof value === "string" ? parseTimestamp(value) : null;
+  return t != null ? new Date(t).toISOString() : fallback;
+}
+
+export function toStixBundle(results: readonly EnrichmentDTO[], now: Date = new Date()): StixBundle {
+  const ts = now.toISOString();
+  const objects: StixObject[] = [];
+  const attackIds = new Map<string, string>();
+
+  for (const r of results) {
+    const pattern = stixPattern(r.ioc, r.ioc_type);
+    if (!pattern) continue;
+    const level = normalizeRiskLevel(r.risk.level);
+    const conf = r.risk.detection_confidence;
+    const indicator: StixObject = {
+      type: "indicator",
+      spec_version: "2.1",
+      id: `indicator--${uuid()}`,
+      created: ts,
+      modified: ts,
+      name: r.ioc,
+      description: (r.risk.reasons ?? []).join(" ") || `Risk: ${level} (${Math.round(r.risk.score)}/100)`,
+      pattern,
+      pattern_type: "stix",
+      valid_from: isoOr(r.meta?.timestamp, ts),
+      indicator_types: indicatorTypes(level),
+      labels: [`risk-${level.toLowerCase()}`, `score-${Math.round(r.risk.score)}`],
+      ...(typeof conf === "number" && Number.isFinite(conf) ? { confidence: Math.round(Math.min(1, Math.max(0, conf)) * 100) } : {}),
+    };
+    objects.push(indicator);
+
+    for (const t of r.mitre ?? []) {
+      if (!t.technique_id) continue;
+      let attackId = attackIds.get(t.technique_id);
+      if (!attackId) {
+        attackId = `attack-pattern--${uuid()}`;
+        attackIds.set(t.technique_id, attackId);
+        objects.push({
+          type: "attack-pattern",
+          spec_version: "2.1",
+          id: attackId,
+          created: ts,
+          modified: ts,
+          name: t.technique_name || t.technique_id,
+          external_references: [{ source_name: "mitre-attack", external_id: t.technique_id }],
+          ...(t.tactic ? { kill_chain_phases: [{ kill_chain_name: "mitre-attack", phase_name: t.tactic.toLowerCase().replace(/\s+/g, "-") }] } : {}),
+        });
+      }
+      objects.push({
+        type: "relationship",
+        spec_version: "2.1",
+        id: `relationship--${uuid()}`,
+        created: ts,
+        modified: ts,
+        relationship_type: "indicates",
+        source_ref: indicator.id,
+        target_ref: attackId,
+      });
+    }
+  }
+  return { type: "bundle", id: `bundle--${uuid()}`, objects };
+}

@@ -1,15 +1,110 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
+import { BatchDetailPanel } from "@/components/batch/BatchDetailPanel";
 import { BatchForm } from "@/components/batch/BatchForm";
 import { BatchResultsTable } from "@/components/batch/BatchResultsTable";
 import { BatchSummary } from "@/components/batch/BatchSummary";
 import { Card } from "@/components/common/Card";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
+import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys/ProviderKeyGate";
+import { useReportSession } from "@/components/report/useReportAudience";
 import { useEnrichBatch } from "@/hooks/useEnrichBatch";
+import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
+import { useAuth } from "@/auth/useAuth";
+import { logAnalyses } from "@/lib/analysisLog";
+import type { BatchRun } from "@/lib/analysisLog";
+import { describeError, enrichBatch, enrichSingle } from "@/lib/api";
+import type { BatchEnrichRequest, BatchEnrichResponse } from "@/types/api";
 
+/** A retry's results replace the retried IOCs' failures in the current view. */
+function mergeRetry(
+  prev: BatchEnrichResponse,
+  retried: readonly string[],
+  next: BatchEnrichResponse,
+): BatchEnrichResponse {
+  const again = new Set(retried);
+  const fresh = new Set(next.results.map((r) => r.ioc));
+  const results = [...prev.results.filter((r) => !fresh.has(r.ioc)), ...next.results];
+  const errors = [...prev.errors.filter((e) => !again.has(e.ioc)), ...next.errors];
+  return { results, errors, summary: { ...prev.summary, success: results.length, failed: errors.length } };
+}
+
+/**
+ * Önce kısa özet (sayılar + tablo), sonra kullanıcının seçtiği IOC'nin
+ * detaylı raporu. Detay seviyesini sunucu role göre belirler; arayüz yalnızca
+ * gelen görünümü gösterir.
+ */
 export function BatchAnalyzePage() {
   const { data, error, loading, run } = useEnrichBatch();
+  const { audience, accountRoleLabel, isAdmin } = useReportSession();
+  const keyStatus = useProviderKeyStatus();
+  const [selectedIoc, setSelectedIoc] = useState<string | null>(null);
+
+  // What is shown: the last batch, with any retried items merged in.
+  const [view, setView] = useState<BatchEnrichResponse | null>(null);
+  useEffect(() => setView(data), [data]);
+  const lastRequest = useRef<BatchEnrichRequest | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+
+  // Cache page tab log: every batch is one run; its retries join it.
+  const { user } = useAuth();
+  const owner = user?.username ?? "local";
+  const batchRun = useRef<BatchRun | null>(null);
+  const recorded = useRef<unknown>(null);
+  useEffect(() => {
+    if (!data || recorded.current === data) return;
+    recorded.current = data;
+    logAnalyses(owner, data.results, batchRun.current);
+  }, [data, owner]);
+
+  const submit = useCallback(
+    (payload: BatchEnrichRequest) => {
+      lastRequest.current = payload;
+      batchRun.current = { id: `run-${Date.now().toString(36)}`, at: Date.now() };
+      setRetryError(null);
+      void run(payload);
+    },
+    [run],
+  );
+
+  const retry = useCallback(
+    async (iocs: string[]) => {
+      if (!lastRequest.current || !keyStatus.canAnalyze) return;
+      setRetrying(true);
+      setRetryError(null);
+      try {
+        const next = await enrichBatch({ ...lastRequest.current, iocs });
+        logAnalyses(owner, next.results, batchRun.current);
+        setView((prev) => (prev ? mergeRetry(prev, iocs, next) : next));
+      } catch (err: unknown) {
+        setRetryError(describeError(err));
+      } finally {
+        setRetrying(false);
+      }
+    },
+    [keyStatus.canAnalyze, owner],
+  );
+
+  // A new batch result replaces the old one: close any open detail.
+  useEffect(() => {
+    setSelectedIoc(null);
+  }, [data]);
+
+  const selected = view?.results.find((r) => r.ioc === selectedIoc) ?? null;
+
+  // Saving re-runs the single enrichment with a report format; the private
+  // cache answers it, so no provider is queried again (one IOC unit is used).
+  const saveReport = useCallback(async (ioc: string): Promise<string | null> => {
+    try {
+      const dto = await enrichSingle({ ioc, save_report_format: "json", use_cache: true });
+      return dto.report_id ?? null;
+    } catch (err: unknown) {
+      throw new Error(describeError(err));
+    }
+  }, []);
 
   return (
     <div className="space-y-4">
@@ -28,17 +123,50 @@ export function BatchAnalyzePage() {
         </Link>
       </div>
 
+      <ProviderKeyGate status={keyStatus} />
+
       <Card title="Yeni Toplu Analiz">
-        <BatchForm onSubmit={run} submitting={loading} />
+        <BatchForm
+          onSubmit={submit}
+          submitting={loading}
+          blocked={!keyStatus.canAnalyze}
+          blockedReasonId={PROVIDER_KEY_GATE_ID}
+          keyState={keyStatus.state}
+        />
       </Card>
 
       {loading ? <LoadingState label="Toplu enrichment işlemi yapılıyor…" /> : null}
       {error ? <ErrorState message={error} /> : null}
 
-      {data ? (
+      {view ? (
         <>
-          <BatchSummary summary={data.summary} />
-          <BatchResultsTable results={data.results} errors={data.errors} />
+          <BatchSummary summary={view.summary} results={view.results} />
+          {view.results.length > 0 ? (
+            <p className="text-xs text-slate-500">
+              Detaylı raporu görmek için bir sonucun yanındaki “Detay” düğmesini kullanın.
+            </p>
+          ) : null}
+          {retryError ? <ErrorState message={retryError} /> : null}
+          <BatchResultsTable
+            results={view.results}
+            errors={view.errors}
+            onSelect={(r) => setSelectedIoc(r.ioc)}
+            selectedIoc={selectedIoc}
+            onRetry={keyStatus.canAnalyze ? (iocs) => void retry(iocs) : undefined}
+            retrying={retrying}
+            allowJson={audience === "analyst"}
+            summary={view.summary}
+          />
+          {selected ? (
+            <BatchDetailPanel
+              result={selected}
+              audience={audience}
+              isAdmin={isAdmin}
+              accountRoleLabel={accountRoleLabel}
+              onClose={() => setSelectedIoc(null)}
+              onSave={saveReport}
+            />
+          ) : null}
         </>
       ) : null}
     </div>

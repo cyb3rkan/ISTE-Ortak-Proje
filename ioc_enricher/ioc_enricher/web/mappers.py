@@ -105,6 +105,8 @@ _PROVIDER_SAFE_FIELDS: Dict[str, frozenset[str]] = {
         "malicious", "suspicious", "harmless", "undetected", "timeout",
         "reputation", "total_scans", "categories", "type", "country",
         "as_owner", "asn",
+        # Domain / file context for the analyst report.
+        "registrar", "file_type", "file_size", "md5", "sha1", "sha256",
         # Normalised counts (see virustotal provider) — needed so the UI
         # can mirror the VirusTotal web "X/Y engines flagged" verdict.
         "malicious_count", "suspicious_count", "total_engines",
@@ -121,24 +123,34 @@ _PROVIDER_SAFE_FIELDS: Dict[str, frozenset[str]] = {
         "isp", "domain", "last_reported_at",
         # Distinct report category ids (report comments stay out).
         "categories",
+        "is_tor", "country_name", "hostnames",
+        # Report records without their comment (see _RECORD_FIELDS).
+        "recent_reports",
     }),
     "Shodan": frozenset({
         "ports", "hostnames", "country_code", "country_name", "org",
         "isp", "asn", "os", "tags", "vulns_count", "last_update",
         # Domain lookups answer only with the resolved address.
         "resolved_ip",
+        "city", "domains",
+        # CVE ids (capped, see _LIST_LIMITS) and service records without
+        # their banner (see _RECORD_FIELDS).
+        "vulns", "services",
     }),
     "AlienVault OTX": frozenset({
         "pulse_count", "reputation", "tags", "country_code",
         "malware_families", "industries",
+        "country_name", "pulse_references",
     }),
     "OTX": frozenset({
         "pulse_count", "reputation", "tags", "country_code",
         "malware_families", "industries",
+        "country_name", "pulse_references",
     }),
     "GreyNoise": frozenset({
         "classification", "noise", "riot", "name", "tags",
         "first_seen", "last_seen",
+        "actor", "category", "tor", "vpn", "organization", "asn", "country_code",
     }),
     "ZeroBounce": frozenset({
         "status", "sub_status", "free_email", "catchall_domain", "mx_found",
@@ -157,6 +169,35 @@ _FIELD_SOURCES: Dict[str, Dict[str, str]] = {
 _COUNT_FIELDS: Dict[str, Dict[str, str]] = {
     "Shodan": {"vulns_count": "vulns"},
 }
+
+# Lists of records: only these keys of each record are kept. Provider free
+# text — AbuseIPDB report comments, Shodan service banners, pulse
+# descriptions — never leaves. Record values must be plain values or lists of
+# plain values; anything nested is dropped, so a tampered stored report
+# cannot carry text through a record either.
+_OTX_RECORDS: Dict[str, tuple[str, ...]] = {"pulse_references": ("name", "author")}
+_RECORD_FIELDS: Dict[str, Dict[str, tuple[str, ...]]] = {
+    "AbuseIPDB": {"recent_reports": ("reported_at", "categories", "reporter_country")},
+    "Shodan": {"services": ("port", "transport", "product", "version")},
+    "AlienVault OTX": _OTX_RECORDS,
+    "OTX": _OTX_RECORDS,
+}
+
+# Upper bound on the items of a list field. A capped list keeps only plain
+# values (record lists keep only records); a value that is not a list is
+# dropped.
+_OTX_LIMITS: Dict[str, int] = {
+    "pulse_references": 5, "tags": 15, "malware_families": 15, "industries": 15,
+}
+_LIST_LIMITS: Dict[str, Dict[str, int]] = {
+    "AbuseIPDB": {"recent_reports": 5},
+    "Shodan": {"services": 20, "vulns": 20},
+    "AlienVault OTX": _OTX_LIMITS,
+    "OTX": _OTX_LIMITS,
+}
+
+_PLAIN_TYPES = (str, int, float, bool, type(None))
+_DROP = object()
 
 
 # ---------------------------------------------------------------------------
@@ -478,11 +519,15 @@ def safe_provider_summary(provider_name: str, data: Dict[str, Any]) -> Dict[str,
         }
 
     sources = _FIELD_SOURCES.get(provider_name, {})
+    records = _RECORD_FIELDS.get(provider_name, {})
+    limits = _LIST_LIMITS.get(provider_name, {})
     out: Dict[str, Any] = {}
     for key in whitelist:
         source = key if key in data else sources.get(key)
         if source is not None and source in data:
-            out[key] = _redact_value(data[source])
+            value = _summary_value(data[source], records.get(key), limits.get(key))
+            if value is not _DROP:
+                out[key] = value
     for key, list_key in _COUNT_FIELDS.get(provider_name, {}).items():
         if key not in out and isinstance(data.get(list_key), list):
             out[key] = len(data[list_key])
@@ -513,6 +558,38 @@ def _scrub_secrets(text: str) -> str:
     for pattern in _SECRET_SHAPES:
         text = pattern.sub(_REDACTED, text)
     return text
+
+
+def _summary_value(
+    value: Any, record_keys: Optional[tuple[str, ...]], limit: Optional[int]
+) -> Any:
+    """
+    One allow-listed summary value, redacted; :data:`_DROP` when it must not
+    be sent (a list field that is not a list).
+    """
+    if record_keys is None and limit is None:
+        return _redact_value(value)
+    if not isinstance(value, list):
+        return _DROP
+    if record_keys is not None:
+        items = [_record(item, record_keys) for item in value if isinstance(item, dict)]
+    else:
+        items = [_redact_value(item) for item in value if isinstance(item, _PLAIN_TYPES)]
+    return items[:limit] if limit is not None else items
+
+
+def _record(item: Dict[str, Any], keys: tuple[str, ...]) -> Dict[str, Any]:
+    """The named keys of one record, each a plain value or a list of them."""
+    out: Dict[str, Any] = {}
+    for key in keys:
+        if key not in item:
+            continue
+        value = item[key]
+        if isinstance(value, _PLAIN_TYPES):
+            out[key] = _redact_value(value)
+        elif isinstance(value, list):
+            out[key] = [_redact_value(v) for v in value if isinstance(v, _PLAIN_TYPES)]
+    return out
 
 
 def _redact_value(value: Any) -> Any:

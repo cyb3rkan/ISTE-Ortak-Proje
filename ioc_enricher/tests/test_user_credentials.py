@@ -1,9 +1,9 @@
 """
 Per-request provider credentials (users' own API keys).
 
-* A user's key replaces the server key for that provider only; providers
-  the user has no key for fall back to the server key, providers with
-  neither stay off.
+* Strict own-key mode: with credentials only the user's keys are used;
+  providers the user has no key for are skipped (never the server key).
+  See also ``test_strict_own_keys.py``.
 * A result obtained with a user's key is cached in that user's namespace:
   another user (or the shared cache) never sees it, and it never serves a
   request with different credentials.
@@ -76,15 +76,15 @@ def test_without_credentials_server_keys_are_used(enricher):
     assert sorted(CALLS) == [("Shodan", "server-shodan"), ("VirusTotal", "server-vt")]
 
 
-def test_user_key_replaces_server_key_and_others_fall_back(enricher):
+def test_only_user_keys_are_used_without_server_fallback(enricher):
     enricher.enrich(
         "8.8.8.8", use_cache=False,
         credentials={"virustotal": "user-vt", "abuseipdb": "user-abuse"},
         cache_namespace="user-7",
     )
+    # Shodan has a server key but no user key: skipped (strict own-key mode).
     assert sorted(CALLS) == [
         ("AbuseIPDB", "user-abuse"),
-        ("Shodan", "server-shodan"),
         ("VirusTotal", "user-vt"),
     ]
 
@@ -108,6 +108,50 @@ def test_user_results_are_cached_per_user(enricher):
     assert ("VirusTotal", "other") in CALLS
 
 
+def test_per_request_own_key_aggregator_is_closed(enricher, monkeypatch):
+    # The one-request aggregator built for a user's own keys owns a worker
+    # pool; it must be shut down after use, not left to the GC.
+    closed = []
+
+    class _Tracking(enricher_mod.ProviderAggregator):
+        def close(self, wait: bool = False) -> None:
+            closed.append(self)
+            super().close(wait=wait)
+
+    monkeypatch.setattr(enricher_mod, "ProviderAggregator", _Tracking)
+    enricher.enrich(
+        "8.8.8.8", use_cache=False, credentials={"virustotal": "user-vt"},
+        cache_namespace="user-7",
+    )
+    assert len(closed) == 1 and closed[0] is not enricher._aggregator
+    # The shared aggregator keeps its pool.
+    enricher.enrich("8.8.8.8", use_cache=False)
+    assert len(closed) == 1
+
+
+def test_namespace_without_credentials_keeps_server_key_results_private(enricher):
+    # A per-principal namespace with server keys: one principal's lookups
+    # are never served to another (no "someone looked this up" oracle).
+    enricher.enrich("8.8.8.8", cache_namespace="principal-a")
+    CALLS.clear()
+
+    other = enricher.enrich("8.8.8.8", cache_namespace="principal-b")
+    assert other.from_cache is not True
+    assert ("VirusTotal", "server-vt") in CALLS
+    CALLS.clear()
+
+    again = enricher.enrich("8.8.8.8", cache_namespace="principal-a")
+    assert again.from_cache is True and CALLS == []
+
+
+def test_private_namespace_does_not_read_the_shared_cache(enricher):
+    enricher.enrich("8.8.8.8")  # shared entry (CLI / no namespace)
+    CALLS.clear()
+    private = enricher.enrich("8.8.8.8", cache_namespace="principal-a")
+    assert private.from_cache is not True
+    assert ("VirusTotal", "server-vt") in CALLS
+
+
 def test_shared_result_is_not_served_to_a_user_with_own_keys(enricher):
     enricher.enrich("8.8.8.8")
     CALLS.clear()
@@ -120,11 +164,12 @@ def test_credentials_require_a_namespace(enricher):
         enricher.enrich("8.8.8.8", credentials={"virustotal": "user-vt"})
 
 
-def test_unknown_provider_ids_are_ignored(enricher):
-    enricher.enrich(
-        "8.8.8.8", use_cache=False, credentials={"evilcorp": "x"}, cache_namespace="user-7"
-    )
-    assert sorted(CALLS) == [("Shodan", "server-shodan"), ("VirusTotal", "server-vt")]
+def test_unknown_provider_ids_are_ignored_and_never_fall_back(enricher):
+    with pytest.raises(enricher_mod.NoUsableProviderKeyError):
+        enricher.enrich(
+            "8.8.8.8", use_cache=False, credentials={"evilcorp": "x"}, cache_namespace="user-7"
+        )
+    assert CALLS == []
 
 
 # --- hardening from the security review ----------------------------------------

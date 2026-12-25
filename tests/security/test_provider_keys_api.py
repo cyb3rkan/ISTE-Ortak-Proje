@@ -7,8 +7,9 @@ enrichment (docs/tr/security/accounts-api-contract.md).
   responses carry status and (for long keys) the last 4 characters.
 * "verified" comes only from a real provider check (here an injected fake).
 * Without an encryption key the feature is off (503) — nothing is stored.
-* Enrichment for that user passes the decrypted keys and a per-user cache
-  namespace; other users and API-key callers get neither.
+* Enrichment for that user passes the decrypted *verified* keys and a
+  per-user cache namespace; API-key callers get neither (server keys). A
+  user without a verified key is refused (see test_provider_key_gate.py).
 """
 from __future__ import annotations
 
@@ -250,25 +251,54 @@ def test_enrichment_uses_the_users_keys_and_private_cache(env):
     client, app, fake = env
     headers = _user(client, app)
     client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    client.post(f"{_KEYS}/virustotal/check", headers=headers)  # FakeChecker: verified
     assert client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers).status_code == 200
     call = fake.enrich_contexts[-1]
     assert call["credentials"] == {"virustotal": _VT_KEY}
     assert call["cache_namespace"] and call["cache_namespace"].startswith("user-")
 
 
-def test_enrichment_without_own_keys_uses_shared_path(env):
+def _namespace_of(client, fake, headers, path="/api/v1/enrich", body=None) -> str:
+    first = len(fake.enrich_contexts)  # the route's own call (FakeService's
+    # batch then records one context per item)
+    assert client.post(path, json=body or {"ioc": "8.8.8.8"}, headers=headers).status_code == 200
+    call = fake.enrich_contexts[first]
+    assert call["credentials"] is None  # server keys only
+    namespace = call["cache_namespace"]
+    # Private, and never the own-key namespace (own-key results stay apart).
+    assert namespace and not namespace.startswith("user-")
+    return namespace
+
+
+def test_server_key_callers_use_a_private_cache_namespace(env):
+    # Server-key results (API-key clients) are cached per principal, so no
+    # caller can learn (from from_cache, the timestamp or the response time)
+    # that another one looked an IOC up. Signed-in users never use the
+    # server keys (strict own-key mode).
     client, app, fake = env
-    headers = _user(client, app)
-    client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers)
-    assert fake.enrich_contexts[-1] == {"credentials": None, "cache_namespace": None}
-    client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers={"X-API-Key": _API_KEY})
-    assert fake.enrich_contexts[-1] == {"credentials": None, "cache_namespace": None}
+    api_key = {"X-API-Key": _API_KEY}
+
+    ns_key = _namespace_of(client, fake, api_key)
+    assert _namespace_of(client, fake, api_key) == ns_key  # stable per client
+    assert ns_key.startswith("principal-")
+    # The batch route uses the same namespace as the single route.
+    assert _namespace_of(
+        client, fake, api_key, "/api/v1/enrich/batch", {"iocs": ["8.8.8.8"]}
+    ) == ns_key
+    # A user's own-key namespace never equals it.
+    headers = _user(client, app, "ayse")
+    client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    client.post(f"{_KEYS}/virustotal/check", headers=headers)
+    assert client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers).status_code == 200
+    ns_user = fake.enrich_contexts[-1]["cache_namespace"]
+    assert ns_user != ns_key and "ayse" not in ns_user
 
 
 def test_batch_enrichment_uses_the_users_keys(env):
     client, app, fake = env
     headers = _user(client, app)
     client.post(f"{_KEYS}/abuseipdb", json={"api_key": _VT_KEY}, headers=headers)
+    client.post(f"{_KEYS}/abuseipdb/check", headers=headers)  # FakeChecker: verified
     resp = client.post("/api/v1/enrich/batch", json={"iocs": ["8.8.8.8"]}, headers=headers)
     assert resp.status_code == 200
     assert {"abuseipdb": _VT_KEY} in [c["credentials"] for c in fake.enrich_contexts]
@@ -296,16 +326,53 @@ def test_service_passes_user_keys_to_every_batch_item():
     ]
 
 
+def test_service_passes_a_namespace_without_credentials():
+    from ioc_enricher.web.schemas import EnrichRequest
+    from ioc_enricher.web.service import EnrichmentService
+
+    seen = []
+
+    class FakeEnricher:
+        def enrich(self, ioc, save_report=None, use_cache=True, credentials=None, cache_namespace=None):
+            seen.append((credentials, cache_namespace))
+            raise ValueError("stop here")
+
+    service = EnrichmentService(enricher=FakeEnricher())
+    with pytest.raises(Exception):
+        service.enrich_single(EnrichRequest(ioc="8.8.8.8"), cache_namespace="principal-x")
+    assert seen == [(None, "principal-x")]
+
+
+def test_service_keeps_the_original_call_without_a_namespace():
+    # Enrichers that predate namespaces (and the CLI path) are still called
+    # with the original signature.
+    from ioc_enricher.web.schemas import EnrichRequest
+    from ioc_enricher.web.service import EnrichmentService
+
+    class LegacyEnricher:
+        def enrich(self, ioc, save_report=None, use_cache=True):
+            raise ValueError("stop here")
+
+    service = EnrichmentService(enricher=LegacyEnricher())
+    with pytest.raises(Exception) as exc_info:
+        service.enrich_single(EnrichRequest(ioc="8.8.8.8"))
+    assert "unexpected keyword" not in str(exc_info.value)
+
+
 def test_undecryptable_key_is_skipped_not_leaked(tmp_path, admin_hash):
     client, app, fake = _build(tmp_path, admin_hash)
     headers = _user(client, app)
     client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
+    client.post(f"{_KEYS}/virustotal/check", headers=headers)  # FakeChecker: verified
     # Encryption key rotated: the stored ciphertext no longer opens.
     from ioc_enricher.web.api.security.provider_key_vault import ProviderKeyVault
     import base64
     app.state.provider_key_vault = ProviderKeyVault(base64.urlsafe_b64decode(generate_key()))
-    assert client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers).status_code == 200
-    assert fake.enrich_contexts[-1] == {"credentials": None, "cache_namespace": None}
+    resp = client.post("/api/v1/enrich", json={"ioc": "8.8.8.8"}, headers=headers)
+    # No usable key left: refused, never the server keys, nothing leaked.
+    assert resp.status_code == 403 and _err(resp) == "provider-key-required"
+    assert _VT_KEY not in resp.text
+    assert fake.enrich_contexts == []
 
 
 # --- the real checker's mapping (no network: provider class replaced) -----------------

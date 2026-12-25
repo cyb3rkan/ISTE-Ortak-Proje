@@ -377,7 +377,8 @@ def test_v2_database_gains_provider_keys_without_data_loss(tmp_path):
     assert user is not None and store.list_provider_keys(user.id) == []
     conn = sqlite3.connect(path)
     try:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 7
+        # v8: provider-key fingerprints (one account per key).
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 8
         assert conn.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'username_reservations'"
         ).fetchone()

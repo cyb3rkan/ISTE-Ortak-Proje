@@ -39,10 +39,10 @@ _IP = "203.0.113.7"          # RFC 5737 documentation address
 
 
 class _NoWait:
-    def wait(self, provider: str, max_wait=None) -> bool:
+    def wait(self, provider: str, max_wait=None, *, credential=None) -> bool:
         return True
 
-    def backoff(self, provider: str, delay=None) -> float:
+    def backoff(self, provider: str, delay=None, *, credential=None) -> float:
         return 60.0
 
 

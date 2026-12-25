@@ -115,4 +115,22 @@ describe("AIAnalysisPanel", () => {
     await userEvent.click(toggle);
     expect(screen.getByText("gpt-4o-mini")).toBeInTheDocument();
   });
+  it("hides SOC recommendations from everyday users but keeps the explanation", () => {
+    render(
+      <AIAnalysisPanel
+        audience="everyday"
+        analysis={makeAnalysis({
+          prioritized_recommendations: [
+            { action: "Isolate host", priority: "critical", rationale: "C2" },
+          ],
+          why_malicious: ["Known C2 infrastructure"],
+        })}
+      />,
+    );
+    expect(screen.getByText("Likely malicious indicator.")).toBeInTheDocument();
+    expect(screen.getByText("Known C2 infrastructure")).toBeInTheDocument();
+    expect(screen.queryByText("Block at the perimeter firewall")).not.toBeInTheDocument();
+    expect(screen.queryByText("Isolate host")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Önceliklendirilmiş öneriler/)).not.toBeInTheDocument();
+  });
 });

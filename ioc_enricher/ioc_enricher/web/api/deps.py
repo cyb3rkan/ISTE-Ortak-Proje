@@ -32,6 +32,7 @@ def _default_service() -> EnrichmentService:
         enricher=_default_enricher(),
         report_store=_default_report_store(),
         batch_deadline_seconds=_default_settings().batch_deadline_seconds,
+        batch_concurrency=_default_settings().batch_concurrency,
     )
 
 

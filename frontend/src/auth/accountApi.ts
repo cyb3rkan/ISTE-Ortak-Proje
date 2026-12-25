@@ -100,7 +100,8 @@ function readRetryAfter(response: Response, body: Record<string, unknown> | null
   return null;
 }
 
-function readFieldErrors(body: Record<string, unknown> | null): FieldError[] {
+/** RFC 7807 `errors` listesinden (FastAPI 422) alan bazlı hataları okur. */
+export function readFieldErrors(body: Record<string, unknown> | null): FieldError[] {
   const raw = body?.errors;
   if (!Array.isArray(raw)) return [];
   const result: FieldError[] = [];

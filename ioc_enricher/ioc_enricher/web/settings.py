@@ -36,6 +36,8 @@ Ortam değişkenleri (tümü opsiyoneldir):
 - ``IOC_WEB_CLEAR_CACHE_PER_MIN``    — varsayılan 1.
 - ``IOC_WEB_MAX_BODY_BYTES``         — varsayılan 262144 (256 KiB).
 - ``IOC_WEB_LOGIN_RATE_LIMIT_PER_MIN``   — varsayılan 10 (``POST /auth/login``, istemci başına).
+- ``IOC_WEB_LOGIN_ACCOUNT_RATE_LIMIT``   — varsayılan 20 (``POST /auth/login``, hesap başına
+  15 dakikada, istemciden bağımsız; 0 = kapalı).
 - ``IOC_WEB_REFRESH_RATE_LIMIT_PER_MIN`` — varsayılan 30 (``POST /auth/refresh``, istemci başına).
 - ``IOC_WEB_TRUST_PROXY_HEADERS``    — varsayılan false. True ise,
   ``X-Forwarded-For`` per-IP rate-limit anahtarları için dikkate alınır —
@@ -48,6 +50,8 @@ Ortam değişkenleri (tümü opsiyoneldir):
   bir anahtar kullanır (yalnızca süreç içinde ilişkilendirme).
 - ``IOC_WEB_BATCH_DEADLINE_SECONDS`` — varsayılan 120. Bir batch isteğinin toplam
   süre bütçesi; aşıldığında kalan IOC'ler ``deadline_exceeded`` hatası ile döner.
+- ``IOC_WEB_BATCH_CONCURRENCY``      — varsayılan 3. Bir batch içinde aynı anda
+  işlenen IOC sayısı (1 = sırayla).
 
 Auth (Phase 2.5):
 
@@ -248,6 +252,8 @@ class WebSettings:
     clear_cache_per_minute: int = 1
 
     login_rate_limit_per_minute: int = 10
+    # Login attempts per account per 15 minutes, from any client. 0 = off.
+    login_account_rate_limit: int = 20
     refresh_rate_limit_per_minute: int = 30
 
     max_request_body_bytes: int = 256 * 1024
@@ -258,6 +264,8 @@ class WebSettings:
     access_log_ip_key: Optional[str] = field(default=None, repr=False)
 
     batch_deadline_seconds: float = 120.0
+    # IOCs of one batch enriched at once (1 = one after another).
+    batch_concurrency: int = 3
 
     # ----- Phase 2.5: API key auth ---------------------------------------
     auth_enabled: bool = False
@@ -348,6 +356,7 @@ def load_settings() -> WebSettings:
         daily_ioc_quota=_env_int("IOC_WEB_DAILY_IOC_QUOTA", 500),
         clear_cache_per_minute=_env_int("IOC_WEB_CLEAR_CACHE_PER_MIN", 1),
         login_rate_limit_per_minute=_env_int("IOC_WEB_LOGIN_RATE_LIMIT_PER_MIN", 10),
+        login_account_rate_limit=_env_int("IOC_WEB_LOGIN_ACCOUNT_RATE_LIMIT", 20),
         refresh_rate_limit_per_minute=_env_int(
             "IOC_WEB_REFRESH_RATE_LIMIT_PER_MIN", 30
         ),
@@ -358,6 +367,7 @@ def load_settings() -> WebSettings:
         batch_deadline_seconds=float(
             _env_int("IOC_WEB_BATCH_DEADLINE_SECONDS", 120)
         ),
+        batch_concurrency=_env_int("IOC_WEB_BATCH_CONCURRENCY", 3),
         auth_enabled=_env_bool("IOC_WEB_AUTH_ENABLED", False),
         api_key_header_name=os.getenv("IOC_WEB_API_KEY_HEADER_NAME", "X-API-Key")
         or "X-API-Key",

@@ -29,6 +29,7 @@ import {
   confirmEmailChange,
   deleteOwnAccount,
   requestEmailChange,
+  requestSocRole,
   revokeAllSessions,
 } from "@/auth/meApi";
 import { roleLabel } from "@/auth/roleLabels";
@@ -189,6 +190,49 @@ function EmailSection({ email }: { email: string }) {
   );
 }
 
+/**
+ * An everyday user asks for the SOC role. Nothing is granted here: the
+ * request waits for an administrator (admin panel → "Bekleyen SOC talebi").
+ */
+function RoleRequestSection({ pending }: { pending: boolean }) {
+  const [requested, setRequested] = useState(pending);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function send() {
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await requestSocRole();
+      setRequested(result.requested_role === "analyst");
+    } catch (err) {
+      setError(describeError(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Section title="SOC Ekip Üyesi rolü" testId="account-role-request">
+      <p className="text-xs text-slate-400">
+        SOC Ekip Üyeleri teknik SOC raporlarını görür. Bu rol yönetici onayıyla verilir; talebiniz
+        onaylanana kadar mevcut rolünüzle devam edersiniz.
+      </p>
+      {error ? <FormAlert tone="error">{error}</FormAlert> : null}
+      {requested ? (
+        <p data-testid="role-request-pending" role="status" className="text-xs text-risk-medium">
+          SOC Ekip Üyesi talebiniz bir yöneticinin onayını bekliyor.
+        </p>
+      ) : (
+        <button type="button" disabled={busy} onClick={() => void send()} data-testid="role-request-submit"
+          className="min-h-9 rounded-md border border-surface-border px-3 text-xs text-slate-200 disabled:opacity-50">
+          SOC Ekip Üyesi rolü talep et
+        </button>
+      )}
+    </Section>
+  );
+}
+
 function SessionsSection({ onSignedOut }: { onSignedOut: () => Promise<void> }) {
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -328,6 +372,7 @@ export function AccountSettingsPage() {
       {header}
       <PasswordSection username={user.username} email={user.email} />
       <EmailSection email={user.email} />
+      {user.role === "user" ? <RoleRequestSection pending={user.role_request === "analyst"} /> : null}
       <SessionsSection onSignedOut={signOutAndLeave} />
       {user.role === "admin" ? (
         <FormAlert tone="info" testId="account-delete-admin-note">

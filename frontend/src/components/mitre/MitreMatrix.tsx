@@ -152,7 +152,7 @@ export function MitreMatrix({
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {[...groups.entries()].map(([tactic, list]) => (
           <div key={tactic}>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-accent">
+            <h3 lang="en" className="mb-2 text-xs font-semibold uppercase tracking-wide text-accent">
               {tactic}
             </h3>
 

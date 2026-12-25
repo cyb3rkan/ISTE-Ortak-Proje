@@ -35,7 +35,10 @@ per minute, burst 10.
 
 The web API returns `ports`, `hostnames`, country, `org` (from
 `organization`), `isp`, `asn`, `os`, `tags`, `vulns_count`, `last_update`
-and, for domains, `resolved_ip` — never service banners (raw internet text).
+and, for domains, `resolved_ip`; the analyst and admin views also get `city`,
+`domains`, `vulns` (CVE ids, at most 20; `vulns_count` stays the full count)
+and `services` cut down to `port`, `transport`, `product` and `version` (at
+most 20) — never service banners (raw internet text).
 A domain lookup returns only `resolved_ip` (no invented organisation or CVE
 count). The AI layer receives country, ASN, OS, ports, tags, CVE ids and
 `last_update` as facts, and `organization`/`isp` as quoted text.

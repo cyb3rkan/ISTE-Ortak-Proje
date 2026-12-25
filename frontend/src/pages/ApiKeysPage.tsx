@@ -3,17 +3,20 @@
  *
  *  - Her rol (Normal Kullanıcı, SOC Ekip Üyesi, Yönetici) kendi key'lerini
  *    yönetir; backend yalnızca oturumdaki hesabın key'lerini döndürür.
- *  - Key girilmeyen provider için analizde sunucu key'i kullanılır (varsa).
- *    Kendi key'iyle yapılan analizler kullanıcıya özel cache'te tutulur.
- *  - SECURITY: Ham key yalnızca bu kartın input state'inde, kaydedilene kadar
- *    yaşar; kayıttan sonra temizlenir. Backend key'i geri döndürmez; ekranda
- *    yalnızca durum ve (uzun key'lerde) son 4 karakter görünür. "Doğrulandı"
- *    yalnızca provider'a yapılan gerçek bir kontrolün sonucudur.
+ *  - Sıkı mod: analizler yalnızca kullanıcının doğrulanmış key'leriyle yapılır;
+ *    key'i olmayan veya doğrulanmamış provider atlanır, sunucu key'i yedek
+ *    değildir. Analizler kullanıcıya özel cache'te tutulur.
+ *  - SECURITY: Ham key yalnızca seçili provider'ın input state'inde, kaydedilene
+ *    kadar yaşar; kayıttan sonra (ve başka provider seçilince) atılır. Backend
+ *    key'i geri döndürmez; ekranda yalnızca durum ve (uzun key'lerde) son 4
+ *    karakter görünür. "Doğrulandı" yalnızca provider'a yapılan gerçek bir
+ *    kontrolün sonucudur.
+ *  - Düzen (varyant 1): solda özet + durum gruplu liste, sağda seçili provider.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import {
   checkProviderKey,
@@ -27,9 +30,11 @@ import { useAuth } from "@/auth/useAuth";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
+import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { describeError } from "@/lib/api";
 import { config } from "@/lib/config";
 import { findProvider } from "@/lib/providerCatalog";
+import { PROVIDER_WEIGHTS } from "@/lib/providerWeights";
 
 type Tone = "ok" | "warn" | "error" | "neutral";
 
@@ -70,10 +75,121 @@ const TONE_CLASSES: Readonly<Record<Tone, string>> = {
   neutral: "bg-slate-500/15 text-slate-300 border-slate-500/40",
 };
 
+type Group = "attention" | "active" | "addable";
+
+const GROUPS: ReadonlyArray<{ id: Group; title: string; color: string }> = [
+  { id: "attention", title: "İlgi bekliyor", color: "text-yellow-300" },
+  { id: "active", title: "Aktif", color: "text-green-300" },
+  { id: "addable", title: "Eklenebilir — kapsamını artır", color: "text-slate-300" },
+];
+
+function groupOf(status: ProviderKeyStatus): Group {
+  if (status === "verified") return "active";
+  if (status === "not_configured") return "addable";
+  return "attention";
+}
+
+function weightOf(provider: string): number {
+  const info = findProvider(provider);
+  return info ? PROVIDER_WEIGHTS[info.id] : 0;
+}
+
+/** First provider that needs attention, else the first addable one, else the first. */
+function defaultSelection(keys: readonly ProviderKey[]): string | null {
+  return (
+    keys.find((k) => groupOf(k.status) === "attention")?.provider ??
+    keys.find((k) => groupOf(k.status) === "addable")?.provider ??
+    keys[0]?.provider ??
+    null
+  );
+}
+
 function formatDate(iso: string | null): string | null {
   if (!iso) return null;
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? null : date.toLocaleString("tr-TR");
+}
+
+interface KeyNavProps {
+  keys: readonly ProviderKey[];
+  selected: string | null;
+  onSelect: (provider: string) => void;
+}
+
+/** Left panel: summary and the providers grouped by what they need. */
+function KeyNav({ keys, selected, onSelect }: KeyNavProps) {
+  const verified = keys.filter((k) => k.status === "verified");
+  const attention = keys.filter((k) => groupOf(k.status) === "attention").length;
+  const weight = verified.reduce((sum, k) => sum + weightOf(k.provider), 0);
+
+  return (
+    <nav aria-label="Provider key'leri" className="glass self-start p-2">
+      <div data-testid="api-keys-summary" className="px-3 pb-2 pt-3">
+        <p className="text-2xl font-bold text-slate-50">
+          {verified.length}
+          <span className="text-sm font-medium text-slate-400"> / {keys.length} key doğrulandı</span>
+        </p>
+        <div className="my-2 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden="true">
+          <div className="h-full rounded-full bg-[linear-gradient(90deg,#818cf8,#22d3ee)]" style={{ width: `${weight}%` }} />
+        </div>
+        <p className="text-xs text-slate-400">
+          Skorun en fazla <b className="text-slate-100">{weight}/100</b> puanı
+          {attention > 0 ? (
+            <>
+              {" · "}
+              <b className="text-yellow-300">{attention} key ilgi bekliyor</b>
+            </>
+          ) : null}
+        </p>
+      </div>
+
+      {GROUPS.map((group) => {
+        const items = keys.filter((k) => groupOf(k.status) === group.id);
+        if (items.length === 0) return null;
+        return (
+          <div key={group.id} data-testid="api-keys-group" className="mt-2">
+            <h2 className={`px-3 pb-1 pt-2 text-[10.5px] font-bold uppercase tracking-wider ${group.color}`}>
+              {group.title} · {items.length}
+            </h2>
+            <ul className="space-y-0.5">
+              {items.map((item) => {
+                const active = item.provider === selected;
+                const badge = STATUS_BADGE[item.status];
+                const info = findProvider(item.provider);
+                return (
+                  <li key={item.provider}>
+                    <button
+                      type="button"
+                      aria-pressed={active}
+                      aria-controls={`provider-${item.provider}`}
+                      aria-label={`${item.name} — ${badge.label}`}
+                      onClick={() => onSelect(item.provider)}
+                      className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
+                        active
+                          ? "bg-[linear-gradient(90deg,rgb(99_102_241/0.22),transparent)] shadow-[inset_2px_0_0_#818cf8]"
+                          : "hover:bg-white/[0.04]"
+                      }`}
+                    >
+                      <ProviderLogo id={info?.id ?? null} name={item.name} size={30} />
+                      <span className="min-w-0 flex-1">
+                        <span lang="en" className="block truncate text-slate-100">{item.name}</span>
+                        <span className="block font-mono text-[11px] text-slate-400">
+                          {item.last4 ? `••••${item.last4}` : `+${weightOf(item.provider)} puan`}
+                        </span>
+                      </span>
+                      <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${TONE_CLASSES[badge.tone]}`}>
+                        {badge.label}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+    </nav>
+  );
 }
 
 interface KeyCardProps {
@@ -82,8 +198,11 @@ interface KeyCardProps {
   onChange: (updated: ProviderKey, message: string) => void;
 }
 
+/** Right panel: the selected provider (key form, status, what it checks). */
 function KeyCard({ item, canStore, onChange }: KeyCardProps) {
   const info = findProvider(item.provider);
+  const titleId = useId();
+  const formatId = useId();
   const [value, setValue] = useState("");
   const [busy, setBusy] = useState(false);
   // Two-step delete: "Sil" arms a confirmation; Esc / Vazgeç disarm it.
@@ -114,6 +233,7 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
   const badge = STATUS_BADGE[item.status];
   const hasKey = item.status !== "not_configured";
   const inputId = `provider-key-${item.provider}`;
+  const formatProblem = value ? validateProviderKeyInput(value) : null;
 
   async function run(
     action: () => Promise<ProviderKey>,
@@ -139,34 +259,72 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
       return;
     }
     const key = value;
-    await run(async () => {
-      const saved = await saveProviderKey(item.provider, key);
+    setBusy(true);
+    setError(null);
+    let saved: ProviderKey;
+    try {
+      saved = await saveProviderKey(item.provider, key);
       setValue(""); // ham key kayıttan sonra bellekte tutulmaz
-      return saved;
-    }, `${item.name}: API key kaydedildi.`);
+    } catch (err) {
+      setError(describeError(err));
+      setBusy(false);
+      return;
+    }
+    // Only verified keys are used for analysis (strict own-key mode), so a
+    // saved key is checked at once — the raw key is not sent again: the
+    // server checks the stored copy.
+    try {
+      const checked = await checkProviderKey(item.provider);
+      onChange(
+        checked,
+        checked.status === "verified"
+          ? `${item.name}: API key kaydedildi ve doğrulandı.`
+          : `${item.name}: API key kaydedildi; doğrulama sonucu — ${STATUS_BADGE[checked.status].label}.`,
+      );
+    } catch (err) {
+      onChange(saved, `${item.name}: API key kaydedildi.`);
+      setError(`Key kaydedildi ama doğrulanamadı: ${describeError(err)} "Doğrula" ile yeniden deneyin.`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   const updated = formatDate(item.updated_at);
   const checked = formatDate(item.checked_at);
+  const steps = [
+    { label: "1 · Key'i al", state: "done" },
+    { label: "2 · Yapıştır", state: value ? "done" : "now" },
+    { label: "3 · Kaydet ve doğrula", state: value && !formatProblem ? "now" : "todo" },
+  ] as const;
 
   return (
-    <li
-      className="rounded-lg border border-surface-border bg-surface-raised p-4"
+    <section
+      // Target of "/settings/api-keys#provider-<id>" links (Provider'lar page).
+      id={`provider-${item.provider}`}
+      tabIndex={-1}
+      aria-labelledby={titleId}
+      className="glass scroll-mt-4 p-5 outline-none focus:shadow-[0_0_0_4px_rgb(99_102_241/0.22)]"
       data-testid={`provider-key-${item.provider}`}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="font-medium text-slate-100">{item.name}</h2>
+      <div className="flex flex-wrap items-start gap-4">
+        <ProviderLogo id={info?.id ?? null} name={item.name} size={54} />
+        <div className="min-w-0 flex-1">
+          <h2 id={titleId} lang="en" className="text-xl font-semibold text-slate-50">{item.name}</h2>
           {PROVIDER_DESCRIPTIONS[item.provider] ? (
-            <p className="text-xs text-slate-400">{PROVIDER_DESCRIPTIONS[item.provider]}</p>
+            <p className="text-sm text-slate-400">{PROVIDER_DESCRIPTIONS[item.provider]}</p>
           ) : null}
-          {info ? <p className="text-xs text-slate-500">IOC type: {info.iocTypes}</p> : null}
+          {info ? (
+            <p className="mt-0.5 text-xs text-slate-400">
+              IOC type: {info.iocTypes} · skora en fazla{" "}
+              <b className="text-slate-100">+{PROVIDER_WEIGHTS[info.id]} puan</b>
+            </p>
+          ) : null}
           {info ? (
             <p className="mt-1 flex flex-wrap gap-x-3 text-xs" data-testid="provider-key-links">
-              <Link to={`/settings/api-keys/guides/${info.id}`} className="text-accent hover:underline">
+              <Link to={`/settings/api-keys/guides/${info.id}`} className="text-indigo-300 hover:underline">
                 Key nasıl alınır?
               </Link>
-              <a href={info.docsUrl} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">
+              <a href={info.docsUrl} target="_blank" rel="noopener noreferrer" className="text-indigo-300 hover:underline">
                 API dokümantasyonu<span className="sr-only"> (yeni sekmede açılır)</span>
               </a>
             </p>
@@ -174,123 +332,183 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
         </div>
         <span
           data-testid="provider-key-status"
-          className={`rounded-md border px-2 py-0.5 text-xs font-medium ${TONE_CLASSES[badge.tone]}`}
+          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${TONE_CLASSES[badge.tone]}`}
         >
           {badge.label}
         </span>
       </div>
 
-      {hasKey ? (
-        <p className="mt-2 text-xs text-slate-400">
-          Kayıtlı key: <span className="font-mono text-slate-200">{item.last4 ? `••••${item.last4}` : "••••"}</span>
-          {updated ? ` · güncellendi: ${updated}` : ""}
-          {checked ? ` · son doğrulama: ${checked}` : ""}
-        </p>
-      ) : null}
-      {STATUS_HELP[item.status] ? (
-        <p className="mt-1 text-xs text-slate-400">{STATUS_HELP[item.status]}</p>
-      ) : null}
-      <p className="mt-1 text-xs text-slate-500" data-testid="server-key-note">
-        {hasKey
-          ? "Analizlerinizde bu provider için kendi key'iniz kullanılır."
-          : item.server_key_configured
-            ? "Key eklemezseniz bu provider için sunucunun key'i kullanılır."
-            : "Sunucuda bu provider için key yok; key eklemezseniz bu provider analizde kullanılmaz."}
-      </p>
+      <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(0,1fr)_240px]">
+        <div className="min-w-0">
+          {!hasKey ? (
+            <ol className="mb-3 flex flex-wrap gap-1.5" aria-label="Key ekleme adımları">
+              {steps.map((step) => (
+                <li
+                  key={step.label}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11.5px] ${
+                    step.state === "done"
+                      ? "border-green-400/35 text-green-300"
+                      : step.state === "now"
+                        ? "border-indigo-400/50 bg-indigo-500/[0.12] text-indigo-100"
+                        : "border-slate-400/25 text-slate-400"
+                  }`}
+                >
+                  {step.label}
+                </li>
+              ))}
+            </ol>
+          ) : null}
 
-      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={handleSave} noValidate>
-        <label htmlFor={inputId} className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-slate-400">
-          {hasKey ? "Yeni API key (değiştirmek için)" : "API key"}
-          <input
-            id={inputId}
-            type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            autoComplete="off"
-            spellCheck={false}
-            maxLength={256}
-            disabled={busy || !canStore}
-            className="min-h-9 rounded-md border border-surface-border bg-surface px-2 font-mono text-sm text-slate-200 disabled:opacity-50"
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={busy || !canStore || value.length === 0}
-          className="min-h-9 rounded-md bg-accent px-3 text-xs font-medium text-white disabled:opacity-50"
-        >
-          Kaydet
-        </button>
-        {hasKey ? (
-          <>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                void run(
-                  () => checkProviderKey(item.provider),
-                  (r) => `${item.name}: doğrulama sonucu — ${STATUS_BADGE[r.status].label}.`,
-                )
-              }
-              className="min-h-9 rounded-md border border-surface-border px-3 text-xs text-slate-200 disabled:opacity-50"
+          {hasKey ? (
+            <p className="text-xs text-slate-400">
+              Kayıtlı key: <span className="font-mono text-slate-200">{item.last4 ? `••••${item.last4}` : "••••"}</span>
+              {updated ? ` · güncellendi: ${updated}` : ""}
+              {checked ? ` · son doğrulama: ${checked}` : ""}
+            </p>
+          ) : null}
+          {STATUS_HELP[item.status] ? (
+            <p
+              data-testid="key-issue"
+              className="mt-2 rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100"
             >
-              Doğrula
+              {STATUS_HELP[item.status]}
+            </p>
+          ) : null}
+          <p className="mt-2 text-xs text-slate-400" data-testid="server-key-note">
+            {item.status === "verified"
+              ? "Analizlerinizde bu provider için kendi key'iniz kullanılır."
+              : hasKey
+                ? "Bu key doğrulanana kadar analizde kullanılmaz."
+                : "Key eklemezseniz bu provider analizlerinizde kullanılmaz."}
+          </p>
+
+          <form className="mt-4 flex flex-wrap items-end gap-2" onSubmit={handleSave} noValidate>
+            <label htmlFor={inputId} className="flex min-w-0 flex-1 basis-64 flex-col gap-1 text-xs text-slate-400">
+              {hasKey ? "Yeni API key (değiştirmek için)" : "API key"}
+              <input
+                id={inputId}
+                type="password"
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={256}
+                disabled={busy || !canStore}
+                aria-describedby={value ? formatId : undefined}
+                className="min-h-10 rounded-xl border border-surface-border bg-surface px-3 font-mono text-sm text-slate-200 outline-hidden focus:border-indigo-400/60 disabled:opacity-50"
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={busy || !canStore || value.length === 0}
+              className="min-h-10 rounded-xl px-4 text-xs font-semibold disabled:opacity-50 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110 transition"
+            >
+              Kaydet ve doğrula
             </button>
-            {confirmingDelete ? (
-              <div
-                role="group"
-                aria-label={`${item.name} key silme onayı`}
-                data-testid="provider-key-delete-confirm"
-                className="flex w-full flex-wrap items-center gap-2 rounded-md border border-risk-critical/40 bg-risk-critical/5 px-3 py-2"
-              >
-                <p className="text-xs text-slate-200">
-                  {item.name} key'i silinsin mi? Analizlerde sunucunun key'i kullanılır (varsa).
-                </p>
-                <div className="ml-auto flex gap-2">
+            {hasKey ? (
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(
+                      () => checkProviderKey(item.provider),
+                      (r) => `${item.name}: doğrulama sonucu — ${STATUS_BADGE[r.status].label}.`,
+                    )
+                  }
+                  className="min-h-10 rounded-xl border border-surface-border px-3 text-xs text-slate-200 disabled:opacity-50"
+                >
+                  Doğrula
+                </button>
+                {confirmingDelete ? (
+                  <div
+                    role="group"
+                    aria-label={`${item.name} key silme onayı`}
+                    data-testid="provider-key-delete-confirm"
+                    className="flex w-full flex-wrap items-center gap-2 rounded-xl border border-risk-critical/40 bg-risk-critical/5 px-3 py-2"
+                  >
+                    <p className="text-xs text-slate-200">
+                      {item.name} key'i silinsin mi? Bu provider artık analizlerinizde kullanılmaz.
+                    </p>
+                    <div className="ml-auto flex gap-2">
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setConfirmingDelete(false);
+                          void run(() => deleteProviderKey(item.provider), `${item.name}: key silindi.`);
+                        }}
+                        className="min-h-9 rounded-md bg-risk-critical/80 px-3 text-xs font-medium text-white disabled:opacity-50"
+                      >
+                        Evet, key'i sil
+                      </button>
+                      <button
+                        ref={cancelDeleteRef}
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          restoreDeleteFocus.current = true;
+                          setConfirmingDelete(false);
+                        }}
+                        className="min-h-9 rounded-md border border-surface-border px-3 text-xs text-slate-200"
+                      >
+                        Vazgeç
+                      </button>
+                    </div>
+                  </div>
+                ) : (
                   <button
+                    ref={deleteRef}
                     type="button"
                     disabled={busy}
-                    onClick={() => {
-                      setConfirmingDelete(false);
-                      void run(() => deleteProviderKey(item.provider), `${item.name}: key silindi.`);
-                    }}
-                    className="min-h-9 rounded-md bg-risk-critical/80 px-3 text-xs font-medium text-white disabled:opacity-50"
+                    onClick={() => setConfirmingDelete(true)}
+                    className="min-h-10 rounded-xl border border-risk-critical/40 px-3 text-xs text-risk-critical disabled:opacity-50"
                   >
-                    Evet, key'i sil
+                    Sil
                   </button>
-                  <button
-                    ref={cancelDeleteRef}
-                    type="button"
-                    disabled={busy}
-                    onClick={() => {
-                      restoreDeleteFocus.current = true;
-                      setConfirmingDelete(false);
-                    }}
-                    className="min-h-9 rounded-md border border-surface-border px-3 text-xs text-slate-200"
-                  >
-                    Vazgeç
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <button
-                ref={deleteRef}
-                type="button"
-                disabled={busy}
-                onClick={() => setConfirmingDelete(true)}
-                className="min-h-9 rounded-md border border-risk-critical/40 px-3 text-xs text-risk-critical disabled:opacity-50"
-              >
-                Sil
-              </button>
-            )}
-          </>
-        ) : null}
-      </form>
-      {error ? (
-        <p role="alert" className="mt-2 text-xs text-red-300">
-          {error}
-        </p>
-      ) : null}
-    </li>
+                )}
+              </>
+            ) : null}
+          </form>
+          {value ? (
+            // Live format check only — whether the key works is the provider's answer.
+            <p
+              id={formatId}
+              data-testid="key-format"
+              className={`mt-1.5 text-[11.5px] ${formatProblem ? "text-yellow-300" : "text-green-300"}`}
+            >
+              {formatProblem ?? `✓ Biçim uygun (${value.length} karakter) — geçerli olup olmadığını ${item.name} söyleyecek.`}
+            </p>
+          ) : null}
+          {error ? (
+            <p role="alert" className="mt-2 text-xs text-red-300">
+              {error}
+            </p>
+          ) : null}
+        </div>
+
+        <aside className="grid content-start gap-4 border-surface-border/60 lg:border-l lg:pl-5">
+          {info ? (
+            <div>
+              <p className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-indigo-300">Kontrol eder</p>
+              <ul className="list-disc space-y-0.5 pl-4 text-[12.5px] text-slate-300">
+                {info.checks.map((check) => (
+                  <li key={check}>{check}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div data-testid="api-keys-security">
+            <p className="mb-1 text-[10.5px] font-bold uppercase tracking-wider text-indigo-300">Güvenlik</p>
+            <ul className="space-y-1 text-xs text-slate-300">
+              <li>Key'lerin şifreli (AES-GCM) saklanır.</li>
+              <li>Ekranda yalnızca son 4 hanesi görünür.</li>
+              <li>Her key tek hesaba bağlıdır; yönetici dahil kimse göremez.</li>
+            </ul>
+          </div>
+        </aside>
+      </div>
+    </section>
   );
 }
 
@@ -303,6 +521,7 @@ export function ApiKeysPage() {
   const { status, user } = useAuth();
   const [state, setState] = useState<State>({ kind: "loading" });
   const [notice, setNotice] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
 
   const signedIn = config.authMode === "jwt" && status === "authenticated" && !!user;
   // Env tabanlı başlangıç yöneticisinin kayıtlı hesabı (ve e-postası) yoktur.
@@ -325,6 +544,42 @@ export function ApiKeysPage() {
     return () => controller.abort();
   }, [storedAccount, load]);
 
+  // Which provider is open: "#provider-<id>" from the Provider'lar page wins,
+  // otherwise the first one that needs attention. Chosen once per load/link,
+  // so saving a key does not jump to another provider.
+  const { hash } = useLocation();
+  const keys = state.kind === "ready" ? state.data.keys : null;
+  const hashProvider = /^#provider-[a-z]+$/.test(hash) ? hash.slice("#provider-".length) : null;
+  const focusPending = useRef<string | null>(null);
+  // Runs when the list arrives or the link changes — not on every key update.
+  const keysLoaded = keys !== null;
+  useEffect(() => {
+    if (!keys) return;
+    if (hashProvider && keys.some((k) => k.provider === hashProvider)) {
+      setSelected(hashProvider);
+      focusPending.current = hashProvider;
+      return;
+    }
+    setSelected((current) => (current && keys.some((k) => k.provider === current) ? current : defaultSelection(keys)));
+  }, [keysLoaded, hashProvider]);
+
+  // Bring the linked provider into view and focus it once it is rendered.
+  useEffect(() => {
+    if (!selected || focusPending.current !== selected) return;
+    focusPending.current = null;
+    const target = document.getElementById(`provider-${selected}`);
+    target?.scrollIntoView({ block: "start", behavior: "smooth" });
+    target?.focus({ preventScroll: true });
+  }, [selected]);
+
+  function choose(provider: string) {
+    setSelected(provider);
+    // Phones: the detail sits under the list — move to it.
+    if (typeof window.matchMedia === "function" && window.matchMedia("(max-width: 1023px)").matches) {
+      focusPending.current = provider;
+    }
+  }
+
   function handleChange(updated: ProviderKey, message: string) {
     setState((prev) =>
       prev.kind === "ready"
@@ -342,10 +597,11 @@ export function ApiKeysPage() {
 
   const header = (
     <div>
-      <h1 className="text-xl font-bold text-slate-100">API Key'lerim</h1>
-      <p className="mt-1 text-sm text-slate-400">
-        Provider'lar için kendi API key'lerinizi girin. Key girmediğiniz provider'larda sunucunun
-        key'i kullanılır. Kendi key'inizle yapılan analizler yalnızca sizin cache'inizde tutulur.
+      <h1 className="text-2xl font-semibold tracking-tight text-slate-50">API Key'lerim</h1>
+      <p className="mt-1 max-w-3xl text-sm text-slate-400">
+        Provider'lar için kendi API key'lerinizi girin ve doğrulayın. Analizler yalnızca doğrulanmış
+        key'lerinizle yapılır; key'i olmayan veya doğrulanmamış provider'lar atlanır. Analizleriniz
+        yalnızca sizin cache'inizde tutulur.
       </p>
     </div>
   );
@@ -355,16 +611,18 @@ export function ApiKeysPage() {
       <div className="space-y-4">
         {header}
         <EmptyState
-          title={signedIn ? "Başlangıç yöneticisi sunucu key'lerini kullanır." : "Bu sayfa için oturum açmanız gerekir."}
+          title={signedIn ? "Başlangıç yöneticisi provider key saklayamaz." : "Bu sayfa için oturum açmanız gerekir."}
           description={
             signedIn
-              ? "Kendi provider key'lerinizi kayıtlı bir hesapla yönetebilirsiniz."
+              ? "Analiz için kayıtlı bir hesapla giriş yapıp API key ekleyin."
               : "API key'lerinizi yönetmek için giriş yapın."
           }
         />
       </div>
     );
   }
+
+  const current = keys?.find((k) => k.provider === selected) ?? null;
 
   return (
     <div className="space-y-4">
@@ -382,20 +640,22 @@ export function ApiKeysPage() {
               data-testid="encryption-not-configured"
               className="rounded-md border border-risk-medium/40 bg-risk-medium/10 px-3 py-2 text-xs text-risk-medium"
             >
-              Sunucuda key şifreleme yapılandırılmamış; şu anda key kaydedilemez. Analizler sunucu
-              key'leriyle çalışmaya devam eder. Sistem yöneticinize başvurun.
+              Sunucuda key şifreleme yapılandırılmamış; key kaydedilemediği için analiz yapılamaz.
+              Sistem yöneticinize başvurun.
             </p>
           ) : null}
-          <ul className="space-y-3">
-            {state.data.keys.map((item) => (
+          <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+            <KeyNav keys={state.data.keys} selected={selected} onSelect={choose} />
+            {current ? (
+              // key=provider: switching providers drops any unsaved key that was typed.
               <KeyCard
-                key={item.provider}
-                item={item}
+                key={current.provider}
+                item={current}
                 canStore={state.data.encryption_configured}
                 onChange={handleChange}
               />
-            ))}
-          </ul>
+            ) : null}
+          </div>
         </>
       ) : null}
     </div>

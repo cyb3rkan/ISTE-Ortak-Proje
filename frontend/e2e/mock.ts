@@ -64,6 +64,26 @@ const ENRICHMENT = {
   report_id: null,
 };
 
+const PROVIDER_IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"] as const;
+const PROVIDER_NAMES: Record<string, string> = {
+  virustotal: "VirusTotal", abuseipdb: "AbuseIPDB", shodan: "Shodan",
+  otx: "AlienVault OTX", greynoise: "GreyNoise", zerobounce: "ZeroBounce",
+};
+
+/** GET /me/provider-keys — strict own-key mode needs a verified key to analyse. */
+function providerKeyList(verified: boolean) {
+  return {
+    encryption_configured: true,
+    keys: PROVIDER_IDS.map((provider) => {
+      const own = verified && (provider === "virustotal" || provider === "abuseipdb");
+      return {
+        provider, name: PROVIDER_NAMES[provider], status: own ? "verified" : "not_configured",
+        last4: own ? "a1b2" : null, updated_at: null, checked_at: null, server_key_configured: true,
+      };
+    }),
+  };
+}
+
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
     status,
@@ -77,14 +97,28 @@ function json(route: Route, body: unknown, status = 200) {
  * silent refresh succeeds (simulating a returning, logged-in user). `role`
  * is the role the auth endpoints report (default `admin`); any other string
  * models an account whose role the UI does not recognise.
+ *
+ * The account is a registered one (it has an e-mail) holding verified
+ * provider keys, so analyses are allowed (strict own-key mode).
+ * `providerKeys: "none"` models an account without a verified key and
+ * `bootstrap: true` the env bootstrap admin (no stored account, no keys).
  */
 export async function installApiMock(
   page: Page,
-  opts: { authed?: boolean; enrichment?: unknown; role?: string } = {},
+  opts: {
+    authed?: boolean;
+    enrichment?: unknown;
+    role?: string;
+    providerKeys?: "verified" | "none";
+    bootstrap?: boolean;
+  } = {},
 ): Promise<void> {
   let loggedIn = opts.authed ?? false;
   const enrichment = opts.enrichment ?? ENRICHMENT;
-  const user = { username: "admin", role: opts.role ?? "admin" };
+  const user = opts.bootstrap
+    ? { username: "admin", role: opts.role ?? "admin" }
+    : { username: "admin", role: opts.role ?? "admin", email: "admin@example.com", email_verified: true };
+  const verifiedKeys = (opts.providerKeys ?? "verified") === "verified";
 
   await page.route("**/api/v1/**", async (route) => {
     const url = new URL(route.request().url());
@@ -143,6 +177,15 @@ export async function installApiMock(
     }
 
     // --- data endpoints ---
+    if (path.endsWith("/me/provider-keys") && method === "GET") {
+      if (opts.bootstrap) {
+        return json(route, {
+          type: "https://errors.ioc-enricher.local/stored-account-required",
+          title: "Forbidden", status: 403, detail: "Kayıtlı bir hesap gerekli.",
+        }, 403);
+      }
+      return json(route, providerKeyList(verifiedKeys));
+    }
     if (path.endsWith("/health")) return json(route, HEALTH);
     if (path.endsWith("/providers")) return json(route, PROVIDERS);
     if (path.endsWith("/enrich") && method === "POST") {

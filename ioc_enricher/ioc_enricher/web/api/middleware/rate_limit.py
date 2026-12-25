@@ -36,6 +36,7 @@ Design notes:
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import logging
 import threading
@@ -50,6 +51,9 @@ from starlette.responses import JSONResponse
 
 _WINDOW_SECONDS = 60.0
 _PROBLEM_MEDIA_TYPE = "application/problem+json"
+# One message for every per-client and per-account request limit, so a 429
+# never tells which limit (or whether an account) was involved.
+_RATE_LIMITED_DETAIL = "Rate limit exceeded. Slow down and try again."
 
 log = logging.getLogger("ioc_enricher.web.ratelimit")
 
@@ -64,6 +68,7 @@ class InMemoryRateLimiter:
         self._state: Dict[Tuple[str, str], Tuple[float, int]] = defaultdict(
             lambda: (0.0, 0)
         )
+        self._last_sweep = time.monotonic()
 
     def configure(
         self, route_key: str, per_minute: int, *, window_seconds: float = _WINDOW_SECONDS
@@ -97,6 +102,7 @@ class InMemoryRateLimiter:
 
             window = self._windows.get(route_key, _WINDOW_SECONDS)
             now = time.monotonic()
+            self._sweep_expired(now)
             key = (route_key, client_id)
             current = self._state.get(key)
             if current is None or now - current[0] >= window:
@@ -110,6 +116,25 @@ class InMemoryRateLimiter:
 
             self._state[key] = (window_start, count + units)
             return None
+
+    def _sweep_expired(self, now: float) -> None:
+        """
+        Drop expired windows (at most once per minute; caller holds the lock).
+
+        An expired entry behaves exactly like a missing one, so forgetting it
+        changes no decision; it only bounds the state to the clients seen
+        within the longest live window.
+        """
+        if now - self._last_sweep < _WINDOW_SECONDS:
+            return
+        self._last_sweep = now
+        expired = [
+            key
+            for key, (start, _count) in self._state.items()
+            if now - start >= self._windows.get(key[0], _WINDOW_SECONDS)
+        ]
+        for key in expired:
+            del self._state[key]
 
     def release(self, route_key: str, client_id: str, units: int) -> None:
         """Give back *units* taken by :meth:`consume` in the current window."""
@@ -274,7 +299,7 @@ def _classify(path: str, method: str, api_prefix: str) -> Optional[str]:
         return "provider_keys"
     # Self-service: these check the current password (guessing budget of a login).
     if (method_u == "POST" and rest.rstrip("/") in {
-        "/me/password", "/me/email", "/me/sessions/revoke",
+        "/me/password", "/me/email", "/me/sessions/revoke", "/me/role-request",
     }) or (method_u == "DELETE" and rest.rstrip("/") == "/me"):
         return "auth_login"
     if method_u == "POST" and rest.rstrip("/") == "/me/email/confirm":
@@ -317,6 +342,19 @@ def _parse_ip(value: str) -> Optional[_IPAddress]:
     return ip
 
 
+#: IPv6 clients are limited per /64: one subscriber usually holds a whole
+#: /64 (often more), so per-address buckets could be reset at will by rotating
+#: addresses. IPv4 stays per address.
+_IPV6_BUCKET_PREFIX = 64
+
+
+def _bucket(ip: _IPAddress) -> str:
+    """The rate-limit identity of a client address (IPv6: its /64 network)."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        return str(ipaddress.IPv6Network((ip, _IPV6_BUCKET_PREFIX), strict=False))
+    return str(ip)
+
+
 class ClientIdentityResolver:
     """
     Derive the rate-limit identity of a request.
@@ -357,7 +395,7 @@ class ClientIdentityResolver:
         if peer is None:
             return peer_raw
         if not self._trust_proxy or not self._networks or not self._is_trusted(peer):
-            return str(peer)
+            return _bucket(peer)
 
         hops: List[str] = []
         for line in request.headers.getlist("x-forwarded-for"):
@@ -371,7 +409,7 @@ class ClientIdentityResolver:
             current = ip
             if not self._is_trusted(ip):
                 break
-        return str(current)
+        return _bucket(current)
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
@@ -399,9 +437,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             request.state.rate_limit_client_id = client_id
             retry_after = self._limiter.check(route_key, client_id)
             if retry_after is not None:
-                return too_many_requests(
-                    request, retry_after, "Rate limit exceeded. Slow down and try again."
-                )
+                return too_many_requests(request, retry_after, _RATE_LIMITED_DETAIL)
         return await call_next(request)
 
 
@@ -425,6 +461,37 @@ def too_many_requests(request: Request, retry_after: int, detail: str) -> JSONRe
 
 
 # ---------------------------------------------------------------------------
+# Login attempts per account
+# ---------------------------------------------------------------------------
+
+#: Login attempts per account, from any client: the per-client limit alone
+#: does not stop a guesser spread over many addresses.
+LOGIN_ACCOUNT_ROUTE_KEY = "auth_login_account"
+LOGIN_ACCOUNT_WINDOW_SECONDS = 900.0
+
+
+def charge_login_account(request: Request, identifier: str) -> Optional[JSONResponse]:
+    """
+    Count one login attempt against the account named by *identifier*.
+
+    Called before the password is checked, so attempts (not failures) are
+    counted and a 429 never tells whether a guess was right. The key is a
+    digest of the case-folded identifier, so unknown names are throttled the
+    same way as real accounts and no username is stored in the limiter.
+    Returns the 429 to send, or ``None``. No-op when rate limiting is off.
+    """
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None:
+        return None
+    key = hashlib.sha256(identifier.strip().casefold().encode("utf-8")).hexdigest()
+    retry_after = limiter.check(LOGIN_ACCOUNT_ROUTE_KEY, key)
+    if retry_after is None:
+        return None
+    log.warning("login-account-rate-limited")
+    return too_many_requests(request, retry_after, _RATE_LIMITED_DETAIL)
+
+
+# ---------------------------------------------------------------------------
 # IOC units: what an enrichment request costs third-party provider quotas
 # ---------------------------------------------------------------------------
 
@@ -434,6 +501,32 @@ IOC_UNITS_ROUTE_KEY = "enrich_ioc_units"
 #: Per-principal (``Principal.subject``) daily IOC quota, in the same units.
 IOC_DAILY_ROUTE_KEY = "enrich_ioc_daily"
 DAILY_WINDOW_SECONDS = 86_400.0
+
+
+def _ioc_unit_identities(request: Request, subject: Optional[str]) -> Tuple[str, str]:
+    """``(client_id, principal_id)`` the IOC units are counted against."""
+    client_id = getattr(request.state, "rate_limit_client_id", None) or (
+        request.client.host if request.client and request.client.host else "unknown"
+    )
+    # Per-key quota identity for API-key clients (set by the auth dependency);
+    # every other principal is counted by its subject.
+    principal_id = getattr(request.state, "quota_subject", None) or subject or "anonymous"
+    return client_id, principal_id
+
+
+def refund_ioc_units(request: Request, units: int, subject: Optional[str]) -> None:
+    """
+    Give back *units* charged by :func:`charge_ioc_units` for IOCs that were
+    never looked up (a batch item skipped once its time budget ran out), to
+    both the per-minute budget and the daily quota. No-op when rate limiting
+    is disabled.
+    """
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None or units <= 0:
+        return
+    client_id, principal_id = _ioc_unit_identities(request, subject)
+    limiter.release(IOC_UNITS_ROUTE_KEY, client_id, units)
+    limiter.release(IOC_DAILY_ROUTE_KEY, principal_id, units)
 
 
 def charge_ioc_units(
@@ -451,12 +544,7 @@ def charge_ioc_units(
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None or units <= 0:
         return None
-    client_id = getattr(request.state, "rate_limit_client_id", None) or (
-        request.client.host if request.client and request.client.host else "unknown"
-    )
-    # Per-key quota identity for API-key clients (set by the auth dependency);
-    # every other principal is counted by its subject.
-    principal_id = getattr(request.state, "quota_subject", None) or subject or "anonymous"
+    client_id, principal_id = _ioc_unit_identities(request, subject)
 
     retry_after = limiter.consume(IOC_UNITS_ROUTE_KEY, client_id, units)
     if retry_after is not None:

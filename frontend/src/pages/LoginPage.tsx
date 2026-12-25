@@ -17,7 +17,7 @@
  *    silinir ve uygulama kodu (veya kurtarma kodu) istenir.
  */
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, Navigate, useLocation, useNavigate } from "react-router";
 
@@ -30,6 +30,34 @@ interface LocationState {
   from?: string;
 }
 
+type LoginField = "username" | "password";
+type LoginFieldErrors = Partial<Record<LoginField, string>>;
+
+const FIELD_ORDER: readonly LoginField[] = ["username", "password"];
+
+const EMPTY_MESSAGE: Record<LoginField, string> = {
+  username: "Kullanıcı adınızı veya e-posta adresinizi girin.",
+  password: "Parolanızı girin.",
+};
+
+// The backend's 422 text is English and generic; the only server-side rule
+// the client does not check is the length limit.
+const SERVER_MESSAGE: Record<LoginField, string> = {
+  username: "Kullanıcı adı veya e-posta geçersiz (en fazla 256 karakter).",
+  password: "Parola geçersiz (en fazla 256 karakter).",
+};
+
+function validateLogin(username: string, password: string): LoginFieldErrors {
+  const errors: LoginFieldErrors = {};
+  if (!username.trim()) errors.username = EMPTY_MESSAGE.username;
+  if (!password) errors.password = EMPTY_MESSAGE.password;
+  return errors;
+}
+
+function isLoginField(field: string): field is LoginField {
+  return field === "username" || field === "password";
+}
+
 export function LoginPage() {
   const { status, login, completeMfaLogin } = useAuth();
   const navigate = useNavigate();
@@ -40,6 +68,17 @@ export function LoginPage() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  // Focus moves after the render that marks the field invalid, so assistive
+  // technology announces the field together with its error.
+  const [focusRequest, setFocusRequest] = useState<{ field: LoginField } | null>(null);
+  useEffect(() => {
+    if (!focusRequest) return;
+    const ref = focusRequest.field === "username" ? usernameRef : passwordRef;
+    ref.current?.focus();
+  }, [focusRequest]);
   const [unverified, setUnverified] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   // Second step of a two-factor sign-in (memory only, never stored).
@@ -59,17 +98,52 @@ export function LoginPage() {
     notice: "login-unverified",
   };
 
+  /** Request focus on the first invalid field; true when there is one. */
+  function showFieldErrors(errors: LoginFieldErrors): boolean {
+    const first = FIELD_ORDER.find((field) => errors[field]);
+    if (!first) return false;
+    setFocusRequest({ field: first });
+    return true;
+  }
+
+  /** A server 422 naming a login field, as field errors; otherwise null. */
+  function loginFieldErrors(err: unknown): LoginFieldErrors | null {
+    if (!(err instanceof AuthApiError) || err.status !== 422) return null;
+    const errors: LoginFieldErrors = {};
+    for (const { field } of err.fieldErrors) {
+      if (isLoginField(field)) errors[field] = SERVER_MESSAGE[field];
+    }
+    return Object.keys(errors).length > 0 ? errors : null;
+  }
+
+  function clearFieldError(field: LoginField) {
+    setFieldErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting) return;
     setError(null);
     setUnverified(false);
+    // An incomplete form is never sent (it would only spend a login attempt).
+    const errors = validateLogin(username, password);
+    setFieldErrors(errors);
+    if (showFieldErrors(errors)) return;
     setSubmitting(true);
     try {
       await login({ username, password });
       navigate(from, { replace: true });
     } catch (err) {
-      if (err instanceof MfaChallenge) {
+      const serverErrors = loginFieldErrors(err);
+      if (serverErrors) {
+        setFieldErrors(serverErrors);
+        showFieldErrors(serverErrors);
+      } else if (err instanceof MfaChallenge) {
         setMfaToken(err.mfaToken);
         setPassword("");
       } else if (err instanceof AuthApiError && err.code === "email-not-verified") {
@@ -121,7 +195,7 @@ export function LoginPage() {
   if (mfaToken) {
     return (
       <div className="flex min-h-[70vh] items-center justify-center">
-        <section className="w-full max-w-sm rounded-lg border border-surface-border bg-surface-raised">
+        <section className="glass-strong w-full max-w-sm">
           <header className="border-b border-surface-border px-5 py-4">
             <h1 className="text-sm font-semibold text-slate-100">İki aşamalı doğrulama</h1>
           </header>
@@ -164,7 +238,7 @@ export function LoginPage() {
               type="submit"
               disabled={submitting}
               data-testid="mfa-submit"
-              className="w-full rounded-md bg-accent px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
+              className="w-full rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110"
             >
               {submitting ? "Doğrulanıyor…" : "Doğrula"}
             </button>
@@ -194,10 +268,10 @@ export function LoginPage() {
 
   return (
     <div className="flex min-h-[70vh] items-center justify-center">
-      <section className="w-full max-w-sm rounded-lg border border-surface-border bg-surface-raised">
+      <section className="glass-strong w-full max-w-sm">
         <header className="border-b border-surface-border px-5 py-4">
           <div className="flex items-center gap-2">
-            <span className="text-accent text-lg font-bold">◆</span>
+            <span className="rail-logo" aria-hidden="true" />
             <h1 className="text-sm font-semibold text-slate-100">
               IOC Enricher — Giriş Yap
             </h1>
@@ -217,11 +291,24 @@ export function LoginPage() {
               type="text"
               autoComplete="username"
               required
+              ref={usernameRef}
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => {
+                setUsername(e.target.value);
+                clearFieldError("username");
+              }}
+              aria-invalid={fieldErrors.username ? true : undefined}
+              aria-describedby={fieldErrors.username ? "login-username-error" : undefined}
               data-testid="login-username"
-              className="mt-1 w-full rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 focus:border-accent focus:outline-hidden"
+              className={`mt-1 w-full rounded-md border bg-surface px-3 py-2 text-sm text-slate-100 focus:border-accent focus:outline-hidden ${
+                fieldErrors.username ? "border-risk-critical/60" : "border-surface-border"
+              }`}
             />
+            {fieldErrors.username ? (
+              <p id="login-username-error" className="mt-1 text-xs text-risk-critical">
+                {fieldErrors.username}
+              </p>
+            ) : null}
           </div>
           <div>
             <label
@@ -236,11 +323,24 @@ export function LoginPage() {
               type="password"
               autoComplete="current-password"
               required
+              ref={passwordRef}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                clearFieldError("password");
+              }}
+              aria-invalid={fieldErrors.password ? true : undefined}
+              aria-describedby={fieldErrors.password ? "login-password-error" : undefined}
               data-testid="login-password"
-              className="mt-1 w-full rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 focus:border-accent focus:outline-hidden"
+              className={`mt-1 w-full rounded-md border bg-surface px-3 py-2 text-sm text-slate-100 focus:border-accent focus:outline-hidden ${
+                fieldErrors.password ? "border-risk-critical/60" : "border-surface-border"
+              }`}
             />
+            {fieldErrors.password ? (
+              <p id="login-password-error" className="mt-1 text-xs text-risk-critical">
+                {fieldErrors.password}
+              </p>
+            ) : null}
           </div>
 
           {error ? (
@@ -269,7 +369,7 @@ export function LoginPage() {
             type="submit"
             disabled={submitting}
             data-testid="login-submit"
-            className="w-full rounded-md bg-accent px-4 py-2 text-sm font-semibold text-slate-900 transition hover:bg-accent/90 disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full rounded-xl px-4 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110"
           >
             {submitting ? "Giriş yapılıyor…" : "Giriş Yap"}
           </button>

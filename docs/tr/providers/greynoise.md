@@ -39,7 +39,8 @@ yedeğe geçilmez. Her HTTP isteği kendi hız sınırı token'ını alır (daki
 | `data_source` | `ip_lookup` veya `community` |
 
 Web API `classification`, `noise`, `riot`, `name`, `tags`, `first_seen` ve
-`last_seen` döndürür. AI katmanı bayrakları, sınıflandırmayı, kategoriyi,
+`last_seen`; analist ve admin görünümlerine ayrıca `actor`, `category`,
+`tor`, `vpn`, `organization`, `asn` ve `country_code` döndürür. AI katmanı bayrakları, sınıflandırmayı, kategoriyi,
 Tor/VPN bayraklarını, tarihleri, etiketleri, ülkeyi, ASN'yi ve veri kaynağını
 olgu olarak; `name`, `actor`, `organization` alanlarını alıntı metni olarak
 alır.

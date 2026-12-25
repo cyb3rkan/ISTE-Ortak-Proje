@@ -116,7 +116,7 @@ export function ResetPasswordPage() {
         </FormAlert>
         <Link
           to="/login"
-          className="block w-full rounded-md bg-accent px-4 py-2 text-center text-sm font-semibold text-slate-900 hover:bg-accent/90"
+          className="block w-full rounded-xl px-4 py-2 text-center text-sm font-semibold bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110 transition"
         >
           Giriş ekranına git
         </Link>

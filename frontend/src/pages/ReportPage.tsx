@@ -7,6 +7,8 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
 import { asEnrichmentDTO } from "@/components/report/enrichmentShape";
 import { formatTimestamp } from "@/components/report/reportLanguage";
+import { ReportToc } from "@/components/report/ReportToc";
+import type { TocSection } from "@/components/report/ReportToc";
 import { ReportView } from "@/components/report/ReportView";
 import { useReportSession } from "@/components/report/useReportAudience";
 import { getReport } from "@/lib/api";
@@ -31,6 +33,28 @@ function reportText(report: ReportResponse): string {
  * Ham rapor içeriği (yalnızca analist görünümü). Yapılandırılmış görünüm
  * gösterildiğinde içerik başlangıçta kapalıdır; kopyala/indir her zaman açıktır.
  */
+/** Sections of a structured report, in reading order (ids: AnalystReport / EverydayReport). */
+function reportSections(hasMitre: boolean, analyst: boolean): TocSection[] {
+  if (analyst) {
+    return [
+      { id: "rapor-ozet", label: "Triaj özeti" },
+      { id: "rapor-soc", label: "SOC bulguları" },
+      ...(hasMitre ? [{ id: "rapor-mitre", label: "MITRE ATT&CK" }] : []),
+      { id: "rapor-risk", label: "Risk kararı" },
+      { id: "rapor-provider", label: "Provider kanıtları" },
+      { id: "rapor-ai", label: "AI analizi" },
+      { id: "rapor-ham", label: "Ham içerik" },
+    ];
+  }
+  return [
+    { id: "rapor-ozet", label: "Özet" },
+    { id: "rapor-risk", label: "Risk kararı" },
+    { id: "rapor-provider", label: "Provider kanıtları" },
+    ...(hasMitre ? [{ id: "rapor-mitre", label: "MITRE ATT&CK" }] : []),
+    { id: "rapor-ai", label: "AI analizi" },
+  ];
+}
+
 function ReportBody({
   report,
   collapsible = false,
@@ -99,14 +123,32 @@ function ReportBody({
 }
 
 function ReportContent({ report }: { report: ReportResponse }) {
-  const { audience, accountRoleLabel } = useReportSession();
+  const { audience, accountRoleLabel, isAdmin } = useReportSession();
   const enrichment = report.format === "json" ? asEnrichmentDTO(report.content) : null;
 
   if (enrichment) {
+    const analyst = audience === "analyst";
+    // The analyst report always renders its MITRE section; the everyday one
+    // only when there are techniques.
+    const sections = reportSections(analyst || enrichment.mitre.length > 0, analyst);
     return (
-      <div className="space-y-4">
-        <ReportView result={enrichment} audience={audience} accountRoleLabel={accountRoleLabel} />
-        {audience === "analyst" ? <ReportBody report={report} collapsible /> : null}
+      <div className="grid gap-6 lg:grid-cols-[200px_minmax(0,1fr)]">
+        <aside className="hidden lg:block">
+          <ReportToc sections={sections} />
+        </aside>
+        <div className="min-w-0 max-w-[80ch] space-y-4">
+          <ReportView
+            result={enrichment}
+            audience={audience}
+            accountRoleLabel={accountRoleLabel}
+            isAdmin={isAdmin}
+          />
+          {analyst ? (
+            <div id="rapor-ham" className="scroll-mt-4">
+              <ReportBody report={report} collapsible />
+            </div>
+          ) : null}
+        </div>
       </div>
     );
   }
@@ -137,7 +179,8 @@ export function ReportPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-xl font-bold text-slate-100">Rapor</h1>
+        <p className="text-[11px] font-semibold uppercase tracking-wider text-indigo-300">IOC raporu</p>
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-50">Rapor</h1>
         {created ? (
           <p className="mt-1 text-xs text-slate-400">Kaydedilme zamanı: {created}</p>
         ) : null}

@@ -2,22 +2,32 @@
 
 ## 1. Genel Bakış
 
-Sağlayıcı çağrıları sağlayıcı başına bir **token bucket** ile hızlandırılır
+Sağlayıcı çağrıları API key başına bir **token bucket** ile hızlandırılır
 (`utils/rate_limiter.py`); istek başına zaman aşımları ve IOC başına bir süre
 bütçesiyle sınırlanır, sağlayıcı başına bir circuit breaker ile korunur
 (`providers/base.py`). Bunların hiçbiri sınırsız beklemez: bir sağlayıcı
 zamanında çağrılamıyorsa sonuç bunu söyler (`rate_limited`, `timeout` veya
 `error`) ve zenginleştirme diğer sağlayıcılarla devam eder.
 
-Burada anlatılan davranışı `ioc_enricher/tests/test_provider_limits.py`
-kapsar.
+Burada anlatılan davranışı `ioc_enricher/tests/test_provider_limits.py` ve
+`ioc_enricher/tests/test_rate_limiter_per_key.py` (key başına bucket'lar) kapsar.
 
 ---
 
 ## 2. Token bucket'lar
 
-Her sağlayıcının, sürecin tüm iş parçacıklarınca paylaşılan tek bir bucket'ı
-vardır. Çağıran token'ını bucket kilidi altında ayırır, sırasını kilidin
+Her sağlayıcı **key'inin** kendi bucket'ı vardır ve bu bucket sürecin tüm iş
+parçacıklarınca paylaşılır. Sağlayıcı kotaları (ör. VirusTotal'ın dakikada 4
+isteği) ve HTTP 429 duraklamaları key'e aittir: sıkı modda bir kullanıcının
+kotası dolsa veya key'i 429 alsa bile, aynı sağlayıcıyı kendi key'iyle (ya da
+sunucu key'iyle) kullanan başkası etkilenmez. Aynı key'le açılan farklı
+sağlayıcı örnekleri aynı bucket'ı paylaşır. Bucket kimliği key'in kendisi
+değil, süreç başına rastgele anahtarla hesaplanan bir HMAC-SHA256 özetidir
+(`credential_id`); key limiter'a, loglara ve hata mesajlarına girmez. Tam
+kapasiteye dönmüş ve duraklatılmamış bucket'lar (yenisinden farksız olanlar)
+en fazla 5 dakikada bir atılır; ayrıca en fazla 10 000 bucket tutulur (en uzun
+süredir kullanılmayan önce atılır). Tablodaki limitler her key'e ayrı
+uygulanır. Çağıran token'ını bucket kilidi altında ayırır, sırasını kilidin
 **dışında** bekler; böylece eşzamanlı çağıranlar birer token ile sıraya girer.
 
 | Sağlayıcı | İstek/dakika | Burst |
@@ -64,9 +74,9 @@ kalmaz.
 
 ## 4. HTTP 429
 
-HTTP 429'da sağlayıcının bucket'ı **duraklatılır** — çağıran iş parçacığı
+HTTP 429'da yalnızca o key'in bucket'ı **duraklatılır** — çağıran iş parçacığı
 uyumaz —; süre `Retry-After` değeridir (saniye veya HTTP tarihi), 1–3600 saniye
-ile sınırlanır; başlık yoksa veya kullanılamıyorsa 60 saniyedir. O sağlayıcının
+ile sınırlanır; başlık yoksa veya kullanılamıyorsa 60 saniyedir. O key'in
 istekleri duraklamanın bitmesini yalnızca kendi bütçeleri içinde bekler; aksi
 hâlde `rate_limited` döner. 429 circuit breaker'ı asla tetiklemez.
 
@@ -79,7 +89,7 @@ hâlde `rate_limited` döner. 429 circuit breaker'ı asla tetiklemez.
 | bağlantı zaman aşımı | 10 sn (`BaseProvider.CONNECT_TIMEOUT_SECONDS`) | TCP/TLS bağlantısı. |
 | `REQUEST_TIMEOUT` | `30` | Tek bir sağlayıcı isteğinin okuma zaman aşımı. |
 | `IOC_DEADLINE_SECONDS` | `60` (`0` = kapalı) | Tek bir IOC'nin sağlayıcı aşamasının süre bütçesi. |
-| `MAX_CONCURRENT_REQUESTS` | `5` | Aynı anda yürüyen sağlayıcı çağrısı; aynı `IOCEnricher` örneğinin tüm zenginleştirmelerince paylaşılan tek bir worker havuzu (CLI ve web servisi birer tane kullanır). |
+| `MAX_CONCURRENT_REQUESTS` | `24` | Aynı anda yürüyen sağlayıcı çağrısı; aynı `IOCEnricher` örneğinin tüm zenginleştirmelerince paylaşılan tek bir worker havuzu (CLI ve web servisi birer tane kullanır). |
 
 Süre dolduğunda yanıt vermemiş sağlayıcılar `timeout` olarak raporlanır
 ("No answer within the …s enrichment deadline"), gelmiş yanıtlar korunur,

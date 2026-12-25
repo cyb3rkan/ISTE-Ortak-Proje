@@ -111,6 +111,14 @@ def _env_dir(name: str, default: Path) -> Path:
     return Path(value).expanduser() if value else default
 
 
+#: Default size of the shared provider worker pool: room for four IOCs on all
+#: six providers at once. The per-IOC deadline also runs while a call is
+#: queued, so a smaller pool turns a few concurrent requests into spurious
+#: timeouts. The workers are I/O-bound; the per-provider token buckets
+#: (utils.rate_limiter), not this pool, pace the calls to each provider.
+DEFAULT_MAX_CONCURRENT_REQUESTS = 24
+
+
 class Config:
     """
     Application-wide configuration.
@@ -186,7 +194,9 @@ class Config:
     REQUEST_TIMEOUT: int = _env_int("REQUEST_TIMEOUT", 30, 1, 300)
     # Provider calls in flight at once, shared by every enrichment of one
     # enricher (one bounded worker pool, not one pool per IOC).
-    MAX_CONCURRENT_REQUESTS: int = _env_int("MAX_CONCURRENT_REQUESTS", 5, 1, 64)
+    MAX_CONCURRENT_REQUESTS: int = _env_int(
+        "MAX_CONCURRENT_REQUESTS", DEFAULT_MAX_CONCURRENT_REQUESTS, 1, 64
+    )
     # Time budget for one IOC's provider phase. Providers still unanswered
     # at the deadline are reported as "timeout"; finished ones are kept.
     # 0 disables the deadline.

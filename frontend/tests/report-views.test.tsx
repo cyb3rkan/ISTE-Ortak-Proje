@@ -272,7 +272,7 @@ describe("günlük kullanıcı raporu", () => {
       }),
       "everyday",
     );
-    expect(screen.getByTestId("everyday-headline")).toHaveTextContent(/sonuç belirsiz/);
+    expect(screen.getByTestId("everyday-headline")).toHaveTextContent(/sonuç bilinmiyor/);
     expect(screen.getByText(/güvenli olduğu anlamına gelmez/)).toBeInTheDocument();
     expect(screen.getByTestId("low-score-note")).toBeInTheDocument();
   });

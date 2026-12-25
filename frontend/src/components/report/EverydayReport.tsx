@@ -22,8 +22,8 @@ import { AIAnalysisPanel } from "@/components/enrich/AIAnalysisPanel";
 import { CopyButton } from "@/components/common/CopyButton";
 import { ProviderResults } from "@/components/enrich/ProviderResults";
 import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
-import { normalizeRiskLevel } from "@/lib/format";
 import { revealInvisible } from "@/lib/safeRender";
+import { needsHumanReview, noKnownThreat, verdictLevel } from "@/lib/verdict";
 import type { AIAnalysisDTO, EnrichmentDTO, RiskDTO } from "@/types/api";
 import { EverydayMitreSummary } from "./EverydayMitreSummary";
 import { CoveragePanel, LEVEL_PLAIN, ScoreConfidencePanel } from "./RiskExplainers";
@@ -48,8 +48,9 @@ interface Verdict {
  * Sonucun sade anlatımı. Yalnızca backend'in verdiği seviye, kanıt kapsamı
  * ve test dosyası bayrağından seçilir; yeni bir eşik veya puan üretmez.
  */
-function verdictFor(risk: RiskDTO): Verdict {
-  const level = normalizeRiskLevel(risk.level);
+function verdictFor(result: EnrichmentDTO): Verdict {
+  const risk = result.risk;
+  const level = verdictLevel(risk);
   if (risk.is_known_test_file) {
     return {
       headline: "Bu, güvenlik yazılımlarını denemek için kullanılan zararsız bir test dosyası (ör. EICAR).",
@@ -59,9 +60,9 @@ function verdictFor(risk: RiskDTO): Verdict {
         "Ek bir işlem gerekmez. Dosyayı beklenmedik bir yerde gördüyseniz bilgi güvenliği ekibinize sorabilirsiniz.",
     };
   }
-  if (risk.evidence_status === "insufficient_data") {
+  if (level === "UNKNOWN" && risk.evidence_status === "insufficient_data") {
     return {
-      headline: "Bu IOC için yeterli bilgi alınamadı; sonuç belirsiz.",
+      headline: "Bu IOC için yeterli bilgi alınamadı; sonuç bilinmiyor.",
       meaning:
         "Risk score'un düşük olması burada bilgi eksikliğinden kaynaklanır. Bu, IOC'nin güvenli olduğu anlamına gelmez.",
       advice:
@@ -81,6 +82,17 @@ function verdictFor(risk: RiskDTO): Verdict {
         advice:
           "Bu adresle veya dosyayla etkileşime girmeyin (bağlantıya tıklamayın, dosyayı açmayın) ve kurumunuzun bilgi güvenliği ekibine bildirin.",
       };
+  }
+  if (needsHumanReview(result)) {
+    return {
+      headline: "Kaynaklar bu IOC hakkında birbiriyle çelişiyor; bir uzmanın bakması gerekiyor.",
+      meaning:
+        "Bir kaynak zararlı derken başka bir kaynak güvenilir diyor. Risk score bu yüzden tek başına yanıltıcı olabilir.",
+      advice:
+        "Güvenli kabul etmeyin; bilgi güvenliği ekibinizden sonuca bakmasını isteyin.",
+    };
+  }
+  switch (level) {
     case "MEDIUM":
       return {
         headline: "Bu IOC için bazı suspicious işaretler bulundu.",
@@ -91,7 +103,9 @@ function verdictFor(risk: RiskDTO): Verdict {
       };
     case "LOW":
       return {
-        headline: "Sorgulanan provider'larda malicious olduğuna dair belirgin bir kanıt bulunamadı.",
+        headline: noKnownThreat(risk)
+          ? "Sorgulanan provider'larda malicious olduğuna dair bir kanıt bulunamadı."
+          : "Sorgulanan provider'larda belirgin bir tehdit bulunamadı.",
         meaning:
           "Bu, kesin olarak güvenli olduğu anlamına gelmez; yalnızca bilinen bir malicious kanıtın bulunmadığını gösterir.",
         advice:
@@ -128,8 +142,8 @@ function dataBasis(result: EnrichmentDTO): string | null {
 }
 
 function EverydayResultSummary({ result, showIndicator }: { result: EnrichmentDTO; showIndicator: boolean }) {
-  const verdict = verdictFor(result.risk);
-  const level = normalizeRiskLevel(result.risk.level);
+  const verdict = verdictFor(result);
+  const level = verdictLevel(result.risk);
   const basis = dataBasis(result);
   const partial = result.risk.evidence_status === "partial";
 
@@ -149,7 +163,7 @@ function EverydayResultSummary({ result, showIndicator }: { result: EnrichmentDT
       ) : null}
 
       <div className="flex flex-wrap items-center gap-3">
-        <RiskLevelBadge level={result.risk.level} label={`Risk level: ${LEVEL_PLAIN[level]}`} />
+        <RiskLevelBadge level={level} label={`Risk level: ${LEVEL_PLAIN[level]}`} />
         <span className="font-mono text-sm text-slate-300">
           {Math.round(result.risk.score)}/100
         </span>

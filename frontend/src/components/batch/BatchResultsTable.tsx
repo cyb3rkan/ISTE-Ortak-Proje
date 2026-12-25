@@ -5,10 +5,10 @@ import { Card } from "@/components/common/Card";
 import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
 import { batchFileBase, batchToCsv, batchToJson } from "@/lib/batchExport";
 import { downloadTextFile, safeFilename } from "@/lib/download";
-import { normalizeRiskLevel } from "@/lib/format";
 import { toStixBundle } from "@/lib/stix";
 import { revealInvisible, toDisplayString } from "@/lib/safeRender";
 import type { BatchEnrichResponse, BatchErrorItem, EnrichmentDTO } from "@/types/api";
+import { needsHumanReview, verdictLevel } from "@/lib/verdict";
 
 type RiskFilter = "all" | "critical" | "high" | "medium" | "low" | "failed";
 type SortKey = "ioc" | "score" | "level";
@@ -61,7 +61,7 @@ function errorTypeLabel(code: string): string {
 }
 
 function humanReviewFlag(result: EnrichmentDTO): boolean {
-  return result.ai_analysis?.requires_human_review === true;
+  return needsHumanReview(result);
 }
 
 export function BatchResultsTable({
@@ -132,15 +132,15 @@ export function BatchResultsTable({
     let rows = results;
     if (filter !== "all" && filter !== "failed") {
       rows = rows.filter(
-        (r) => normalizeRiskLevel(r.risk.level).toLowerCase() === filter,
+        (r) => verdictLevel(r.risk).toLowerCase() === filter,
       );
     }
     const sorted = [...rows].sort((a, b) => {
       let cmp = 0;
       if (sortKey === "ioc") cmp = a.ioc.localeCompare(b.ioc);
       else if (sortKey === "level")
-        cmp = normalizeRiskLevel(a.risk.level).localeCompare(
-          normalizeRiskLevel(b.risk.level),
+        cmp = verdictLevel(a.risk).localeCompare(
+          verdictLevel(b.risk),
         );
       else cmp = a.risk.score - b.risk.score;
       return sortDir === "asc" ? cmp : -cmp;
@@ -321,11 +321,11 @@ export function BatchResultsTable({
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <RiskLevelBadge level={r.risk.level} size="sm" />
+                        <RiskLevelBadge level={verdictLevel(r.risk)} size="sm" />
                         {r.risk.evidence_status === "insufficient_data" ? (
                           <span
                             className="rounded-sm border border-risk-medium/40 bg-risk-medium/10 px-1.5 py-0.5 text-[11px] font-medium text-risk-medium"
-                            title="Hiçbir provider kullanılabilir sonuç döndürmedi; düşük skor güvenli olduğu anlamına gelmez."
+                            title="Karar için yeterli kanıt yok; düşük skor güvenli olduğu anlamına gelmez."
                           >
                             Yetersiz veri
                           </span>

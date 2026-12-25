@@ -9,6 +9,7 @@ import type { ReactNode } from "react";
 import { riskLabel, riskTone, textGrad } from "@/lib/riskTone";
 import { revealInvisible } from "@/lib/safeRender";
 import { consensus, sourceRows } from "@/lib/socSignals";
+import { needsHumanReview, verdictLevel } from "@/lib/verdict";
 import type { RiskTone } from "@/lib/riskTone";
 import type { EnrichmentDTO } from "@/types/api";
 import { verdictSentence } from "./verdictText";
@@ -51,7 +52,9 @@ interface VerdictHeroProps {
 }
 
 export function VerdictHero({ result, analyst = false, toolbar }: VerdictHeroProps) {
-  const tone = riskTone(result.risk.level);
+  const level = verdictLevel(result.risk);
+  const tone = riskTone(level);
+  const review = needsHumanReview(result);
   const score = clampScore(result.risk.score);
   const [from, to] = RING[tone];
   const confidence = result.risk.detection_confidence;
@@ -94,8 +97,16 @@ export function VerdictHero({ result, analyst = false, toolbar }: VerdictHeroPro
               {result.ioc_type}
             </span>
             <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${PILL[tone]}`}>
-              ● {riskLabel(result.risk.level)}
+              ● {riskLabel(level)}
             </span>
+            {review ? (
+              <span
+                data-testid="human-review-flag"
+                className="inline-flex items-center gap-1 rounded-full bg-orange-500/15 px-2.5 py-0.5 text-xs font-semibold text-orange-200 ring-1 ring-orange-400/40"
+              >
+                <span aria-hidden="true">!</span> İnsan incelemesi gerekli
+              </span>
+            ) : null}
           </div>
           <p className="text-[15px] leading-relaxed text-slate-200" data-testid="verdict-sentence">
             {verdictSentence(result)}

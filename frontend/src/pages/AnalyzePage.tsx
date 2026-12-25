@@ -18,6 +18,7 @@ import { detectIocKind, groupOf } from "@/lib/iocKind";
 import type { IocGroup } from "@/lib/iocKind";
 import { logAnalyses } from "@/lib/analysisLog";
 import { clearRecent, pushRecent, readRecent } from "@/lib/recentAnalyses";
+import { verdictLevel } from "@/lib/verdict";
 
 function readIntent(state: unknown): AnalyzeIntent | null {
   const intent = (state as { intent?: Partial<AnalyzeIntent> } | null)?.intent;
@@ -68,7 +69,7 @@ export function AnalyzePage() {
       pushRecent(owner, {
         ioc: data.ioc,
         iocType: data.ioc_type,
-        level: data.risk.level,
+        level: verdictLevel(data.risk),
         score: data.risk.score,
         at: Date.now(),
       }),

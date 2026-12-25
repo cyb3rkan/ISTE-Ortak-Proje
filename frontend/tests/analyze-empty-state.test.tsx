@@ -158,16 +158,16 @@ describe("sources card without any verified key", () => {
 });
 
 describe("risk guide card", () => {
-  it("lists levels from Kritik down to Düşük with an action, collapsed until opened", async () => {
+  it("lists levels from Kritik down to Düşük, then Bilinmiyor, with an action, collapsed until opened", async () => {
     routes();
     renderPage();
     const card = await screen.findByRole("region", { name: "Sonuç nasıl okunur" });
     const rows = within(card).getAllByTestId("risk-guide-row");
     expect(rows.map((r) => within(r).getByTestId("risk-guide-level").textContent)).toEqual([
-      "Kritik", "Yüksek", "Orta", "Düşük",
+      "Kritik", "Yüksek", "Orta", "Düşük", "Bilinmiyor",
     ]);
     expect(rows.map((r) => within(r).getByTestId("risk-guide-action").textContent)).toEqual([
-      "Engelle", "İncele", "İzle", "İşlem yok",
+      "Engelle", "İncele", "İzle", "İşlem yok", "Güvenli sayma",
     ]);
     rows.forEach((row) => expect(row).not.toHaveAttribute("open"));
     await userEvent.click(within(rows[1]).getByTestId("risk-guide-level"));

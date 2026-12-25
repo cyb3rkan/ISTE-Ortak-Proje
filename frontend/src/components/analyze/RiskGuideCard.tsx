@@ -43,6 +43,15 @@ const LEVELS = [
     why: "Kaynaklar kötü bir şey bulmadı.",
     todo: "İşlem gerekmez; kapsam düşükse yeniden dene.",
   },
+  {
+    name: "Bilinmiyor",
+    lower: "bilinmiyor",
+    action: "Güvenli sayma",
+    dot: "bg-slate-400",
+    pill: "border-slate-400/30 bg-slate-400/[0.12] text-slate-200",
+    why: "Kaynaklar karar verecek kadar bilgi döndürmedi (ör. VirusTotal'da kaydı olmayan bir hash).",
+    todo: "Temiz kabul etme; bir süre sonra yeniden analiz et.",
+  },
 ] as const;
 
 export function RiskGuideCard() {

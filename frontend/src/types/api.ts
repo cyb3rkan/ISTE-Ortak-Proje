@@ -135,6 +135,19 @@ export interface RiskDTO {
   provider_coverage?: Record<string, number> | null;
   /** Providers that failed (error / timeout / rate limit). */
   unavailable_providers?: string[] | null;
+  /**
+   * Verdict to show. "UNKNOWN" when the evidence is insufficient (level then
+   * stays LOW, the scorer's floor). Absent on older results; use
+   * `verdictLevel()` rather than reading this or `level` directly.
+   */
+  verdict?: RiskLevel | null;
+  /** Sources contradict each other (e.g. VirusTotal malicious vs GreyNoise RIOT). */
+  requires_human_review?: boolean | null;
+  /**
+   * True only for LOW with a VirusTotal verdict and 0 malicious engines: the
+   * one case where the UI may say there is no known threat. Null on older results.
+   */
+  no_known_threat?: boolean | null;
 }
 
 export type EvidenceStatus = "complete" | "partial" | "insufficient_data";

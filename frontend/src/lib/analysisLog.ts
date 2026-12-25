@@ -12,6 +12,7 @@
  */
 import { parseTimestamp } from "@/components/report/reportLanguage";
 import type { EnrichmentDTO } from "@/types/api";
+import { verdictLevel } from "@/lib/verdict";
 
 export const MAX_LOG_ENTRIES = 1000;
 const PREFIX = "ioc-enricher:analysis-log:v1:";
@@ -106,7 +107,7 @@ export function logAnalyses(username: string, results: readonly EnrichmentDTO[],
       ioc: dto.ioc,
       fromCache,
       writtenAt: writtenAt(dto),
-      level: typeof dto.risk?.level === "string" ? dto.risk.level : "UNKNOWN",
+      level: verdictLevel(dto.risk),
       runId: run?.id ?? null,
       runAt: run?.at ?? null,
     });

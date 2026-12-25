@@ -216,7 +216,7 @@ const MIX: ReadonlyArray<{ key: LevelKey; label: string; swatch: string }> = [
   { key: "HIGH", label: "Yüksek", swatch: "bg-orange-400" },
   { key: "MEDIUM", label: "Orta", swatch: "bg-yellow-400" },
   { key: "LOW", label: "Düşük", swatch: "bg-green-400" },
-  { key: "UNKNOWN", label: "Belirsiz", swatch: "bg-slate-500" },
+  { key: "UNKNOWN", label: "Bilinmiyor", swatch: "bg-slate-500" },
 ];
 
 function mixLabel(summary: TabSummary): string {
@@ -378,7 +378,8 @@ const GUIDE: ReadonlyArray<{ level: string; label: string; action: string }> = [
   { level: "CRITICAL", label: "Kritik", action: "açma, engelle" },
   { level: "HIGH", label: "Yüksek", action: "açmadan önce sor" },
   { level: "MEDIUM", label: "Orta", action: "dikkatli ol" },
-  { level: "LOW", label: "Düşük", action: "sorun bulunmadı" },
+  { level: "LOW", label: "Düşük", action: "belirgin tehdit yok" },
+  { level: "UNKNOWN", label: "Bilinmiyor", action: "yeterli bilgi yok, güvenli sayma" },
 ];
 
 function ReadingGuide() {

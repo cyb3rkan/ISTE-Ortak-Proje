@@ -48,7 +48,7 @@ describe("Ne yapmalıyım? card", () => {
 
   it("does not call missing evidence safe", () => {
     const el = card(result("ipv4", "LOW", { evidence_status: "insufficient_data" }));
-    expect(within(el).getByTestId("action-verdict")).toHaveTextContent("Belirsiz");
+    expect(within(el).getByTestId("action-verdict")).toHaveTextContent("Bilinmiyor");
     expect(steps(el)[0]).toMatch(/güvenli kabul etme/i);
   });
 
@@ -58,9 +58,16 @@ describe("Ne yapmalıyım? card", () => {
     expect(steps(el)[0]).toMatch(/Ek bir işlem gerekmez/);
   });
 
-  it("tells a low result it can carry on, carefully", () => {
-    const el = card(result("domain", "LOW"));
+  it("tells a low result it can carry on only when the backend says there is no known threat", () => {
+    const el = card(result("domain", "LOW", { no_known_threat: true }));
     expect(within(el).getByTestId("action-verdict")).toHaveTextContent("Bilinen bir tehdit yok");
+    expect(steps(el)[0]).toMatch(/normal şekilde devam/);
+  });
+
+  it("stays careful on a low result without that answer (older results)", () => {
+    const el = card(result("domain", "LOW"));
+    expect(within(el).getByTestId("action-verdict")).toHaveTextContent("Belirgin tehdit yok");
+    expect(steps(el).join(" ")).not.toMatch(/normal şekilde devam/);
   });
 
   it("is not part of the SOC report", () => {

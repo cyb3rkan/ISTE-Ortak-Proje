@@ -1,6 +1,6 @@
 import { Card } from "@/components/common/Card";
-import { normalizeRiskLevel } from "@/lib/format";
 import type { BatchSummary as BatchSummaryType, EnrichmentDTO } from "@/types/api";
+import { verdictLevel } from "@/lib/verdict";
 
 function num(value: unknown): number {
   return typeof value === "number" ? value : 0;
@@ -38,7 +38,7 @@ const SEGMENTS = [
   { level: "HIGH", label: "Yüksek", fill: "bg-[linear-gradient(90deg,#fb923c,#fbbf24)]", dot: "bg-risk-high" },
   { level: "MEDIUM", label: "Orta", fill: "bg-[linear-gradient(90deg,#facc15,#fde68a)]", dot: "bg-risk-medium" },
   { level: "LOW", label: "Düşük", fill: "bg-[linear-gradient(90deg,#4ade80,#2dd4bf)]", dot: "bg-risk-low" },
-  { level: "UNKNOWN", label: "Belirsiz", fill: "bg-slate-400", dot: "bg-slate-400" },
+  { level: "UNKNOWN", label: "Bilinmiyor", fill: "bg-slate-400", dot: "bg-slate-400" },
   { level: "FAILED", label: "Başarısız", fill: "bg-slate-600", dot: "bg-slate-600" },
 ] as const;
 
@@ -46,7 +46,7 @@ const SEGMENTS = [
 function RiskDistribution({ results, failed }: { results: readonly EnrichmentDTO[]; failed: number }) {
   const counts = new Map<string, number>();
   for (const r of results) {
-    const level = normalizeRiskLevel(r.risk.level);
+    const level = verdictLevel(r.risk);
     const key = SEGMENTS.some((s) => s.level === level) ? level : "UNKNOWN";
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }

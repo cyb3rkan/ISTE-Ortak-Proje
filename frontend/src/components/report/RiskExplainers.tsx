@@ -10,10 +10,10 @@
 
 import { RiskGauge } from "@/components/risk/RiskGauge";
 import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
-import { normalizeRiskLevel } from "@/lib/format";
 import type { RiskDTO } from "@/types/api";
 import type { ReportAudience } from "./reportAudience";
 import { formatTimestamp } from "./reportLanguage";
+import { verdictLevel } from "@/lib/verdict";
 
 export function ConfidenceBar({ value, label }: { value: number; label: string }) {
   const pct = Math.max(0, Math.min(100, Math.round(value * 100)));
@@ -63,7 +63,7 @@ interface PanelProps {
 /** Risk score ve detection confidence — iki ayrı kavram, iki ayrı panel. */
 export function ScoreConfidencePanel({ risk, audience }: PanelProps) {
   const analyst = audience === "analyst";
-  const level = normalizeRiskLevel(risk.level);
+  const level = verdictLevel(risk);
   const strength = risk.evidence_strength ?? null;
   const confidenceLabel = analyst ? "Detection confidence (detection_confidence)" : "Detection confidence";
 
@@ -77,12 +77,12 @@ export function ScoreConfidencePanel({ risk, audience }: PanelProps) {
           Risk score{analyst ? " (score / level)" : ""}
         </h3>
         <div className="mt-2 flex flex-wrap items-center gap-4">
-          <RiskGauge score={risk.score} level={risk.level} />
+          <RiskGauge score={risk.score} level={level} />
           <div>
             <p className="text-xs text-slate-500">Risk level</p>
             <div className="mt-1">
               <RiskLevelBadge
-                level={risk.level}
+                level={level}
                 label={analyst ? undefined : LEVEL_PLAIN[level]}
               />
             </div>

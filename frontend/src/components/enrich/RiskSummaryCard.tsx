@@ -77,6 +77,7 @@ const APPLIED_FLOOR_LABEL: Record<string, string> = {
   phishing_fraud_plus_vt_floor: "Phishing/fraud + VT floor",
   phishing_otx_corroboration_floor: "Phishing + OTX corroboration",
   urlhaus_payload_pattern_floor: "URLhaus payload pattern floor",
+  network_vt_floor: "IP/domain VirusTotal floor",
   urlhaus_plus_vt_floor: "URLhaus + VT floor",
   benign_host_allowlist: "Benign host allowlist",
 };
@@ -103,11 +104,17 @@ function EvidenceStatusBanner({ risk }: { risk: RiskDTO }) {
       detail =
         "Bu IOC türü için sorgulanabilecek yapılandırılmış provider yok; analiz yapılamadı";
     } else if (unavailable.length > 0) {
+      // Some providers may still have answered (e.g. OTX) without enough evidence for a verdict.
+      const responded = coverage?.responded ?? 0;
       detail =
-        `Hiçbir provider kullanılabilir sonuç döndürmedi — yanıt vermedi: ${unavailable.join(", ")}` +
+        (responded > 0
+          ? `${responded} provider yanıt verdi ama karar için yeterli kanıt yok — yanıt vermedi: ${unavailable.join(", ")}`
+          : `Hiçbir provider kullanılabilir sonuç döndürmedi — yanıt vermedi: ${unavailable.join(", ")}`) +
         (notFound > 0 ? `; ${notFound} provider kayıt bulamadı` : "");
     } else if (notFound > 0) {
       detail = `Sorgulanan ${notFound} provider bu IOC için kayıt bulamadı (kanıt yok)`;
+    } else if ((coverage?.responded ?? 0) > 0) {
+      detail = `${coverage?.responded} provider yanıt verdi ama karar için yeterli kanıt yok`;
     } else {
       detail = "Hiçbir provider bu IOC için kullanılabilir sonuç döndürmedi";
     }

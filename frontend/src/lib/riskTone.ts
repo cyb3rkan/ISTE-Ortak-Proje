@@ -37,7 +37,7 @@ const LABELS: Record<string, string> = {
   LOW: "Düşük risk",
 };
 
-/** Turkish risk-level label for the verdict ("Belirsiz" when unknown). */
+/** Turkish risk-level label for the verdict ("Bilinmiyor" when unknown). */
 export function riskLabel(level: string | null | undefined): string {
-  return LABELS[normalizeRiskLevel(level)] ?? "Belirsiz";
+  return LABELS[normalizeRiskLevel(level)] ?? "Bilinmiyor";
 }

@@ -19,6 +19,7 @@ import type { SourceRow } from "@/lib/socSignals";
 import type { AIAnalysisDTO, EnrichmentDTO } from "@/types/api";
 
 import { BADGE_CLASS, formatWhen, VERDICT_CLASS } from "./socUi";
+import { verdictLevel } from "@/lib/verdict";
 
 const EVIDENCE_STATUS_LABEL: Readonly<Record<string, string>> = {
   complete: "tam",
@@ -101,7 +102,7 @@ export function TriageSummary({ result, showIndicator = true }: TriageSummaryPro
           label="Risk score"
           lang="en"
           value={<>{Math.round(risk.score)}<span className="text-xs font-normal text-slate-400">/100</span></>}
-          sub={<RiskLevelBadge level={risk.level} size="sm" />}
+          sub={<RiskLevelBadge level={verdictLevel(risk)} size="sm" />}
         />
         <Kpi
           label="Detection confidence"

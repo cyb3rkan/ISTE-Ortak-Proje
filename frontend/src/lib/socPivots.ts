@@ -11,6 +11,7 @@ import type { IocKind } from "@/lib/iocKind";
 import { parseTimestamp } from "@/components/report/reportLanguage";
 import { consensus, infraFacts, shortDate, sightings, sourceRows, VERDICT_LABEL } from "@/lib/socSignals";
 import type { EnrichmentDTO } from "@/types/api";
+import { verdictLevel } from "@/lib/verdict";
 
 type Family = "ip" | "domain" | "url" | "hash" | "email" | "other";
 
@@ -173,7 +174,7 @@ export function triageNote(result: EnrichmentDTO): string {
     risk.detection_confidence != null && Number.isFinite(risk.detection_confidence)
       ? ` · detection confidence %${Math.round(risk.detection_confidence * 100)}`
       : "";
-  lines.push(`- Risk: ${Math.round(risk.score)}/100 (${plain(risk.level)})${confidence}`);
+  lines.push(`- Risk: ${Math.round(risk.score)}/100 (${verdictLevel(risk)})${confidence}`);
   const cov = risk.provider_coverage;
   const coverage = risk.evidence_status
     ? `${EVIDENCE_LABEL[risk.evidence_status] ?? plain(risk.evidence_status)}${cov && Number.isFinite(cov.responded) && Number.isFinite(cov.queried) ? ` (${cov.responded}/${cov.queried})` : ""}`

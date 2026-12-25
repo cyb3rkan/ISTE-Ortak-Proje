@@ -28,6 +28,6 @@ describe("riskTone", () => {
     expect(riskLabel("HIGH")).toBe("Yüksek risk");
     expect(riskLabel("MEDIUM")).toBe("Orta risk");
     expect(riskLabel("LOW")).toBe("Düşük risk");
-    expect(riskLabel("whatever")).toBe("Belirsiz");
+    expect(riskLabel("whatever")).toBe("Bilinmiyor");
   });
 });

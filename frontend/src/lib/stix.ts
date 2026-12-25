@@ -7,6 +7,7 @@
 import { parseTimestamp } from "@/components/report/reportLanguage";
 import { normalizeRiskLevel } from "@/lib/format";
 import type { EnrichmentDTO } from "@/types/api";
+import { verdictLevel } from "@/lib/verdict";
 
 interface StixObject {
   type: string;
@@ -68,7 +69,7 @@ export function toStixBundle(results: readonly EnrichmentDTO[], now: Date = new 
   for (const r of results) {
     const pattern = stixPattern(r.ioc, r.ioc_type);
     if (!pattern) continue;
-    const level = normalizeRiskLevel(r.risk.level);
+    const level = verdictLevel(r.risk);
     const conf = r.risk.detection_confidence;
     const indicator: StixObject = {
       type: "indicator",

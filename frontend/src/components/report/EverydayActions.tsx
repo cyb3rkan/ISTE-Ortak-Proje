@@ -1,22 +1,25 @@
 /**
  * "Ne yapmalıyım?" — plain, indicator-specific steps for the everyday report.
  *
- * Chooses only from the backend's verdict inputs (risk level, evidence status,
- * known-test-file flag); it adds no threshold or score of its own.
+ * Chooses only from the backend's verdict inputs (verdict, human-review and
+ * no-known-threat flags, known-test-file flag); it adds no threshold or score
+ * of its own. "No known threat" is said only when the backend says so.
  */
 import { useId } from "react";
 
-import { normalizeRiskLevel } from "@/lib/format";
 import { detectIocKind, groupOf } from "@/lib/iocKind";
 import type { IocGroup } from "@/lib/iocKind";
+import { needsHumanReview, noKnownThreat, verdictLevel } from "@/lib/verdict";
 import type { EnrichmentDTO } from "@/types/api";
 
-type Tone = "danger" | "care" | "unknown" | "ok" | "test";
+type Tone = "danger" | "review" | "care" | "unknown" | "low" | "ok" | "test";
 
 const TONE: Readonly<Record<Tone, { label: string; dot: string; text: string }>> = {
   danger: { label: "Tehlikeli", dot: "bg-risk-critical", text: "text-red-300" },
   care: { label: "Dikkat", dot: "bg-risk-medium", text: "text-yellow-300" },
-  unknown: { label: "Belirsiz", dot: "bg-slate-400", text: "text-slate-300" },
+  review: { label: "İnsan incelemesi gerekli", dot: "bg-risk-high", text: "text-orange-300" },
+  unknown: { label: "Bilinmiyor", dot: "bg-slate-400", text: "text-slate-300" },
+  low: { label: "Belirgin tehdit yok", dot: "bg-risk-low", text: "text-green-300" },
   ok: { label: "Bilinen bir tehdit yok", dot: "bg-risk-low", text: "text-green-300" },
   test: { label: "Test dosyası", dot: "bg-indigo-300", text: "text-indigo-200" },
 };
@@ -70,7 +73,8 @@ export function actionPlan(result: EnrichmentDTO): { tone: Tone; steps: string[]
       ],
     };
   }
-  if (risk.evidence_status === "insufficient_data") {
+  const level = verdictLevel(risk);
+  if (level === "UNKNOWN" && risk.evidence_status === "insufficient_data") {
     return {
       tone: "unknown",
       steps: [
@@ -80,9 +84,20 @@ export function actionPlan(result: EnrichmentDTO): { tone: Tone; steps: string[]
       ],
     };
   }
-  const level = normalizeRiskLevel(risk.level);
   const danger = DANGER_STEPS[groupFor(result)];
   if (level === "CRITICAL" || level === "HIGH") return { tone: "danger", steps: danger };
+  if (needsHumanReview(result)) {
+    // Sources contradict each other (e.g. VirusTotal malicious, GreyNoise RIOT):
+    // a low score must not read as "nothing to do".
+    return {
+      tone: "review",
+      steps: [
+        "Kaynaklar birbiriyle çelişiyor; sonucu güvenli kabul etme.",
+        `Emin olana kadar: ${danger[0].charAt(0).toLocaleLowerCase("tr-TR")}${danger[0].slice(1)}`,
+        "Bilgi güvenliği ekibinden bu sonuca bakmasını iste.",
+      ],
+    };
+  }
   if (level === "MEDIUM") {
     return {
       tone: "care",
@@ -93,12 +108,22 @@ export function actionPlan(result: EnrichmentDTO): { tone: Tone; steps: string[]
       ],
     };
   }
-  if (level === "LOW") {
+  if (level === "LOW" && noKnownThreat(risk)) {
     return {
       tone: "ok",
       steps: [
         "Şu an bilinen bir tehdit görünmüyor; normal şekilde devam edebilirsin.",
         "Beklemediğin bir mesajda karşılaştıysan yine de dikkatli ol.",
+        "Şüphen varsa bilgi güvenliği ekibine sor.",
+      ],
+    };
+  }
+  if (level === "LOW") {
+    return {
+      tone: "low",
+      steps: [
+        "Kaynaklarda belirgin bir tehdit bulunmadı; ama bu, kesin olarak güvenli olduğu anlamına gelmez.",
+        "Beklemediğin bir mesajda karşılaştıysan dikkatli ol.",
         "Şüphen varsa bilgi güvenliği ekibine sor.",
       ],
     };

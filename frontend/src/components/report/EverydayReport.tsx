@@ -23,7 +23,7 @@ import { CopyButton } from "@/components/common/CopyButton";
 import { ProviderResults } from "@/components/enrich/ProviderResults";
 import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
 import { revealInvisible } from "@/lib/safeRender";
-import { needsHumanReview, noKnownThreat, verdictLevel } from "@/lib/verdict";
+import { humanReviewCause, noKnownThreat, verdictLevel, type HumanReviewCause } from "@/lib/verdict";
 import type { AIAnalysisDTO, EnrichmentDTO, RiskDTO } from "@/types/api";
 import { EverydayMitreSummary } from "./EverydayMitreSummary";
 import { CoveragePanel, LEVEL_PLAIN, ScoreConfidencePanel } from "./RiskExplainers";
@@ -43,6 +43,27 @@ interface Verdict {
   meaning: string;
   advice: string;
 }
+
+/** Plain answer when a person must look; the text names the real cause. */
+const REVIEW_VERDICT: Readonly<Record<HumanReviewCause, Verdict>> = {
+  conflict: {
+    headline: "Kaynaklar bu IOC hakkında birbiriyle çelişiyor; bir uzmanın bakması gerekiyor.",
+    meaning:
+      "Bir kaynak zararlı derken başka bir kaynak güvenilir diyor. Risk score bu yüzden tek başına yanıltıcı olabilir.",
+    advice: "Güvenli kabul etmeyin; bilgi güvenliği ekibinizden sonuca bakmasını isteyin.",
+  },
+  scanner: {
+    headline: "Bu adres bilinen bir internet tarayıcısına ait; bir uzmanın bakması gerekiyor.",
+    meaning:
+      "Bu tür kuruluşlar internetteki sistemleri araştırma amacıyla düzenli olarak tarar. Bazı kaynaklar bu taramayı zararlı olarak işaretliyor. Tarama zararsız olabilir, ama bu tek başına güvenli olduğu anlamına gelmez.",
+    advice: "Güvenli kabul etmeyin; bilgi güvenliği ekibinizden bu adresi beklediğiniz bir tarama olup olmadığına bakmasını isteyin.",
+  },
+  other: {
+    headline: "Bu sonucu bir uzmanın gözden geçirmesi gerekiyor.",
+    meaning: "Bulgular tek başına net bir karar vermeye yetmiyor. Risk score bu yüzden yanıltıcı olabilir.",
+    advice: "Güvenli kabul etmeyin; bilgi güvenliği ekibinizden sonuca bakmasını isteyin.",
+  },
+};
 
 /**
  * Sonucun sade anlatımı. Yalnızca backend'in verdiği seviye, kanıt kapsamı
@@ -83,15 +104,8 @@ function verdictFor(result: EnrichmentDTO): Verdict {
           "Bu adresle veya dosyayla etkileşime girmeyin (bağlantıya tıklamayın, dosyayı açmayın) ve kurumunuzun bilgi güvenliği ekibine bildirin.",
       };
   }
-  if (needsHumanReview(result)) {
-    return {
-      headline: "Kaynaklar bu IOC hakkında birbiriyle çelişiyor; bir uzmanın bakması gerekiyor.",
-      meaning:
-        "Bir kaynak zararlı derken başka bir kaynak güvenilir diyor. Risk score bu yüzden tek başına yanıltıcı olabilir.",
-      advice:
-        "Güvenli kabul etmeyin; bilgi güvenliği ekibinizden sonuca bakmasını isteyin.",
-    };
-  }
+  const review = humanReviewCause(result);
+  if (review) return REVIEW_VERDICT[review];
   switch (level) {
     case "MEDIUM":
       return {

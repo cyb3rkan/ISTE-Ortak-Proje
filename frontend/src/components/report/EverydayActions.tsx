@@ -9,7 +9,7 @@ import { useId } from "react";
 
 import { detectIocKind, groupOf } from "@/lib/iocKind";
 import type { IocGroup } from "@/lib/iocKind";
-import { needsHumanReview, noKnownThreat, verdictLevel } from "@/lib/verdict";
+import { humanReviewCause, noKnownThreat, verdictLevel, type HumanReviewCause } from "@/lib/verdict";
 import type { EnrichmentDTO } from "@/types/api";
 
 type Tone = "danger" | "review" | "care" | "unknown" | "low" | "ok" | "test";
@@ -22,6 +22,12 @@ const TONE: Readonly<Record<Tone, { label: string; dot: string; text: string }>>
   low: { label: "Belirgin tehdit yok", dot: "bg-risk-low", text: "text-green-300" },
   ok: { label: "Bilinen bir tehdit yok", dot: "bg-risk-low", text: "text-green-300" },
   test: { label: "Test dosyası", dot: "bg-indigo-300", text: "text-indigo-200" },
+};
+
+const REVIEW_FIRST_STEP: Readonly<Record<HumanReviewCause, string>> = {
+  conflict: "Kaynaklar birbiriyle çelişiyor; sonucu güvenli kabul etme.",
+  scanner: "Bu adres bilinen bir internet tarayıcısına ait; tarama zararsız olabilir ama sonucu güvenli kabul etme.",
+  other: "Bu sonucu bir uzmanın gözden geçirmesi gerekiyor; güvenli kabul etme.",
 };
 
 const DANGER_STEPS: Readonly<Record<IocGroup, string[]>> = {
@@ -86,13 +92,14 @@ export function actionPlan(result: EnrichmentDTO): { tone: Tone; steps: string[]
   }
   const danger = DANGER_STEPS[groupFor(result)];
   if (level === "CRITICAL" || level === "HIGH") return { tone: "danger", steps: danger };
-  if (needsHumanReview(result)) {
-    // Sources contradict each other (e.g. VirusTotal malicious, GreyNoise RIOT):
-    // a low score must not read as "nothing to do".
+  const review = humanReviewCause(result);
+  if (review) {
+    // A person must look (contradicting sources, a known scanner, or the AI asked):
+    // a low score must not read as "nothing to do". The first step names the cause.
     return {
       tone: "review",
       steps: [
-        "Kaynaklar birbiriyle çelişiyor; sonucu güvenli kabul etme.",
+        REVIEW_FIRST_STEP[review],
         `Emin olana kadar: ${danger[0].charAt(0).toLocaleLowerCase("tr-TR")}${danger[0].slice(1)}`,
         "Bilgi güvenliği ekibinden bu sonuca bakmasını iste.",
       ],

@@ -21,9 +21,28 @@ export function verdictLevel(risk: RiskVerdictInput | null | undefined): RiskLev
   return normalizeRiskLevel(risk.level);
 }
 
-/** Sources contradict each other or the AI asked for a person: the scorer's flag OR the AI's. */
+/** The scorer (contradicting sources, known scanner) or the AI asked for a person: either flag. */
 export function needsHumanReview(result: Pick<EnrichmentDTO, "risk" | "ai_analysis">): boolean {
   return result.risk?.requires_human_review === true || result.ai_analysis?.requires_human_review === true;
+}
+
+export type HumanReviewCause = "conflict" | "scanner" | "other";
+
+/**
+ * Why a person must look, so the plain-language copy states the real cause.
+ * Read only from the backend's `risk.review_cause` (sent in every view; the
+ * everyday view has no `reasons`, so reason text is never parsed):
+ * - "conflict": a trusted source (GreyNoise RIOT, AbuseIPDB whitelist) contradicts
+ *   VirusTotal. The backend sends this when both causes apply.
+ * - "scanner": a known internet scanner (Censys, Shadowserver, Modat…).
+ * - "other": the cause is not known (only the AI asked, or an older result
+ *   without the field). Neutral copy: never claim a contradiction.
+ * null when no review is needed.
+ */
+export function humanReviewCause(result: Pick<EnrichmentDTO, "risk" | "ai_analysis">): HumanReviewCause | null {
+  if (!needsHumanReview(result)) return null;
+  const cause = result.risk?.requires_human_review === true ? result.risk.review_cause : null;
+  return cause === "scanner" || cause === "conflict" ? cause : "other";
 }
 
 /** "No known threat" may be said only when the backend says so explicitly (null = older result: no). */

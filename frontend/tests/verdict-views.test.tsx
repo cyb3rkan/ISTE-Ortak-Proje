@@ -49,7 +49,15 @@ const RIOT = withRisk({
   breakdown: { virustotal: 4, abuseipdb: 0, shodan: 0, otx: 0, greynoise: 0, zerobounce: 0 },
   evidence_strength: "weak", evidence_status: "complete",
   provider_coverage: { queried: 2, responded: 2, failed: 0, not_found: 0 },
-  verdict: "LOW", requires_human_review: true, no_known_threat: false,
+  verdict: "LOW", requires_human_review: true, review_cause: "conflict", no_known_threat: false,
+  applied_floors: [], score_adjustments: [],
+});
+/** Known internet scanner (Censys), as the everyday view sends it: reasons stripped, cause in review_cause. */
+const SCANNER = withRisk({
+  score: 4, level: "LOW", reasons: [],
+  breakdown: { virustotal: 4, abuseipdb: 0, shodan: 0, otx: 0, greynoise: 0, zerobounce: 0 },
+  evidence_status: "complete",
+  verdict: "LOW", requires_human_review: true, review_cause: "scanner", no_known_threat: false,
   applied_floors: [], score_adjustments: [],
 });
 const CLEAN = withRisk({
@@ -130,6 +138,28 @@ describe("human review", () => {
     expect(screen.getByTestId("action-verdict")).toHaveTextContent("İnsan incelemesi gerekli");
     expect(screen.getByTestId("verdict-hero")).toHaveTextContent("İnsan incelemesi gerekli");
     expect(screen.getByTestId("everyday-report")).not.toHaveTextContent("Bilinen bir tehdit yok");
+  });
+
+  it("says the sources contradict each other in the RIOT case", () => {
+    renderWorkspace(withRisk({ ...RIOT.risk, reasons: [] }), "everyday");
+    expect(screen.getByTestId("everyday-report")).toHaveTextContent(/birbiriyle çelişiyor/);
+  });
+
+  it("does not claim a contradiction on older results without review_cause", () => {
+    renderWorkspace(withRisk({ ...RIOT.risk, reasons: [], review_cause: undefined }), "everyday");
+    const report = screen.getByTestId("everyday-report");
+    expect(screen.getByTestId("action-verdict")).toHaveTextContent("İnsan incelemesi gerekli");
+    expect(report).not.toHaveTextContent(/çelişiyor/);
+    expect(report).not.toHaveTextContent(/güvenilir diyor/);
+  });
+
+  it("names a known internet scanner instead of a contradiction", () => {
+    renderWorkspace(SCANNER, "everyday");
+    const report = screen.getByTestId("everyday-report");
+    expect(screen.getByTestId("action-verdict")).toHaveTextContent("İnsan incelemesi gerekli");
+    expect(report).toHaveTextContent(/bilinen bir internet tarayıcısına ait/);
+    expect(report).not.toHaveTextContent(/çelişiyor/);
+    expect(report).not.toHaveTextContent("Bilinen bir tehdit yok");
   });
 
   it("is flagged for analysts and in the CSV from the scorer's flag alone", () => {

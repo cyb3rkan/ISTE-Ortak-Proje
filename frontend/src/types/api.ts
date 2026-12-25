@@ -141,8 +141,15 @@ export interface RiskDTO {
    * `verdictLevel()` rather than reading this or `level` directly.
    */
   verdict?: RiskLevel | null;
-  /** Sources contradict each other (e.g. VirusTotal malicious vs GreyNoise RIOT). */
+  /** A person must look: sources contradict, or the IP is a known internet scanner. */
   requires_human_review?: boolean | null;
+  /**
+   * Why `requires_human_review` is set: "conflict" (a trusted source such as
+   * GreyNoise RIOT contradicts VirusTotal) or "scanner" (known internet scanner).
+   * Sent in every view, including everyday where `reasons` is empty. Null/absent
+   * on older results; read it through `humanReviewCause()`.
+   */
+  review_cause?: "conflict" | "scanner" | null;
   /**
    * True only for LOW with a VirusTotal verdict and 0 malicious engines: the
    * one case where the UI may say there is no known threat. Null on older results.

@@ -201,7 +201,7 @@ class RiskScore:
     # internet scanner). ``None`` when the score asks for no review.
     review_cause: Optional[str] = None
     # True only for a LOW score that VirusTotal's engines confirmed (it
-    # answered, 0 malicious) and that AbuseIPDB / GreyNoise do not contradict.
+    # answered, 0 malicious, 0 suspicious) and that AbuseIPDB / GreyNoise do not contradict.
     # ``None`` for results from before this field.
     no_known_threat: Optional[bool] = None
 

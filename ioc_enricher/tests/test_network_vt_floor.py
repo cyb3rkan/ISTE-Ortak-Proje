@@ -302,3 +302,14 @@ def test_review_cause_reaches_the_everyday_view(results, cause):
     text = everyday_markdown(everyday)
     assert ("bilinen bir internet tarayıcısı" in text) is (cause == "scanner")
     assert ("kaynaklar çelişiyor" in text) is (cause == "conflict")
+
+
+@pytest.mark.parametrize("value,kind", [
+    (IP, IOCType.IPV4), (DOMAIN, IOCType.DOMAIN), (SHA, IOCType.SHA256),
+    ("https://example.org/", IOCType.URL)])
+@pytest.mark.parametrize("suspicious,expected", [(0, True), (1, False)])
+def test_a_suspicious_engine_hides_no_known_threat(value, kind, suspicious, expected):
+    vt = _ok("VirusTotal", malicious_count=0, suspicious_count=suspicious, total_engines=92)
+    risk = _score(value, kind, vt)
+    assert (risk.score, risk.level) == (0, RiskLevel.LOW)
+    assert risk.no_known_threat is expected

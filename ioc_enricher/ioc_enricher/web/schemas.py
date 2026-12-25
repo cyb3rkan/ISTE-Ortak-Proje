@@ -212,7 +212,7 @@ class RiskDTO(BaseModel):
     requires_human_review: Optional[bool] = None
     # Which of the two: "conflict" | "scanner". Absent without a review.
     review_cause: Optional[str] = None
-    # LOW, VirusTotal answered with 0 malicious, and neither AbuseIPDB nor
+    # LOW, VirusTotal answered with 0 malicious and 0 suspicious, and neither AbuseIPDB nor
     # GreyNoise reports anything adverse. Only then may a client
     # say that no threat is known.
     no_known_threat: Optional[bool] = None

@@ -111,7 +111,7 @@ eşikleri değiştirir.
 | `evidence_status` | Kanıtla yanıt veren yoksa veya VirusTotal'ın hüküm vermediği bir hash `LOW` seviyesindeyse `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
 | `verdict` | Gösterilecek sonuç: `insufficient_data` ise `UNKNOWN`, değilse `level` |
 | `review_cause` | `risk.requires_human_review` nedeni: `conflict` (GreyNoise RIOT veya AbuseIPDB whitelist) ya da `scanner` (bilinen internet tarayıcısı); ikisi de varsa `conflict` |
-| `no_known_threat` | Yalnızca `LOW` skorda, VirusTotal hüküm verdiyse, zararlı diyen motor yoksa ve AbuseIPDB (güven > %0 veya Tor) ya da GreyNoise (`malicious` veya gürültü) olumsuz sinyal vermiyorsa `true`; arayüz "bilinen bir tehdit yok" ifadesini yalnızca o zaman kullanır |
+| `no_known_threat` | Yalnızca `LOW` skorda, VirusTotal hüküm verdiyse, zararlı veya şüpheli diyen motor yoksa ve AbuseIPDB (güven > %0 veya Tor) ya da GreyNoise (`malicious` veya gürültü) olumsuz sinyal vermiyorsa `true`; arayüz "bilinen bir tehdit yok" ifadesini yalnızca o zaman kullanır |
 
 VirusTotal'da kaydı olmayan bir hash'te OTX pulse'ları tek başına kanıt
 sayılmaz: pulse bir bahistir, zararlı hükmü değildir.

@@ -77,7 +77,7 @@ score  = min(points, 35)
 | 35 | 5 | 70 | 17 |
 | 70 | 0 | 70 | 35 |
 
-A `0/N` answer adds a reason ("0/N engines flagged as malicious", naming
+A `0/N` answer adds a reason ("0/N engine malicious olarak işaretledi", naming
 providers that disagree), never a "clean" verdict. For hash IOCs strong
 VirusTotal ratios trigger score floors of 55/75/85 (90 with OTX
 corroboration), and URL scoring uses VirusTotal detections and categories —

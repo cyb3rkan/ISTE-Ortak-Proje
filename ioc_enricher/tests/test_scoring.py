@@ -377,7 +377,7 @@ class TestEicarRecognition:
         )
         joined = " ".join(risk.reasons).lower()
         # The reasons list should mention test-file recognition.
-        assert "eicar" in joined or "test-file" in joined
+        assert "eicar test dosyası tanındı" in joined
 
     def test_eicar_only_applies_for_hash_types(self):
         """Even if the value happens to look hex-ish, non-hash types stay clean."""

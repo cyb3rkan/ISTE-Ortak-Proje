@@ -332,8 +332,8 @@ class RiskScorer:
                 if ratio_ok and total_ok and mal_ok:
                     floor_applied = floor
                     floor_reason = (
-                        f"Hash floor: VT ratio {vt_ratio:.2f} "
-                        f"({vt_malicious}/{vt_total}) → score floor {floor}."
+                        f"Hash floor: VT oranı {vt_ratio:.2f} "
+                        f"({vt_malicious}/{vt_total}) → skor tabanı {floor}."
                     )
                     break
 
@@ -342,12 +342,12 @@ class RiskScorer:
             if strong_vt and otx_pulses >= 25:
                 floor_applied = max(floor_applied or 0, 90)
                 floor_reason = (
-                    f"Cross-provider boost: strong VT + OTX pulses={otx_pulses} → score floor 90."
+                    f"Provider'lar arası doğrulama: güçlü VT + OTX pulse={otx_pulses} → skor tabanı 90."
                 )
             elif strong_vt and otx_pulses >= 10:
                 floor_applied = max(floor_applied or 0, 85)
                 floor_reason = (
-                    f"Cross-provider boost: strong VT + OTX pulses={otx_pulses} → score floor 85."
+                    f"Provider'lar arası doğrulama: güçlü VT + OTX pulse={otx_pulses} → skor tabanı 85."
                 )
 
             if floor_applied is not None and floor_applied > total:
@@ -445,7 +445,7 @@ class RiskScorer:
             detection_confidence = max(detection_confidence, 0.95)
             evidence_strength = evidence_strength or "very_strong"
             reasons.append(
-                f"{test_family} test-file recognised — treat as detection-validation sample."
+                f"{test_family} test dosyası tanındı — detection doğrulama örneği olarak değerlendirin."
             )
 
         log.debug(
@@ -580,8 +580,8 @@ class RiskScorer:
         _, malicious, total = self._extract_vt_signal(result)
         if not total:
             return (
-                "VirusTotal: no engine results for this IOC — no verdict, "
-                "not a clean result."
+                "VirusTotal: bu IOC için engine sonucu yok — verdict yok; "
+                "bu, temiz sonuç anlamına gelmez."
             )
         if malicious or self._extract_vt_suspicious(result):
             return None
@@ -591,10 +591,10 @@ class RiskScorer:
         ]
         if disagreeing:
             return (
-                f"VirusTotal: 0/{total} engines flagged as malicious — "
-                f"disagrees with {', '.join(disagreeing)}."
+                f"VirusTotal: 0/{total} engine malicious olarak işaretledi — "
+                f"şu provider'larla çelişiyor: {', '.join(disagreeing)}."
             )
-        return f"VirusTotal: 0/{total} engines flagged as malicious."
+        return f"VirusTotal: 0/{total} engine malicious olarak işaretledi."
 
     # ------------------------------------------------------------------
     # Per-provider scoring methods
@@ -624,10 +624,10 @@ class RiskScorer:
         reasons: list[str] = []
         active: list[str] = []
         if malicious > 0:
-            reasons.append(f"VirusTotal: {malicious}/{total} engines flagged as malicious.")
+            reasons.append(f"VirusTotal: {malicious}/{total} engine malicious olarak işaretledi.")
             active.append(f"VT.malicious_count={malicious}")
         if suspicious > 0:
-            reasons.append(f"VirusTotal: {suspicious}/{total} engines flagged as suspicious.")
+            reasons.append(f"VirusTotal: {suspicious}/{total} engine suspicious olarak işaretledi.")
             active.append(f"VT.suspicious_count={suspicious}")
 
         return points, reasons, active
@@ -649,12 +649,12 @@ class RiskScorer:
         reasons: list[str] = []
         active: list[str] = []
         if confidence > 0:
-            reasons.append(f"AbuseIPDB: {confidence}% abuse confidence, {total_reports} reports.")
+            reasons.append(f"AbuseIPDB: abuse confidence %{confidence}, {total_reports} rapor.")
             active.append(f"AbuseIPDB.abuse_confidence_score={confidence}")
             active.append(f"AbuseIPDB.total_reports={total_reports}")
         if is_tor:
             points = min(25, points + 5)
-            reasons.append("AbuseIPDB: IP is a known Tor exit node.")
+            reasons.append("AbuseIPDB: IP bilinen bir Tor exit node.")
             active.append("AbuseIPDB.is_tor=True")
 
         return min(25, points), reasons, active
@@ -681,7 +681,7 @@ class RiskScorer:
 
         return (
             points,
-            [f"OTX: associated with {pulse_count} threat pulse(s)."],
+            [f"OTX: {pulse_count} threat pulse ile ilişkili."],
             [f"OTX.pulse_count={pulse_count}"],
         )
 
@@ -704,7 +704,7 @@ class RiskScorer:
         if risky_ports:
             points += min(5, len(risky_ports) * 2)
             reasons.append(
-                f"Shodan: {len(risky_ports)} high-risk port(s) exposed "
+                f"Shodan: internete açık {len(risky_ports)} yüksek riskli port "
                 f"({', '.join(map(str, risky_ports[:5]))})."
             )
             active.append(f"Shodan.risky_ports={risky_ports[:5]}")
@@ -712,7 +712,7 @@ class RiskScorer:
         if vulns:
             cve_points = min(5, len(vulns) * 2)
             points += cve_points
-            reasons.append(f"Shodan: {len(vulns)} CVE(s) associated ({', '.join(vulns[:3])}).")
+            reasons.append(f"Shodan: ilişkili {len(vulns)} CVE ({', '.join(vulns[:3])}).")
             active.append(f"Shodan.vulns={vulns[:3]}")
 
         return min(10, points), reasons, active
@@ -730,12 +730,12 @@ class RiskScorer:
         riot = data.get("riot", False)
 
         if riot:
-            return 0, ["GreyNoise: IP is part of known-benign internet infrastructure (RIOT)."], ["GreyNoise.riot=True"]
+            return 0, ["GreyNoise: IP, bilinen benign internet altyapısına ait (RIOT)."], ["GreyNoise.riot=True"]
 
         if classification == "malicious":
-            return 10, ["GreyNoise: IP classified as malicious."], ["GreyNoise.classification=malicious"]
+            return 10, ["GreyNoise: IP malicious olarak sınıflandırıldı."], ["GreyNoise.classification=malicious"]
         if noise:
-            return 3, ["GreyNoise: IP observed as internet background noise (scanner)."], ["GreyNoise.noise=True"]
+            return 3, ["GreyNoise: IP, internet background noise (scanner) olarak gözlemlendi."], ["GreyNoise.noise=True"]
 
         return 0, [], []
 
@@ -760,24 +760,24 @@ class RiskScorer:
 
         if sub_status == "toxic":
             points += 3
-            reasons.append("ZeroBounce: toxic address — known for abuse/spam or bot-created.")
+            reasons.append("ZeroBounce: toxic adres — abuse/spam ile biliniyor veya bot tarafından oluşturulmuş.")
             active.append("ZeroBounce.sub_status=toxic")
         if status == "spamtrap":
             points += 2
-            reasons.append("ZeroBounce: address is believed to be a spam trap.")
+            reasons.append("ZeroBounce: adresin spam trap olduğu düşünülüyor.")
             active.append("ZeroBounce.status=spamtrap")
         if status == "abuse":
             points += 1
-            reasons.append("ZeroBounce: address belongs to a known abuser/complainer.")
+            reasons.append("ZeroBounce: adres, bilinen bir abuse/şikâyet kaynağına ait.")
             active.append("ZeroBounce.status=abuse")
         if sub_status == "disposable":
             points += 1
-            reasons.append("ZeroBounce: disposable/throwaway email address.")
+            reasons.append("ZeroBounce: tek kullanımlık (disposable) e-posta adresi.")
             active.append("ZeroBounce.sub_status=disposable")
         age = data.get("domain_age_days")
         if isinstance(age, int) and not isinstance(age, bool) and age < _NEW_EMAIL_DOMAIN_DAYS:
             points += 1
-            reasons.append(f"ZeroBounce: email domain is only {age} day(s) old.")
+            reasons.append(f"ZeroBounce: e-posta domain'i yalnızca {age} günlük.")
             active.append(f"ZeroBounce.domain_age_days={age}")
 
         return min(5, points), reasons, active
@@ -1172,7 +1172,7 @@ class RiskScorer:
             active.append("URL.category=known_infection_source")
             applied_signals.append("known_infection_source_category")
             reasons.append(
-                "Provider category flagged this URL as a known infection source."
+                "Provider kategorisi bu URL'yi known infection source olarak işaretledi."
             )
         elif has_phishing_cat:
             extra += _item(
@@ -1181,8 +1181,8 @@ class RiskScorer:
             active.append("URL.category=phishing_fraud")
             applied_signals.append("phishing_fraud_category")
             reasons.append(
-                "Provider category flagged this URL with phishing/fraud "
-                f"label ({', '.join(suspicious_categories[:3])})."
+                "Provider kategorisi bu URL'yi phishing/fraud olarak etiketledi "
+                f"({', '.join(suspicious_categories[:3])})."
             )
         elif has_malware_cat:
             extra += _item(
@@ -1191,7 +1191,7 @@ class RiskScorer:
             active.append("URL.category=malware_family")
             applied_signals.append("malware_family_category")
             reasons.append(
-                "Provider category flagged this URL with a malicious label "
+                "Provider kategorisi bu URL'yi malicious olarak etiketledi "
                 f"({', '.join(suspicious_categories[:3])})."
             )
 
@@ -1207,8 +1207,8 @@ class RiskScorer:
             applied_signals.append("suspicious_or_newly_registered_category")
             if is_newly_registered:
                 reasons.append(
-                    "Provider tagged the host as a newly registered website "
-                    "— elevated phishing/typosquatting risk window."
+                    "Provider host'u yeni kayıtlı bir site olarak etiketledi "
+                    "— phishing/typosquatting riskinin yüksek olduğu dönem."
                 )
 
         # ----- Suspicious-count contribution (separate from malicious) -----
@@ -1229,15 +1229,15 @@ class RiskScorer:
                 )
                 applied_signals.append("download_binary_content_type")
                 reasons.append(
-                    "URL serves binary payload "
-                    f"(content-type={content_type}) on a download-shaped path."
+                    "URL, indirme biçimli bir path üzerinden binary payload sunuyor "
+                    f"(content-type={content_type})."
                 )
             elif download_shape:
                 # Shape only: its points count under the pattern cap above.
                 applied_signals.append("download_path")
                 reasons.append(
-                    "URL path is download-shaped (download.php / /download / "
-                    "get.php) — common phishing distribution pattern."
+                    "URL path'i indirme biçiminde (download.php / /download / "
+                    "get.php) — yaygın bir phishing dağıtım pattern'i."
                 )
             elif binary_ct:
                 extra += _item(
@@ -1247,7 +1247,7 @@ class RiskScorer:
                 applied_signals.append("binary_content_type")
                 reasons.append(
                     f"URL last_http_response_content_type={content_type} — "
-                    "binary payload distribution."
+                    "binary payload dağıtımı."
                 )
             active.append(f"URL.content_type={content_type or 'n/a'}")
             if isinstance(http_status, int):
@@ -1314,16 +1314,16 @@ class RiskScorer:
         if pattern_floors and ip_url and non_std and url_sig.get("suspicious_extension"):
             floor = max(floor, 45)
             reasons.append(
-                "URL pattern: IP-based host + non-standard port + "
-                "suspicious script extension."
+                "URL pattern: IP tabanlı host + standart dışı port + "
+                "şüpheli script uzantısı."
             )
 
         # IP host + .sh + VT corroboration.
         if pattern_floors and ip_url and has_sh and vt_mal >= 5:
             floor = max(floor, 55)
             reasons.append(
-                f"IP-based shell-script URL corroborated by "
-                f"{vt_mal}/{vt_tot or 'n'} VT engines."
+                f"IP tabanlı shell script URL'si "
+                f"{vt_mal}/{vt_tot or 'n'} VT engine tarafından doğrulandı."
             )
 
         # known_infection_source + VT corroboration.
@@ -1331,8 +1331,8 @@ class RiskScorer:
             floor = max(floor, 60)
             applied_signals.append("known_infection_plus_vt_floor")
             reasons.append(
-                f"known infection source category corroborated by "
-                f"{vt_mal}/{vt_tot or 'n'} VT engines."
+                f"known infection source kategorisi "
+                f"{vt_mal}/{vt_tot or 'n'} VT engine tarafından doğrulandı."
             )
 
         # Phishing/fraud category + VT corroboration is the
@@ -1342,8 +1342,8 @@ class RiskScorer:
             floor = max(floor, 45)
             applied_signals.append("phishing_fraud_plus_vt_floor")
             reasons.append(
-                f"phishing/fraud category corroborated by "
-                f"{vt_mal}/{vt_tot or 'n'} VT engines."
+                f"phishing/fraud kategorisi "
+                f"{vt_mal}/{vt_tot or 'n'} VT engine tarafından doğrulandı."
             )
             # If we also have OTX corroboration push a hair higher so
             # the verdict comfortably sits in MEDIUM rather than the
@@ -1356,8 +1356,8 @@ class RiskScorer:
         if pattern_floors and ip_url and has_sh and has_known_infection and vt_mal >= 10:
             floor = max(floor, 70)
             reasons.append(
-                "IP-based shell-script URL + known infection source "
-                f"category + {vt_mal} VT detections → HIGH."
+                "IP tabanlı shell script URL'si + known infection source "
+                f"kategorisi + {vt_mal} VT detection → HIGH."
             )
 
         # URLhaus-like payload pattern (IP host + non-standard port +
@@ -1369,22 +1369,22 @@ class RiskScorer:
             floor = max(floor, 65)
             applied_signals.append("urlhaus_payload_pattern_floor")
             reasons.append(
-                "URLhaus-like payload pattern corroborated by provider "
-                "evidence: IP host on non-standard port serving an "
-                "executable / shell payload."
+                "URLhaus benzeri payload pattern'i provider kanıtıyla "
+                "doğrulandı: standart dışı porttaki IP host, "
+                "executable / shell payload sunuyor."
             )
             if vt_mal >= 10:
                 floor = max(floor, 75)
                 applied_signals.append("urlhaus_plus_vt_floor")
                 reasons.append(
-                    f"URLhaus pattern + {vt_mal} VT detections → strong HIGH."
+                    f"URLhaus pattern + {vt_mal} VT detection → güçlü HIGH."
                 )
 
         if is_benign:
             applied_signals.insert(0, "benign_host_allowlist")
             reasons.append(
-                "Benign host allowlist: URL pattern rules do not apply; "
-                "provider evidence still counts."
+                "Benign host allowlist: URL pattern kuralları uygulanmaz; "
+                "provider kanıtı yine de sayılır."
             )
 
         return extra, floor, reasons, active, applied_signals, items

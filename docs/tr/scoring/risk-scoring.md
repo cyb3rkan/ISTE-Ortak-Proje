@@ -28,8 +28,8 @@ Yalnızca `success` durumlu bir sağlayıcı sonucu puan ekler; `not_found`,
 | ZeroBounce | 5 | toxic +3, spam tuzağı +2, kötüye kullanım (abuse) +1, tek kullanımlık adres +1, 30 günden yeni e-posta alan adı +1, en fazla 5; invalid / catch-all / unknown / role-based 0 puan |
 
 Toplam, sağlayıcı zarfıdır (`breakdown`). Tespit içermeyen VirusTotal
-yanıtları açıklayıcı bir gerekçe ekler: "no engine results … no verdict, not
-a clean result" veya "0/N engines flagged … disagrees with …".
+yanıtları açıklayıcı bir gerekçe ekler: "engine sonucu yok — verdict yok …"
+veya "0/N engine malicious olarak işaretledi — şu provider'larla çelişiyor: …".
 
 ---
 

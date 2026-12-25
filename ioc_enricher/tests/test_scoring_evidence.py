@@ -191,7 +191,7 @@ class TestAllowlistKeepsProviderEvidence:
     def test_reasons_only_claim_lifts_that_applied(self, results, value) -> None:
         risk = _score(results, value, IOCType.URL)
         keys = {a.key for a in risk.score_adjustments}
-        if any("Provider category flagged" in r for r in risk.reasons):
+        if any("Provider kategorisi" in r for r in risk.reasons):
             assert keys & {"phishing_fraud_category", "malware_family_category",
                            "known_infection_source_category"}
         assert _reconciles(risk)
@@ -231,7 +231,7 @@ class TestProviderStatesStayDistinct:
     def test_no_engine_result_is_named_in_the_reasons(self) -> None:
         risk = _score({"VirusTotal": _ok("VirusTotal", {"malicious_count": 0, "total_engines": 0})},
                       "203.0.113.20", IOCType.IPV4)
-        assert any("VirusTotal" in r and "no verdict" in r for r in risk.reasons)
+        assert any("VirusTotal" in r and "verdict yok" in r for r in risk.reasons)
 
     @pytest.mark.parametrize("status", [
         ProviderStatus.ERROR, ProviderStatus.TIMEOUT, ProviderStatus.RATE_LIMITED,
@@ -275,7 +275,7 @@ class TestNoEvidenceIsNotClean:
         risk = _score(results, "example.org", IOCType.DOMAIN)
         assert risk.evidence_status == "insufficient_data"
         assert risk.evidence_strength == "none"
-        assert not any("0/" in r or "clean" in r.lower() for r in risk.reasons)
+        assert not any("0/" in r or "temiz" in r.lower() for r in risk.reasons)
 
 
 # ---------------------------------------------------------------------------
@@ -295,7 +295,7 @@ class TestConflictingSourcesAreExplained:
         assert risk.evidence_strength == "moderate"
         assert any(r.startswith("AbuseIPDB:") for r in risk.reasons)
         conflict = [r for r in risk.reasons if r.startswith("VirusTotal: 0/90")]
-        assert conflict and "AbuseIPDB" in conflict[0] and "disagree" in conflict[0]
+        assert conflict and "AbuseIPDB" in conflict[0] and "çelişiyor" in conflict[0]
 
     def test_clean_virustotal_against_otx_mentions(self) -> None:
         results = {
@@ -317,7 +317,7 @@ class TestConflictingSourcesAreExplained:
 
     def test_clean_virustotal_alone_is_not_called_a_conflict(self) -> None:
         risk = _score({"VirusTotal": _ok("VirusTotal", _VT_CLEAN)}, "203.0.113.20", IOCType.IPV4)
-        assert not any("disagree" in r for r in risk.reasons)
+        assert not any("çelişiyor" in r for r in risk.reasons)
 
 
 # ---------------------------------------------------------------------------

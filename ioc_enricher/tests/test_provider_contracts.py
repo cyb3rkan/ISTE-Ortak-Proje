@@ -1077,7 +1077,7 @@ class TestUnconfiguredProviders:
         risk = result.risk_score
         assert risk.provider_coverage == {"queried": 0, "responded": 0, "failed": 0, "not_found": 0}
         assert risk.evidence_status == "insufficient_data"
-        assert not any("clean" in r.lower() or "0/" in r for r in risk.reasons)
+        assert not any("temiz" in r.lower() or "0/" in r for r in risk.reasons)
 
     def test_configured_but_unanswered_is_a_failure_not_absence(self, tmp_path):
         enricher = self._enricher(_OnlyVirusTotal, tmp_path)

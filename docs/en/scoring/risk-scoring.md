@@ -28,8 +28,9 @@ Only a provider result with status `success` adds points; `not_found`,
 | ZeroBounce | 5 | toxic +3, spam trap +2, abuse +1, disposable +1, email domain younger than 30 days +1, capped at 5; invalid / catch-all / unknown / role-based score 0 |
 
 The sum is the provider envelope (`breakdown`). VirusTotal answers without a
-detection add an explanatory reason: "no engine results … no verdict, not a
-clean result" or "0/N engines flagged … disagrees with …".
+detection add an explanatory reason (reason texts are Turkish): "engine
+sonucu yok — verdict yok …" (no verdict, not a clean result) or "0/N engine
+malicious olarak işaretledi — şu provider'larla çelişiyor: …".
 
 ---
 

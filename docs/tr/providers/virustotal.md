@@ -78,7 +78,7 @@ skor = min(puan, 35)
 | 35 | 5 | 70 | 17 |
 | 70 | 0 | 70 | 35 |
 
-`0/N` yanıtı bir gerekçe ekler ("0/N engines flagged as malicious", aksi
+`0/N` yanıtı bir gerekçe ekler ("0/N engine malicious olarak işaretledi", aksi
 yöndeki sağlayıcıları anarak); hiçbir zaman "temiz" hükmü vermez. Hash
 IOC'lerinde güçlü VirusTotal oranları 55/75/85 skor floor'larını (OTX
 desteğiyle 90) tetikler; URL puanlaması VirusTotal tespitlerini ve

@@ -136,7 +136,7 @@ sağlayıcının kullanılabilir veri döndürmediği bir çalıştırma asla te
 | `table` | `Evidence Status`, `Providers With Data`, `Unavailable Providers` satırları; `Not enough data; not a clean verdict` notu |
 | `markdown` | `Evidence Status` metrik satırı; "Insufficient data" / "Partial coverage" notu |
 | `json`, `ndjson` | `verdict`, `evidence_status`, `provider_coverage`, `unavailable_providers` |
-| `--file` toplu satırı | `(insufficient data — not a clean verdict)` veya `(partial: N provider(s) unavailable)`; ✅ yerine ❔ |
+| `--file` toplu satırı | `(insufficient data — not a clean verdict)` veya `(partial: N provider(s) unavailable)`, karar insana kalıyorsa ayrıca `(human review required)`; ✅ yerine ❔ veya ⚠️ |
 
 JSON kaydının üst düzey anahtarları şunlardır: `metadata` (`ioc`,
 `ioc_type`, `timestamp`, `execution_time_s`, `from_cache`),

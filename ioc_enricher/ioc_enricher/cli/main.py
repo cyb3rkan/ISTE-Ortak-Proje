@@ -24,7 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from ioc_enricher import IOCEnricher, __version__
-from ioc_enricher.reports.generator import ReportGenerator, terminal_safe
+from ioc_enricher.reports.generator import ReportGenerator, needs_human_review, terminal_safe
 from ioc_enricher.utils.cache import Cache
 from ioc_enricher.utils.config import Config
 from ioc_enricher.utils.logger import wants_colour
@@ -78,8 +78,26 @@ def _print_result_terminal(result, reporter: ReportGenerator) -> None:
     print(reporter.to_terminal(result, colour=_use_colour(sys.stdout)))
 
 
+def _batch_icon(result) -> str:
+    rs = result.risk_score
+    if getattr(rs, "evidence_status", None) == "insufficient_data":
+        return "❔"
+    if rs.score > 80:
+        return "🚨"
+    return "⚠️" if rs.score > 50 or needs_human_review(result) else "✅"
+
+
 def _evidence_note(result) -> str:
-    """Batch-line suffix: a score without usable provider data is no verdict."""
+    """Batch-line suffix: evidence gaps, and whether a person has to decide."""
+    note = _coverage_note(result)
+    # "Insufficient data" already says that this is no verdict.
+    if result.risk_score.verdict != "UNKNOWN" and needs_human_review(result):
+        note += "  (human review required)"
+    return note
+
+
+def _coverage_note(result) -> str:
+    """A score without usable provider data is no verdict."""
     rs = result.risk_score
     status = getattr(rs, "evidence_status", None)
     if status == "insufficient_data":
@@ -228,9 +246,7 @@ def main(argv: list[str] | None = None) -> int:
             if isinstance(res, Exception):
                 print(f"  ❌ {terminal_safe(raw)}  →  {terminal_safe(res)}")
             else:
-                icon = "🚨" if res.risk_score.score > 80 else "⚠️" if res.risk_score.score > 50 else "✅"
-                if getattr(res.risk_score, "evidence_status", None) == "insufficient_data":
-                    icon = "❔"
+                icon = _batch_icon(res)
                 print(f"  {icon} {terminal_safe(raw):<45}  score={res.risk_score.score:>3}  "
                       f"{res.risk_score.verdict}{_evidence_note(res)}")
                 saved = _save_report(reporter, res, args.save)

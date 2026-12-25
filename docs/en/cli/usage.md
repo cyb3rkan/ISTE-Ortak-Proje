@@ -132,7 +132,7 @@ no provider returned usable data never reads as a clean `0/100 LOW`:
 | `table` | `Evidence Status`, `Providers With Data`, `Unavailable Providers` rows; `Not enough data; not a clean verdict` note |
 | `markdown` | `Evidence Status` metric row; "Insufficient data" / "Partial coverage" note |
 | `json`, `ndjson` | `verdict`, `evidence_status`, `provider_coverage`, `unavailable_providers` |
-| `--file` batch line | `(insufficient data — not a clean verdict)` or `(partial: N provider(s) unavailable)`; ❔ instead of ✅ |
+| `--file` batch line | `(insufficient data — not a clean verdict)` or `(partial: N provider(s) unavailable)`, plus `(human review required)` when a person has to decide; ❔ or ⚠️ instead of ✅ |
 
 The JSON record has the top-level keys `metadata` (`ioc`, `ioc_type`,
 `timestamp`, `execution_time_s`, `from_cache`), `risk_assessment` (`score`,

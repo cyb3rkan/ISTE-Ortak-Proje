@@ -233,3 +233,30 @@ def test_no_scanner_exception_without_an_abuseipdb_answer(status):
 def test_a_scanner_below_the_floor_is_not_flagged():
     risk = _score(IP, IOCType.IPV4, _vt(4), _abuse("censys.com"))
     assert risk.requires_human_review is False
+
+
+# --- the review flag in every text output ---------------------------------------------
+
+@pytest.mark.parametrize("with_ai", [True, False])
+def test_the_review_flag_is_shown_with_and_without_ai(with_ai):
+    result = _result(_vt(12), _abuse("censys.com"), value=IP, kind=IOCType.IPV4)
+    if not with_ai:
+        result.ai_analysis = None
+    reporter = ReportGenerator()
+    assert "HUMAN REVIEW" in reporter.to_terminal(result)
+    table = next(x for x in reporter.to_table(result).split("\n") if "Human Review Required" in x)
+    assert "YES" in table
+    markdown = reporter.to_markdown(result)
+    assert "| **Human Review Required** | ⚠️ YES |" in markdown
+    assert "**Human review recommended**" in markdown
+
+
+def test_the_batch_line_asks_for_a_review():
+    import importlib
+    cli = importlib.import_module("ioc_enricher.cli.main")
+    result = _result(_vt(12), _ok("GreyNoise", riot=True), value=IP, kind=IOCType.IPV4)
+    result.ai_analysis = None
+    assert "human review required" in cli._evidence_note(result)
+    clean = _result(_vt(0), value=IP, kind=IOCType.IPV4)
+    assert cli._evidence_note(clean) == ""
+    assert cli._batch_icon(result) == "⚠️" and cli._batch_icon(clean) == "✅"

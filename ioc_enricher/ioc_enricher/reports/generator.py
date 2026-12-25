@@ -173,7 +173,7 @@ def _coverage(rs) -> tuple[int, int, int, list[str]]:
     return _count("queried"), _count("responded"), _count("not_found"), unavailable
 
 
-def _needs_review(result) -> bool:
+def needs_human_review(result) -> bool:
     """The review flag of the score or of the (optional) analysis."""
     ai = result.ai_analysis
     return bool(
@@ -264,10 +264,8 @@ class ReportGenerator:
 
         if r.ai_analysis:
             ai = r.ai_analysis
-            lines += [
-                row("AI Confidence", f"{ai.ai_confidence:.0%}"),
-                row("Human Review Required", "YES" if _needs_review(r) else "No"),
-            ]
+            lines.append(row("AI Confidence", f"{ai.ai_confidence:.0%}"))
+        lines.append(row("Human Review Required", "YES" if needs_human_review(r) else "No"))
 
         lines.append(sep)
         lines.append(row("Active Data Points", str(len(rs.active_data_points))))
@@ -350,11 +348,17 @@ class ReportGenerator:
 
         if r.ai_analysis:
             ai = r.ai_analysis
+            lines.append(f"| **AI Confidence** | {ai.ai_confidence:.0%} |")
+        needs_review = needs_human_review(r)
+        lines += [
+            f"| **Human Review Required** | {'⚠️ YES' if needs_review else 'No'} |",
+            "",
+        ]
+        if needs_review:
             lines += [
-                f"| **AI Confidence** | {ai.ai_confidence:.0%} |",
-                f"| **Human Review Required** | {'⚠️ YES' if _needs_review(r) else 'No'} |",
+                "> ⚠️ **Human review recommended** — evidence is ambiguous or conflicting.",
+                "",
             ]
-        lines.append("")
 
         if rs.reasons:
             lines.append("**Evidence (active data points):**")
@@ -470,11 +474,6 @@ class ReportGenerator:
                     f"> _{_safe(ai.analyst_note)}_",
                     "",
                 ]
-            if ai.requires_human_review:
-                lines += [
-                    "> ⚠️ **Human review recommended** — evidence is ambiguous or conflicting.",
-                    "",
-                ]
             if ai.why_malicious:
                 lines.append("**Why this could be malicious:**")
                 lines.append("")
@@ -568,7 +567,7 @@ class ReportGenerator:
         ]
 
         # Human review warning
-        if _needs_review(r):
+        if needs_human_review(r):
             lines.append(
                 f"  {c['YELLOW']}⚠️  HUMAN REVIEW RECOMMENDED — evidence is ambiguous{c['RESET']}"
             )

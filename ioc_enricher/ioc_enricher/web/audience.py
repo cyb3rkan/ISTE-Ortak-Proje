@@ -45,7 +45,7 @@ EVERYDAY_SUMMARY_KEYS = frozenset({
 _EVERYDAY_RISK_FIELDS = frozenset({
     "score", "level", "breakdown", "detection_confidence", "evidence_status",
     "evidence_strength", "is_known_test_file", "provider_coverage", "unavailable_providers",
-    "verdict", "requires_human_review", "no_known_threat",
+    "verdict", "requires_human_review", "review_cause", "no_known_threat",
 })
 
 _EVERYDAY_META_KEYS = frozenset({"from_cache", "timestamp", "request_id"})
@@ -162,6 +162,10 @@ def report_for_audience(report: Dict[str, Any], audience: str) -> Optional[Dict[
 # ---------------------------------------------------------------------------
 
 _LEVEL_TR = {"CRITICAL": "Kritik", "HIGH": "Yüksek", "MEDIUM": "Orta", "LOW": "Düşük"}
+_REVIEW_CAUSE_TR = {
+    "scanner": " (bilinen bir internet tarayıcısı)",
+    "conflict": " (kaynaklar çelişiyor)",
+}
 _STATUS_TR = {
     "success": "yanıt verdi", "not_found": "kayıt bulunamadı", "error": "hata",
     "timeout": "zaman aşımı", "rate_limited": "kota sınırı", "skipped": "atlandı",
@@ -188,13 +192,14 @@ def everyday_markdown(dto: EnrichmentDTO) -> str:
         level = "Bilinmiyor"
     else:
         level = _LEVEL_TR.get(str(risk.level).upper(), _md(risk.level))
+    cause = _REVIEW_CAUSE_TR.get(risk.review_cause or "", "")
     lines: List[str] = [
         "# IOC Analiz Raporu",
         "",
         f"- **Gösterge:** {_md(dto.ioc)}",
         f"- **Tür:** {_md(dto.ioc_type)}",
         f"- **Risk:** {level} ({_md(risk.score)}/100)",
-        *(["- **Not:** İnsan incelemesi gerekli"] if risk.requires_human_review else []),
+        *([f"- **Not:** İnsan incelemesi gerekli{cause}"] if risk.requires_human_review else []),
         "",
         "## Kaynaklar",
         "",

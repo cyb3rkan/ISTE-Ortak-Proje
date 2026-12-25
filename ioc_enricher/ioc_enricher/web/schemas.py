@@ -207,8 +207,11 @@ class RiskDTO(BaseModel):
     unavailable_providers: Optional[List[str]] = None
     # What to show: ``level``, or "UNKNOWN" for insufficient_data.
     verdict: Optional[str] = None
-    # VirusTotal detections contradict GreyNoise RIOT / the AbuseIPDB whitelist.
+    # VirusTotal detections contradict GreyNoise RIOT / the AbuseIPDB
+    # whitelist, or the IP belongs to a known internet scanner.
     requires_human_review: Optional[bool] = None
+    # Which of the two: "conflict" | "scanner". Absent without a review.
+    review_cause: Optional[str] = None
     # LOW, VirusTotal answered with 0 malicious, and neither AbuseIPDB nor
     # GreyNoise reports anything adverse. Only then may a client
     # say that no threat is known.

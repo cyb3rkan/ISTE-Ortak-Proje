@@ -197,6 +197,9 @@ class RiskScore:
     # True when VirusTotal detections contradict a source that vouches for the
     # IP (GreyNoise RIOT, AbuseIPDB whitelist): a person has to decide.
     requires_human_review: Optional[bool] = None
+    # Why: "conflict" (a source vouches for the IP) or "scanner" (a known
+    # internet scanner). ``None`` when the score asks for no review.
+    review_cause: Optional[str] = None
     # True only for a LOW score that VirusTotal's engines confirmed (it
     # answered, 0 malicious) and that AbuseIPDB / GreyNoise do not contradict.
     # ``None`` for results from before this field.
@@ -366,6 +369,7 @@ class EnrichmentResult:
                 "level": self.risk_score.level.value,
                 "verdict": self.risk_score.verdict,
                 "requires_human_review": self.risk_score.requires_human_review,
+                "review_cause": self.risk_score.review_cause,
                 "no_known_threat": self.risk_score.no_known_threat,
                 "detection_confidence": self.risk_score.detection_confidence,
                 "reasons": self.risk_score.reasons,

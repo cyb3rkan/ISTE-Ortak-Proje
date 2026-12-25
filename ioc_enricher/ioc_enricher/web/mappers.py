@@ -290,6 +290,7 @@ def to_risk_dto(result: EnrichmentResult) -> RiskDTO:
         ),
         verdict=getattr(risk, "verdict", None),
         requires_human_review=getattr(risk, "requires_human_review", None),
+        review_cause=getattr(risk, "review_cause", None),
         no_known_threat=getattr(risk, "no_known_threat", None),
     )
 

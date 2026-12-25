@@ -406,7 +406,7 @@ class RiskScorer:
         # IP / domain floor. Tor exit nodes keep their provider score (shared
         # infrastructure); an IP a trusted source vouches for goes to a human.
         network_floor: Optional[int] = None
-        trusted_conflict = False
+        review_cause: Optional[str] = None
         if ioc_type in _NETWORK_TYPES and not _flag(provider_results.get("AbuseIPDB"), "is_tor"):
             network_floor = _network_vt_floor(vt_malicious or 0, abuse_conf, otx_pulses)
             trusted_by = [
@@ -429,7 +429,7 @@ class RiskScorer:
                 )
             if network_floor is not None and (scanner or trusted_by):
                 network_floor = None
-                trusted_conflict = True
+                review_cause = "conflict" if trusted_by else "scanner"
         network_floor_applied = network_floor is not None and network_floor > total
         if network_floor_applied:
             adjustments.append(ScoreAdjustment(
@@ -638,7 +638,8 @@ class RiskScorer:
             evidence_status=evidence_status,
             provider_coverage=provider_coverage,
             unavailable_providers=unavailable,
-            requires_human_review=trusted_conflict,
+            requires_human_review=review_cause is not None,
+            review_cause=review_cause,
             no_known_threat=no_known_threat,
         )
 

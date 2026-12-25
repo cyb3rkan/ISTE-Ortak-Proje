@@ -279,3 +279,26 @@ def test_an_adverse_signal_hides_no_known_threat_but_keeps_the_score(other, scor
     risk = _score(IP, IOCType.IPV4, _vt(0), other)
     assert (risk.score, risk.level) == (score, RiskLevel.LOW)
     assert risk.no_known_threat is expected
+
+
+# --- why a person has to look, in every view -----------------------------------------------
+
+@pytest.mark.parametrize("results,cause", [
+    ((_vt(12), _abuse("censys.com")), "scanner"),
+    ((_vt(12), _ok("GreyNoise", riot=True)), "conflict"),
+    ((_vt(12), _abuse(confidence=0, is_whitelisted=True)), "conflict"),
+    ((_vt(12), _abuse("censys.com"), _ok("GreyNoise", riot=True)), "conflict"),  # both
+    ((_vt(12), _abuse("evil.example")), None),
+    ((_vt(4), _abuse("censys.com")), None),
+])
+def test_review_cause_reaches_the_everyday_view(results, cause):
+    result = _result(*results, value=IP, kind=IOCType.IPV4)
+    assert result.risk_score.review_cause == cause
+    assert result.risk_score.requires_human_review is (cause is not None)
+    assert result.to_dict()["risk_assessment"]["review_cause"] == cause
+    everyday = shape_for_audience(to_enrichment_dto(result), EVERYDAY)
+    assert everyday.risk.review_cause == cause
+    assert everyday.risk.reasons == []  # the technical reasons stay hidden
+    text = everyday_markdown(everyday)
+    assert ("bilinen bir internet tarayıcısı" in text) is (cause == "scanner")
+    assert ("kaynaklar çelişiyor" in text) is (cause == "conflict")

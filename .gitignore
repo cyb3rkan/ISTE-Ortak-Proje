@@ -96,6 +96,8 @@ audit_chain.jsonl
 # Reports (generated enrichment reports — may contain IOC data)
 # =====================
 reports/
+# This one is source code (the report generator package).
+!/ioc_enricher/ioc_enricher/reports/
 
 # =====================
 # Test / coverage

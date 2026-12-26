@@ -11,10 +11,11 @@ Bu, kasıtlı olarak dosya sistemi destekli ince bir uygulamadır. Genel metodla
 veritabanı katmanının tüketeceği biçimdedir — backend'i değiştirmek ileride
 sadece bir sınıf değişikliği gerektirir.
 
-Saklama: ``REPORT_RETENTION_DAYS`` günden eski raporlar ve toplam boyut
-``REPORT_MAX_TOTAL_MB``'yi aşınca en eski raporlar silinir. Temizlik
-``save_report`` içinden en fazla ``PRUNE_INTERVAL_SECONDS``'ta bir çalışır
-(import sırasında asla) ve yalnızca bu dizindeki UUID adlı rapor dosyalarına
+Saklama: ``REPORT_RETENTION_DAYS`` günden eski raporlar silinir. Toplam boyut
+``REPORT_MAX_TOTAL_MB``'yi aşınca, en çok yer kaplayan sahibin en eski raporları
+silinir: bir hesap başkasının raporlarını dışarı itemez. Temizlik
+``save_report`` içinden ``PRUNE_INTERVAL_SECONDS``'ta bir, çok veri yazılırsa
+(sınırın onda biri) daha erken çalışır (import sırasında asla) ve yalnızca bu dizindeki UUID adlı rapor dosyalarına
 ve yan dosyalarına dokunur. Yazmalar atomiktir ve dosyalar yalnızca sahibine
 açıktır (POSIX). Her rapor ``schema`` sürümü taşır.
 """
@@ -55,6 +56,8 @@ _TEMP_FILE_RE = re.compile(
 )
 _SIDECAR_SUFFIX = ".meta.json"
 _STALE_TEMP_SECONDS = 3600.0
+#: Enough of a report file to read the metadata in front of its content.
+_HEAD_CHARS = 8192
 _DAY_SECONDS = 86_400
 
 
@@ -101,6 +104,9 @@ class ReportStore:
         self._clock = clock
         self._last_prune: Optional[float] = None
         self._prune_lock = threading.Lock()
+        # Bytes saved since the last prune.
+        self._written = 0
+        self._written_lock = threading.Lock()
 
     # ------------------------------------------------------------------
     # Public API
@@ -172,6 +178,8 @@ class ReportStore:
             log.warning("Failed to write report %s (%s).", _short(report_id), type(exc).__name__)
             raise ReportStoreError("Rapor kalıcılığı başarısız oldu") from exc
 
+        with self._written_lock:
+            self._written += sum(self._size(path) for path in written)
         return report_id
 
     def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
@@ -237,8 +245,8 @@ class ReportStore:
     def prune(self) -> Dict[str, int]:
         """
         Delete reports older than the retention period, then — while the
-        directory is over its size limit — the oldest remaining ones, plus
-        leftovers of interrupted writes. Only UUID-named report files (and
+        directory is over its size limit — the oldest remaining one of the
+        owner who uses the most space at that point, plus leftovers of interrupted writes. Only UUID-named report files (and
         their sidecars) directly in the report directory are touched; a file
         that vanishes meanwhile is skipped. Counts are reports, not files.
         """
@@ -259,12 +267,8 @@ class ReportStore:
 
         total = sum(size for _, size, _ in kept)
         limit = self._max_total_mb * 1024 * 1024
-        for _, size, files in sorted(kept, key=lambda item: item[0]):
-            if total <= limit:
-                break
-            if self._remove_report(files):
-                removed["over_quota"] += 1
-                total -= size
+        if total > limit:
+            removed["over_quota"] = self._shrink(kept, total, limit)
 
         self._remove_stale_temps(now)
         if removed["expired"] or removed["over_quota"]:
@@ -311,14 +315,54 @@ class ReportStore:
     def _sidecar(path: Path) -> Path:
         return path.with_name(path.name + _SIDECAR_SUFFIX)
 
+    def _shrink(
+        self, reports: List[Tuple[float, int, List[Path]]], total: int, limit: int
+    ) -> int:
+        """Remove reports of the largest owners, oldest first, down to *limit*."""
+        by_owner: Dict[str, List[Tuple[float, int, List[Path]]]] = {}
+        for report in sorted(reports, key=lambda item: item[0], reverse=True):
+            by_owner.setdefault(self._owner(report[2]), []).append(report)
+        used = {name: sum(size for _, size, _ in own) for name, own in by_owner.items()}
+        removed = 0
+        while total > limit and used:
+            largest = max(used, key=lambda name: used[name])
+            _, size, files = by_owner[largest].pop()  # their oldest
+            used[largest] -= size
+            if not by_owner[largest]:
+                del used[largest]
+            if self._remove_report(files):
+                removed += 1
+                total -= size
+        return removed
+
+    @staticmethod
+    def _owner(files: List[Path]) -> str:
+        """The owner in a report's own metadata; "" when it names none."""
+        try:
+            with open(files[-1], encoding="utf-8") as handle:
+                head = handle.read(_HEAD_CHARS)
+            # The first "metadata" is the envelope's: only ids and dates
+            # written by this store come before it.
+            _, found, rest = head.partition('"metadata": ')
+            metadata = json.JSONDecoder().raw_decode(rest)[0] if found else {}
+            owner = metadata.get("owner") if isinstance(metadata, dict) else None
+        except (OSError, ValueError):
+            return ""
+        return owner if isinstance(owner, str) else ""
+
     def _maybe_prune(self) -> None:
         now = self._clock()
-        if self._last_prune is not None and now - self._last_prune < PRUNE_INTERVAL_SECONDS:
+        with self._written_lock:
+            burst = self._written > self._max_total_mb * 1024 * 1024 // 10
+        recent = self._last_prune is not None and now - self._last_prune < PRUNE_INTERVAL_SECONDS
+        if recent and not burst:
             return
         if not self._prune_lock.acquire(blocking=False):
             return  # another thread is pruning
         try:
             self._last_prune = now
+            with self._written_lock:
+                self._written = 0
             self.prune()
         except OSError as exc:
             log.warning("Report pruning failed (%s).", type(exc).__name__)

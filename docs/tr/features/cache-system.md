@@ -96,7 +96,7 @@ hassas veri olarak değerlendirin.
 
 | Depo | Konum | Ad | Saklama |
 |---|---|---|---|
-| Web raporları (API isteklerinde `save_report_format`) | `<REPORTS_DIR>/web/` | `<UUID>.json` veya `<UUID>.md.meta.json` yan dosyasıyla `<UUID>.md` | `REPORT_RETENTION_DAYS` (varsayılan `30`) ve `REPORT_MAX_TOTAL_MB` (varsayılan `200`, önce en eskiler silinir) |
+| Web raporları (API isteklerinde `save_report_format`) | `<REPORTS_DIR>/web/` | `<UUID>.json` veya `<UUID>.md.meta.json` yan dosyasıyla `<UUID>.md` | `REPORT_RETENTION_DAYS` (varsayılan `30`) ve `REPORT_MAX_TOTAL_MB` (varsayılan `200`; aşılınca önce en çok yer kaplayan sahibin en eski raporları silinir) |
 | CLI raporları (`--save`) | `<REPORTS_DIR>/` | `ioc_<tür>_<YYYYMMDDTHHMMSSZ>_<8 hex>.<uzantı>` | **Yok** — otomatik budanmaz |
 
 `<REPORTS_DIR>`, kaynak kodda `ioc_enricher/reports/`; `IOC_ENRICHER_REPORTS_DIR`

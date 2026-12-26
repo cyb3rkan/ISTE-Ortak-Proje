@@ -69,6 +69,10 @@ class LookupNotAllowedError(RuntimeError):
     """The caller may be served from its cache only, and the entry is gone."""
 
 
+class EntryBusyError(RuntimeError):
+    """Another request works on the same entry, and there is no result yet."""
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -103,6 +107,10 @@ class IOCEnricher:
     #: After a failed AI call (fresh result or AI-only upgrade), cache hits for
     #: that entry skip the AI step for this long (no waiting on a failing service).
     AI_UPGRADE_RETRY_SECONDS: float = 600.0
+    #: Longest wait for another request on the same cache entry, and how many
+    #: may wait for one entry: a waiting request occupies a server thread.
+    ENTRY_WAIT_SECONDS: float = 15.0
+    MAX_ENTRY_WAITERS: int = 2
     #: IOCs per completion request: without a VirusTotal key, and at most.
     DEFAULT_COMPLETION_BATCH: int = 10
     MAX_COMPLETION_BATCH: int = 50
@@ -189,6 +197,10 @@ class IOCEnricher:
         temporary error) is completed: only those providers are asked, once
         they are due, and the entry keeps its original expiry.
 
+        Requests for the same entry take turns. One that cannot get its turn
+        in time is served the stored result as it is, or raises
+        :class:`EntryBusyError` when there is none.
+
         Returns:
             :class:`EnrichmentResult` — never raises (errors are encapsulated).
 
@@ -226,7 +238,18 @@ class IOCEnricher:
             return self._look_up(ioc, own_keys, strict, save_report=save_report)
 
         cache_key = _cache_key(ioc.value, cache_namespace)
-        with self._entry_locks.hold(cache_key):
+        with self._entry_locks.hold(
+            cache_key, timeout=self.ENTRY_WAIT_SECONDS, max_waiters=self.MAX_ENTRY_WAITERS
+        ) as our_turn:
+            if not our_turn:
+                stored = self._cache.get(cache_key)
+                result = stored and self._from_cache(stored, ioc.value, ioc.ioc_type, cache_key)
+                if not result:
+                    raise EntryBusyError("Another request is looking this IOC up.")
+                log.info("Entry busy — returning the stored result for %s", ref)
+                self._complete(result, cache_key, own_keys, strict, ask=False)
+                return result
+
             # 4. Cache lookup, completing what is missing
             cached = None if refresh else self._cache.get(cache_key)
             if cached:
@@ -402,11 +425,14 @@ class IOCEnricher:
                 results[name] = other
 
     def _complete(
-        self, result: EnrichmentResult, cache_key: str, own_keys: Mapping[str, str], strict: bool
+        self, result: EnrichmentResult, cache_key: str, own_keys: Mapping[str, str], strict: bool,
+        *, ask: bool = True,
     ) -> None:
         """
         Ask the due pending providers of a cached *result*, bring everything
         derived from their answers up to date and store it (same expiry).
+        With *ask* False only describe what is missing: nothing is called or
+        stored.
         """
         results = result.provider_results
         ref = ioc_ref(result.ioc, result.ioc_type)
@@ -416,7 +442,7 @@ class IOCEnricher:
                 due = completion.due_providers(
                     results, aggregator.slot_state, _utc_now(),
                     max_wait=Config.RATE_LIMIT_MAX_WAIT_SECONDS,
-                )
+                ) if ask else []
                 if due:
                     answers = aggregator.query(result.ioc, result.ioc_type, only=due)
                     for name, answer in answers.items():
@@ -430,7 +456,7 @@ class IOCEnricher:
                     results, aggregator.slot_state, _utc_now(),
                     cacheable=getattr(self._cache, "usable", True),
                 )
-        if not completion.is_waiting(result.completion):
+        if ask and not completion.is_waiting(result.completion):
             if self._upgrade_narrative(result, result.ioc, result.ioc_type, cache_key):
                 log.info("Cached result for %s upgraded with an AI analysis", ref)
                 changed = True

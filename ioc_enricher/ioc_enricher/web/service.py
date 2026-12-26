@@ -18,7 +18,7 @@ from typing import AbstractSet, Any, Callable, Dict, List, Optional, Set, Tuple
 from pydantic import ValidationError as SchemaValidationError
 
 from ..core import completion
-from ..enricher import _PROVIDER_NAMES, IOCEnricher, LookupNotAllowedError
+from ..enricher import _PROVIDER_NAMES, EntryBusyError, IOCEnricher, LookupNotAllowedError
 from ..models.ioc import IOCType
 from ..models.result import EnrichmentResult
 from ..providers import base as provider_base
@@ -63,6 +63,10 @@ class ValidationError(WebAdapterError):
 
 class LookupQuotaExceededError(WebAdapterError):
     """A cached result was gone, and the IOC quota allows no new lookup."""
+
+
+class LookupBusyError(WebAdapterError):
+    """Another request is looking the same IOC up; try again shortly."""
 
 
 class EnrichmentExecutionError(WebAdapterError):
@@ -186,6 +190,10 @@ class EnrichmentService:
                 use_cache=use_cache,
                 **own_keys,
             )
+        except EntryBusyError as exc:
+            raise LookupBusyError(
+                "Bu IOC başka bir istekte sorgulanıyor; birazdan tekrar deneyin."
+            ) from exc
         except LookupNotAllowedError as exc:
             raise LookupQuotaExceededError("IOC kotası doldu; bu IOC sorgulanmadı.") from exc
         except ValueError as exc:
@@ -279,6 +287,8 @@ class EnrichmentService:
                     owner=owner, audience=audience,
                     **({"allow_lookup": allow_lookup} if value in cached else {}),
                 ), None
+            except LookupBusyError as exc:
+                return None, {"ioc": value, "error_type": "busy", "message": str(exc)}
             except LookupQuotaExceededError as exc:
                 return None, {
                     "ioc": value, "error_type": "quota_exceeded", "message": str(exc),

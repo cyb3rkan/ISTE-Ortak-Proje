@@ -103,7 +103,10 @@ Mevcut alanlar değişmez. Yeni alanlar sade görünümde de bulunur. Backend ve
 ### Diğer
 - `GET /providers` → `providers[].requests_per_minute`. Başlamadan önceki tahmin:
   `(ceil(VT destekli IOC / 4) - 1) * 60`; 50 IOC için 720 sn = 12 dk.
-- Toplu `errors[].error_type` için yeni değer: `quota_exceeded`.
+- Toplu `errors[].error_type` için yeni değerler: `quota_exceeded` ve `busy`.
+- `busy`: aynı IOC başka bir istekte sorgulanıyor ve henüz sonuç yok; kotadan düşmez, birkaç saniye sonra
+  yeniden gönderilir. Tekli istekte 429 ve `retry_after_seconds: 5`. Kayıt varsa beklemek yerine olduğu gibi
+  döner. Sıra bekleme en fazla 15 saniye, kayıt başına en fazla 2 istek.
 
 ### Örnek: 50 IOC'nin ilk yanıtı (kısaltılmış)
 ```json

@@ -13,13 +13,18 @@ from ....web.schemas import (
     EnrichRequest,
 )
 from ....web.audience import audience_for, shape_for_audience
-from ....web.service import EnrichmentService, LookupQuotaExceededError
+from ....web.service import EnrichmentService, LookupBusyError, LookupQuotaExceededError
 from ....web.settings import WebSettings
 from ..deps import get_enrichment_service, get_settings
-from ..middleware.rate_limit import charge_ioc_units, refund_ioc_units
+from ..middleware.rate_limit import charge_ioc_units, refund_ioc_units, too_many_requests
 from ..provider_credentials import EnrichmentCredentials, enrichment_credentials
 from ..security.auth import Principal
 from ..security.user_auth import require_api_key_or_user
+
+#: ``Retry-After`` when another request is looking the same IOC up.
+_BUSY_RETRY_SECONDS = 5
+#: Batch errors of IOCs that never reached a provider.
+_NOT_LOOKED_UP = frozenset({"deadline_exceeded", "busy"})
 
 router = APIRouter(tags=["enrich"], dependencies=[Depends(require_api_key_or_user)])
 
@@ -61,6 +66,10 @@ def enrich_single(
             owner=principal.subject, audience=audience,
             **({"allow_lookup": late} if cached else {}),
         )
+    except LookupBusyError as exc:
+        if not cached:
+            refund_ioc_units(request, 1, principal.subject)
+        return too_many_requests(request, _BUSY_RETRY_SECONDS, str(exc))
     except LookupQuotaExceededError:
         if late.rejected is None:  # pragma: no cover - only a refusal raises it
             raise
@@ -108,10 +117,11 @@ def enrich_batch(
             for dto in response.results
         ],
     })
-    # Items skipped once the batch budget ran out never reached a provider:
-    # their units go back to the caller's budgets, if they cost any.
+    # Items skipped once the batch budget ran out, or while another request
+    # looked them up, never reached a provider: their units go back to the
+    # caller's budgets, if they cost any.
     skipped = sum(
-        e.get("error_type") == "deadline_exceeded" and e.get("ioc") not in cached
+        e.get("error_type") in _NOT_LOOKED_UP and e.get("ioc") not in cached
         for e in response.errors
     )
     if skipped > 0:

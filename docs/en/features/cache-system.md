@@ -96,7 +96,7 @@ directory as sensitive data.
 
 | Store | Location | Name | Retention |
 |---|---|---|---|
-| Web reports (`save_report_format` in API requests) | `<REPORTS_DIR>/web/` | `<UUID>.json`, or `<UUID>.md` with a `<UUID>.md.meta.json` side file | `REPORT_RETENTION_DAYS` (default `30`) and `REPORT_MAX_TOTAL_MB` (default `200`, oldest removed first) |
+| Web reports (`save_report_format` in API requests) | `<REPORTS_DIR>/web/` | `<UUID>.json`, or `<UUID>.md` with a `<UUID>.md.meta.json` side file | `REPORT_RETENTION_DAYS` (default `30`) and `REPORT_MAX_TOTAL_MB` (default `200`; over it, the oldest reports of the owner using the most space go first) |
 | CLI reports (`--save`) | `<REPORTS_DIR>/` | `ioc_<type>_<YYYYMMDDTHHMMSSZ>_<8 hex>.<ext>` | **None** — not pruned automatically |
 
 `<REPORTS_DIR>` is `ioc_enricher/reports/` in a source checkout, or the

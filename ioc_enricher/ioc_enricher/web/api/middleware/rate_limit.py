@@ -463,10 +463,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
-def too_many_requests(request: Request, retry_after: int, detail: str) -> JSONResponse:
-    """The RFC 7807 429 response (with ``Retry-After``) every limit returns."""
+def too_many_requests(
+    request: Request, retry_after: int, detail: str, *, problem: str = "rate-limit"
+) -> JSONResponse:
+    """
+    The RFC 7807 429 response (with ``Retry-After``) every limit returns.
+    *problem* names the type when the reason is not a limit.
+    """
     body = {
-        "type": "https://errors.ioc-enricher.local/rate-limit",
+        "type": f"https://errors.ioc-enricher.local/{problem}",
         "title": "Too many requests",
         "status": 429,
         "detail": detail,

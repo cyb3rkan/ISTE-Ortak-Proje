@@ -105,8 +105,9 @@ Mevcut alanlar değişmez. Yeni alanlar sade görünümde de bulunur. Backend ve
   `(ceil(VT destekli IOC / 4) - 1) * 60`; 50 IOC için 720 sn = 12 dk.
 - Toplu `errors[].error_type` için yeni değerler: `quota_exceeded` ve `busy`.
 - `busy`: aynı IOC başka bir istekte sorgulanıyor ve henüz sonuç yok; kotadan düşmez, birkaç saniye sonra
-  yeniden gönderilir. Tekli istekte 429 ve `retry_after_seconds: 5`. Kayıt varsa beklemek yerine olduğu gibi
-  döner. Sıra bekleme en fazla 15 saniye, kayıt başına en fazla 2 istek.
+  yeniden gönderilir. Tekli istekte 429, `retry_after_seconds: 5` ve
+  `type: https://errors.ioc-enricher.local/lookup-busy`; gerçek hız sınırı ve kota yanıtlarının türü
+  `.../rate-limit` olarak kalır. Kayıt varsa beklemek yerine olduğu gibi döner. Sıra bekleme en fazla 15 saniye, kayıt başına en fazla 2 istek.
 
 ### Örnek: 50 IOC'nin ilk yanıtı (kısaltılmış)
 ```json
@@ -163,6 +164,11 @@ Mevcut alanlar değişmez. Yeni alanlar sade görünümde de bulunur. Backend ve
   gönderilen IOC'leri kapsar; toplam ilerlemeyi ve kalan süreyi arayüz kendi listesinden hesaplar.
 - Sayfa kapandıysa aynı liste `use_cache: true` ile gönderilir; tamamlanan satırlar önbellekten gelir.
 - CSV, JSON ve STIX çıktıları eksik ve tamamlanamayan provider'ları `completion` alanından yazar.
+
+## Bilinen sınırlama
+`use_cache: false` ile gelen taze sorgu, aynı IOC o sırada başka bir istekte sorgulanıyorsa sırasını en fazla
+15 saniye bekler (sırada zaten 2 istek varsa hiç beklemez). Sıra gelmezse ve kayıt varsa önbellekteki sonuç
+döner (`meta.from_cache: true`) ve istek yine 1 birim düşer. Kullanıcı kararıyla böyle bırakıldı (2026-12-26).
 
 ## Testler
 Sahte HTTP yanıtı ve sahte saat; gerçek VT çağrısı yok. Sekiz kuralın her biri için en az bir test, ek

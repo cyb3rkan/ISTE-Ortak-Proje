@@ -69,7 +69,9 @@ def enrich_single(
     except LookupBusyError as exc:
         if not cached:
             refund_ioc_units(request, 1, principal.subject)
-        return too_many_requests(request, _BUSY_RETRY_SECONDS, str(exc))
+        return too_many_requests(
+            request, _BUSY_RETRY_SECONDS, str(exc), problem="lookup-busy"
+        )
     except LookupQuotaExceededError:
         if late.rejected is None:  # pragma: no cover - only a refusal raises it
             raise

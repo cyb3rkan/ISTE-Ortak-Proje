@@ -144,10 +144,17 @@ def test_busy_answers_ask_to_retry_and_cost_nothing(build):  # noqa: F811
     enricher._entry_locks = Busy()
     single = client.post(_ENRICH, json={"ioc": "45.33.32.1"})
     assert single.status_code == 429
-    assert single.json()["retry_after_seconds"] == int(single.headers["retry-after"]) >= 1
+    assert single.headers["retry-after"] == "5"
+    problem = single.json()
+    assert problem["type"] == "https://errors.ioc-enricher.local/lookup-busy"
+    assert problem["retry_after_seconds"] == 5
+    assert problem["detail"] == "Bu IOC başka bir istekte sorgulanıyor; birazdan tekrar deneyin."
     batch = client.post(_BATCH, json={"iocs": ["45.33.32.1", "45.33.32.2"]}).json()
     assert [e["error_type"] for e in batch["errors"]] == ["busy"]
     assert [r["ioc"] for r in batch["results"]] == ["45.33.32.2"]
     # Two units a minute: only 45.33.32.2 was charged for good.
     assert client.post(_ENRICH, json={"ioc": "45.33.32.3"}).status_code == 200
-    assert client.post(_ENRICH, json={"ioc": "45.33.32.4"}).status_code == 429
+    limited = client.post(_ENRICH, json={"ioc": "45.33.32.4"})
+    assert limited.status_code == 429
+    # A real limit keeps its own type.
+    assert limited.json()["type"] == "https://errors.ioc-enricher.local/rate-limit"

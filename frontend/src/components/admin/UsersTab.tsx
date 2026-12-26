@@ -267,7 +267,10 @@ export function UsersTab({ users, actor, params, setParams, onUpdated, onDeleted
     );
 
   const panel = selected ? (
+    // key: başka hesaba geçince kaydedilmemiş rol seçimi, açık onay soruları
+    // ve hata durumu önceki hesaptan taşınmasın.
     <UserDetailPanel
+      key={selected.id}
       user={selected}
       actor={actor}
       mode={isDesktop ? "side" : "sheet"}

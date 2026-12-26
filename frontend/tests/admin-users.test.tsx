@@ -391,6 +391,38 @@ describe("kullanıcılar", () => {
     expect(url.searchParams.get("account_id")).toBe("3");
   });
 
+  it("panel başka hesaba geçince kaydedilmemiş rol seçimi ve açık SOC onayı taşınmaz", async () => {
+    on(isUsers, json({ users: [
+      user({ id: 3, username: "plain1" }),
+      user({ id: 4, username: "plain2" }),
+      user({ id: 6, username: "req1", requested_role: "analyst" }),
+      user({ id: 7, username: "req2", requested_role: "analyst" }),
+    ] }));
+    on(isAudit, auditPage([]), false);
+    renderPage(BOOTSTRAP, "/admin/users?tab=users&user=3");
+    let panel = await screen.findByTestId("admin-user-panel");
+
+    // plain1 için SOC Ekip Üyesi seçilir ama kaydedilmez; aynı role sahip plain2'ye geçilir.
+    await userEvent.click(within(panel).getByRole("radio", { name: "SOC Ekip Üyesi" }));
+    await userEvent.click(screen.getByRole("button", { name: "plain2 ayrıntılarını aç" }));
+    panel = await screen.findByTestId("admin-user-panel");
+    await within(panel).findByRole("heading", { name: "plain2" });
+    expect(within(panel).getByRole("radio", { name: "Normal Kullanıcı" })).toBeChecked();
+    expect(within(panel).getByRole("radio", { name: "SOC Ekip Üyesi" })).not.toBeChecked();
+    expect(within(panel).getByRole("button", { name: "Rolü kaydet" })).toBeDisabled();
+
+    // req1 için açılan onay sorusu req2'ye geçmez.
+    await userEvent.click(screen.getByRole("button", { name: "req1 ayrıntılarını aç" }));
+    panel = await screen.findByTestId("admin-user-panel");
+    await userEvent.click(within(within(panel).getByTestId("role-request")).getByRole("button", { name: "Onayla" }));
+    expect(within(panel).getByRole("button", { name: "Evet, onayla" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "req2 ayrıntılarını aç" }));
+    panel = await screen.findByTestId("admin-user-panel");
+    await within(panel).findByRole("heading", { name: "req2" });
+    expect(within(panel).queryByRole("button", { name: "Evet, onayla" })).not.toBeInTheDocument();
+    expect(calls((u) => u.pathname.includes("/role"))).toHaveLength(0);
+  });
+
   it("panelden rol atar ve pasifleştirme onay ister", async () => {
     on(isUsers, json({ users: [user({ id: 3, username: "plain1" })] }));
     on(isAudit, auditPage([]), false);

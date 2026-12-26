@@ -33,6 +33,7 @@ export function RoleRequestDecision({ user, locked, onUpdated, stretch = false }
     setError(null);
     try {
       const updated = await decideRoleRequest(user.id, decision);
+      setConfirming(null);
       onUpdated(updated, `${user.username}: SOC talebi ${decision === "approve" ? "onaylandı" : "reddedildi"}.`);
     } catch (err) {
       setError(describeError(err));

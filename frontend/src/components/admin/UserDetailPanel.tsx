@@ -164,7 +164,7 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
         <div data-testid="role-request" className="mt-4 rounded-xl border border-amber-400/35 bg-amber-400/5 p-3">
           <p className="font-medium text-amber-200">{roleLabel(user.requested_role)} olmak istiyor</p>
           <p className="mb-2.5 mt-0.5 text-xs text-slate-400">Onaylarsanız teknik SOC raporunu görür.</p>
-          <RoleRequestDecision user={user} locked={rules.locked} onUpdated={onUpdated} stretch />
+          <RoleRequestDecision key={user.id} user={user} locked={rules.locked} onUpdated={onUpdated} stretch />
         </div>
       ) : null}
 

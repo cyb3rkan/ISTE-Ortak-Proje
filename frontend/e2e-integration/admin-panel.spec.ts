@@ -6,7 +6,9 @@ import { expect, test, type Page } from "@playwright/test";
  * Admin panel against the real backend: the mocked suite (e2e/admin-panel)
  * cannot notice when the panel and the real API disagree on fields or filters.
  * Accounts and audit records: `_seed_admin_panel` in tests/integration/e2e_server.py.
+ * `ADMIN_SHOTS=<folder>` also saves screenshots there (real-desktop-*, real-mobile-*).
  */
+const SHOTS = process.env.ADMIN_SHOTS;
 const PASS = "E2E-Integration-Pass-1!";
 const STEP_MS = 30_000;
 
@@ -39,7 +41,11 @@ async function openAudit(page: Page, query: string) {
   return (await response.json()) as { total: number; entries: { action: string }[] };
 }
 
-test.use({ timezoneId: "Europe/Istanbul", locale: "tr-TR" });
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/real-${name}.png`, fullPage: true });
+}
+
+test.use({ viewport: { width: 1440, height: 900 }, timezoneId: "Europe/Istanbul", locale: "tr-TR" });
 
 test("an administrator without MFA gets no account data", async ({ page }) => {
   await submitPassword(page, "e2e-admin");
@@ -85,7 +91,13 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
   });
 
   await test.step("audit: every group is accepted, and filters combine with paging", async () => {
-    for (const group of ["security", "mfa"]) await openAudit(page, `group=${group}`);
+    // Turning MFA off is both an MFA change and a security event.
+    for (const group of ["mfa", "security"]) {
+      const { entries } = await openAudit(page, `group=${group}`);
+      expect(entries.map((e) => e.action), group).toContain("mfa-disable");
+      const row = main.getByTestId("audit-entry").filter({ hasText: "MFA kapatıldı" });
+      await expect(row).toContainText("Güvenlik olayı");
+    }
     const second = await openAudit(page, "group=roles&page=2");
     expect(second.total).toBe(26);
     expect(second.entries).toHaveLength(6);
@@ -93,6 +105,8 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
 
   await test.step("a SOC request is approved and shows in the account's activity", async () => {
     await page.goto("/admin/users");
+    await expect(page.getByTestId("admin-recent").getByRole("listitem").first()).toBeVisible();
+    await shot(page, "desktop-1-overview");
     const row = page
       .getByTestId("admin-request-queue")
       .getByRole("listitem")
@@ -105,5 +119,29 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await page.goto("/admin/users?tab=users");
     await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();
     await expect(page.getByTestId("admin-user-activity")).toContainText("SOC talebi karara bağlandı");
+    await shot(page, "desktop-2-users-panel");
+    await openAudit(page, "");
+    await expect(main.getByTestId("audit-entry").first()).toBeVisible();
+    await shot(page, "desktop-3-audit");
+  });
+
+  await test.step("phone: no page is wider than the screen", async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const check = async (name: string) => {
+      await shot(page, `mobile-${name}`);
+      const overflow = await page.evaluate(
+        () => document.documentElement.scrollWidth - window.innerWidth,
+      );
+      expect(overflow, name).toBeLessThanOrEqual(0);
+    };
+    await page.goto("/admin/users?tab=users");
+    await expect(main.getByTestId("admin-user-e2e-pending")).toBeVisible();
+    await check("1-users");
+    await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();
+    await expect(page.getByTestId("admin-user-activity")).toContainText("SOC talebi karara bağlandı");
+    await check("2-user-panel");
+    await openAudit(page, "");
+    await expect(main.getByTestId("audit-entry").first()).toBeVisible();
+    await check("3-audit");
   });
 });

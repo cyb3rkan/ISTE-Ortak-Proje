@@ -249,6 +249,7 @@ def _seed_admin_panel(store, vault) -> None:
     record("2026-12-20T09:00:00Z", "status", 999, detail="active->inactive")
     for second in range(25):
         record(f"2026-12-10T10:00:{second:02d}Z", "role", pending.id, detail="analyst->user")
+    record("2026-12-22T12:00:00Z", "mfa-disable", pending.id, actor_id=pending.id)
     # 24 December 00:30, and 25 December 00:00, in Europe/Istanbul.
     record("2026-12-23T21:30:00Z", "mfa-throttled", pending.id, actor_id=pending.id)
     record("2026-12-24T21:00:00Z", "role", deleted.id, detail="user->analyst")

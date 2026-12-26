@@ -431,8 +431,10 @@ enrollment routes (`/me/mfa/*`) stay open so an admin can set it up.
   routes while MFA is required. It has no recovery codes — replace the secret.
 - Every admin change and MFA enable/disable is written to a persistent audit
   log (`GET /admin/audit`) in the same transaction as the change — never an
-  e-mail, password, code or secret. Deleting an account holds its username for
-  24 h.
+  e-mail, password, code or secret. An owner deleting their own account is
+  recorded too. A record keeps the target's username as it was at the time,
+  also after the account is deleted. Deleting an account holds its username
+  for 24 h.
 
 ### Production checklist
 

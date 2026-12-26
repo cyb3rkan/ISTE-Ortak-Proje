@@ -291,6 +291,23 @@ def _issue_tokens(
     )
 
 
+def _signed_in(
+    request: Request, response: Response, settings: WebSettings, config: JwtConfig,
+    user: AuthenticatedUser,
+) -> None:
+    """After a *completed* sign-in only (second factor included): not for a
+    refresh, nor for the fresh tokens of a password change."""
+    remember_device(response, settings, config.secret, (user.username, user.email))
+    store = account_store(request)
+    if store is None or user.account_id is None:
+        return  # the env bootstrap admin has no stored account
+    try:
+        store.record_login(user.account_id)
+    except AccountStoreUnavailable:
+        # Display information: not worth refusing a valid sign-in for.
+        log.warning("last-login-not-recorded user_id=%s", user.account_id)
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -349,7 +366,7 @@ def login(
         )
 
     tokens = _issue_tokens(request, response, settings, config, user)
-    remember_device(response, settings, config.secret, (user.username, user.email))
+    _signed_in(request, response, settings, config, user)
     return tokens
 
 
@@ -399,7 +416,7 @@ def login_mfa(
     except AccountStoreUnavailable as exc:
         raise AuthUnavailableError("Kimlik doğrulama geçici olarak kullanılamıyor.") from exc
     tokens = _issue_tokens(request, response, settings, config, user, mfa=True)
-    remember_device(response, settings, config.secret, (user.username, user.email))
+    _signed_in(request, response, settings, config, user)
     return tokens
 
 

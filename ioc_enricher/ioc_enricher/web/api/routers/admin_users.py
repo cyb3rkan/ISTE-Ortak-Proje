@@ -72,6 +72,10 @@ class AdminUser(_Strict):
     # Pending SOC request ("analyst") or null.
     requested_role: Optional[str]
     created_at: str
+    # An enabled second factor (nothing about its secret or recovery codes).
+    mfa_enabled: bool
+    # Last completed sign-in, or null.
+    last_login_at: Optional[str]
 
 
 class AdminUserList(_Strict):
@@ -95,8 +99,11 @@ class Deleted(_Strict):
     id: int
 
 
+def _utc(at: int) -> str:
+    return datetime.fromtimestamp(at, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _view(record: AccountRecord) -> AdminUser:
-    created = datetime.fromtimestamp(record.created_at, tz=timezone.utc)
     return AdminUser(
         id=record.id,
         username=record.username,
@@ -105,7 +112,9 @@ def _view(record: AccountRecord) -> AdminUser:
         email_verified=record.email_verified,
         is_active=record.is_active,
         requested_role=record.requested_role,
-        created_at=created.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        created_at=_utc(record.created_at),
+        mfa_enabled=record.mfa_enabled,
+        last_login_at=None if record.last_login_at is None else _utc(record.last_login_at),
     )
 
 

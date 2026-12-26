@@ -382,7 +382,13 @@ def delete_account(
             "Yönetici hesabı kendini silemez; önce başlangıç yöneticisi rolünü değiştirmelidir."
         )
     try:
-        deleted = store.delete_own_account(record.id, record.password_hash)
+        deleted = store.delete_own_account(
+            record.id, record.password_hash,
+            audit=AuditEntry(
+                actor=record.username, actor_account_id=record.id,
+                action="account-self-delete", detail=f"role={record.role}",
+            ),
+        )
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
     if not deleted:

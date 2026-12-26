@@ -265,8 +265,12 @@ token yoksa 401 `authentication-required`, admin değilse 403
 ```json
 { "id": 7, "username": "ayse", "email": "ayse@example.com", "role": "user",
   "email_verified": true, "is_active": true, "requested_role": "analyst" | null,
-  "created_at": "2026-10-31T01:57:04Z" }
+  "created_at": "2026-10-31T01:57:04Z", "mfa_enabled": false,
+  "last_login_at": "2026-12-26T14:05:00Z" | null }
 ```
+`last_login_at` yalnızca tamamlanan girişte yazılır (MFA açıksa ikinci adımdan
+sonra); başarısız giriş, token yenileme ve parola değişikliği onu değiştirmez.
+MFA secret'ı ve kurtarma kodları hakkında hiçbir bilgi dönmez.
 Env tabanlı başlangıç (bootstrap) admin listede yer almaz.
 
 | Uç nokta | İstek | Yanıt |
@@ -278,19 +282,33 @@ Env tabanlı başlangıç (bootstrap) admin listede yer almaz.
 | `DELETE /admin/users/{id}` | — | **200** `{ "deleted": true, "id": 7 }` |
 | `GET /admin/audit?limit=50&offset=0` | — | **200** `{ "entries": [...], "total", "limit", "offset" }` (en yeni önce; `limit` 1–200) |
 
+`GET /admin/audit` filtreleri (isteğe bağlı, birlikte uygulanır; `total`
+süzülmüş toplamdır):
+
+- `action` — tekrarlanabilir (`?action=role&action=status`); bilinmeyen değer 422.
+- `account_id` — hedefi **veya** yapanı bu hesap olan kayıtlar.
+- `since` (dahil) ve `until` (hariç) — UTC, `Z` ile biten ISO-8601
+  (`2026-12-25T21:00:00Z`, kesirli saniye olabilir). Bozuk veya başka
+  dilimdeki tarih ve `since >= until` 422 döner. Yerel gün sınırlarını istemci
+  UTC'ye çevirir.
+
 Silme: aynı kurallar (kendi hesabı yok, admin hesaplarını yalnızca bootstrap
 admin siler; kontrol `DELETE` ifadesinin içinde). Kodlar, provider key'leri ve
 MFA kayıtları da silinir; oturumlar sona erer; kullanıcı adı 24 saat ayrılır
 (başkası hemen aynı adla kayıt olup hesabı taklit edemez).
 
 Denetim kaydı satırı: `{ "id", "at", "actor", "actor_account_id" (bootstrap için
-null), "target_id", "action", "detail" }`. `action`: `role` (`user->analyst`),
+null), "target_id", "target_username", "target_exists", "action", "detail" }`.
+`target_username` olay anındaki addır; adı saklanmamış eski kayıtlarda mevcut
+hesabın adı, hesap da yoksa null. `target_exists` hesabın hâlâ var olduğunu söyler. `action`: `role` (`user->analyst`),
 `role-request` (`approve: user->analyst` | `reject`), `status`
 (`active->inactive`), `delete` (`username=… role=…`), `mfa-enable`,
 `mfa-disable`. Değişiklikle aynı transaction'da yazılır; reddedilen değişiklik
 yazılmaz. Ayrıca kullanıcının kendi eylemleri: `role-request-submitted`
 (`user->analyst`) ve `provider-key-duplicate` (detay yalnızca provider id'si;
-başka hesaba kayıtlı bir key kaydedilmek istendi, reddedildi). E-posta,
+başka hesaba kayıtlı bir key kaydedilmek istendi, reddedildi),
+`account-self-delete` (`role=…`; silmeyle aynı transaction'da) ve
+`mfa-throttled`. E-posta,
 parola, kod, key veya secret içermez.
 
 Hatalar:

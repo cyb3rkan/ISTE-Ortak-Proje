@@ -47,7 +47,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional, Union
+from typing import Callable, Literal, Optional, Sequence, Union
 
 from ....utils.fileio import private_dir
 
@@ -200,6 +200,13 @@ _MIGRATIONS = (
     CREATE UNIQUE INDEX idx_provider_keys_fingerprint
         ON provider_keys (provider, fingerprint) WHERE fingerprint IS NOT NULL;
     """,
+    # v9: admin panel — the target's name as it was at the time of an audited
+    # event (NULL in older rows: read from the account while it exists), and
+    # when an account last completed a sign-in.
+    """
+    ALTER TABLE admin_audit ADD COLUMN target_username TEXT;
+    ALTER TABLE users ADD COLUMN last_login_at INTEGER;
+    """,
 )
 
 #: The schema version this code writes and understands.
@@ -268,6 +275,8 @@ class AccountRecord:
     pending_email: Optional[str] = field(default=None, repr=False)
     # Admin security (v6): a TOTP second factor is enabled for this account.
     mfa_enabled: bool = False
+    # Last completed sign-in (v9), second factor included; None if never.
+    last_login_at: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -285,6 +294,14 @@ class ProviderKeyRecord:
 
 #: Longest audit ``detail`` kept (a short summary such as "user->analyst").
 AUDIT_DETAIL_MAX = 200
+
+#: Every ``action`` the audit log records (also the values its filter takes).
+AuditAction = Literal[
+    "role", "role-request", "role-request-submitted",
+    "status", "delete", "account-self-delete",
+    "mfa-enable", "mfa-disable", "mfa-throttled",
+    "provider-key-duplicate",
+]
 
 
 @dataclass(frozen=True)
@@ -308,6 +325,9 @@ class AuditRecord:
     target_id: Optional[int]
     action: str
     detail: Optional[str]
+    # The name recorded with the event, else the account's (older rows).
+    target_username: Optional[str] = None
+    target_exists: bool = False
 
 
 @dataclass(frozen=True)
@@ -348,7 +368,7 @@ _USER_COLUMNS = (
     "id, username, email, role, is_active, email_verified_at, password_hash, "
     "requested_role, created_at, sessions_valid_after, pending_email, "
     "EXISTS (SELECT 1 FROM mfa_credentials m WHERE m.user_id = users.id "
-    "AND m.enabled_at IS NOT NULL)"
+    "AND m.enabled_at IS NOT NULL), last_login_at"
 )
 
 
@@ -368,6 +388,7 @@ def _record(row: Optional[tuple]) -> Optional[AccountRecord]:
         sessions_valid_after=row[9],
         pending_email=row[10],
         mfa_enabled=bool(row[11]),
+        last_login_at=row[12],
     )
 
 
@@ -703,6 +724,12 @@ class AccountStore:
             default=0,
         ))
 
+    def record_login(self, user_id: int) -> None:
+        """Note a completed sign-in (callers: after the second factor, if any)."""
+        self._run(lambda conn: conn.execute(
+            "UPDATE users SET last_login_at = ? WHERE id = ?", (self._now(), user_id)
+        ))
+
     def set_active(self, user_id: int, active: bool, **guards) -> Optional[AccountRecord]:
         return self._update(user_id, "is_active = ?", (1 if active else 0,), **guards)
 
@@ -800,10 +827,13 @@ class AccountStore:
 
         return bool(self._run(op, default=False))
 
-    def delete_own_account(self, user_id: int, current_hash: str) -> bool:
+    def delete_own_account(
+        self, user_id: int, current_hash: str, *, audit: Optional["AuditEntry"] = None
+    ) -> bool:
         """Delete the account (codes and provider keys cascade) if the
         password is still *current_hash* and it is not an admin. The
-        username stays reserved like a never-verified one's."""
+        username stays reserved like a never-verified one's; *audit* is
+        written in the same transaction."""
 
         def op(conn: sqlite3.Connection) -> bool:
             row = conn.execute(
@@ -814,7 +844,10 @@ class AccountStore:
             if row is None:
                 return False
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-            self._reserve_username(conn, row[0], self._now())
+            now = self._now()
+            self._reserve_username(conn, row[0], now)
+            if audit is not None:
+                self._write_audit(conn, audit, user_id, now, target_username=row[0])
             return True
 
         return bool(self._run(op, default=False))
@@ -825,13 +858,18 @@ class AccountStore:
 
     @staticmethod
     def _write_audit(
-        conn: sqlite3.Connection, entry: "AuditEntry", target_id: Optional[int], now: int
+        conn: sqlite3.Connection, entry: "AuditEntry", target_id: Optional[int], now: int,
+        *, target_username: Optional[str] = None,
     ) -> None:
+        """Insert *entry* with the target's current name; a caller that has
+        already deleted the account passes *target_username*."""
         detail = entry.detail[:AUDIT_DETAIL_MAX] if entry.detail else None
         conn.execute(
-            "INSERT INTO admin_audit (at, actor, actor_account_id, target_id, action, detail) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (now, entry.actor, entry.actor_account_id, target_id, entry.action, detail),
+            "INSERT INTO admin_audit (at, actor, actor_account_id, target_id, action, "
+            "detail, target_username) VALUES (?, ?, ?, ?, ?, ?, "
+            "COALESCE(?, (SELECT username FROM users WHERE id = ?)))",
+            (now, entry.actor, entry.actor_account_id, target_id, entry.action, detail,
+             target_username, target_id),
         )
 
     def record_audit(self, entry: AuditEntry, target_id: Optional[int]) -> None:
@@ -840,19 +878,51 @@ class AccountStore:
             lambda conn: self._write_audit(conn, entry, target_id, self._now()), create=True
         )
 
-    def list_audit(self, *, limit: int = 50, offset: int = 0) -> tuple[list[AuditRecord], int]:
-        """A page of the audit log, newest first, and the total row count."""
+    def list_audit(
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        actions: Sequence[str] = (),
+        account_id: Optional[int] = None,
+        since: Optional[int] = None,
+        until: Optional[int] = None,
+    ) -> tuple[list[AuditRecord], int]:
+        """
+        A page of the audit log, newest first, and the number of rows that
+        match the filters: any of *actions*, *account_id* as target or actor,
+        and ``since <= at < until`` (epoch seconds).
+        """
         limit = min(max(int(limit), 1), 200)
         offset = max(int(offset), 0)
+        # Fixed SQL fragments only; every value is bound.
+        clauses, params = ["1 = 1"], []
+        if actions:
+            clauses.append(f"a.action IN ({', '.join('?' * len(actions))})")
+            params.extend(actions)
+        if account_id is not None:
+            clauses.append("(a.target_id = ? OR a.actor_account_id = ?)")
+            params.extend((account_id, account_id))
+        if since is not None:
+            clauses.append("a.at >= ?")
+            params.append(since)
+        if until is not None:
+            clauses.append("a.at < ?")
+            params.append(until)
+        where = " AND ".join(clauses)
 
         def op(conn: sqlite3.Connection):
-            total = conn.execute("SELECT COUNT(*) FROM admin_audit").fetchone()[0]
+            total = conn.execute(
+                f"SELECT COUNT(*) FROM admin_audit a WHERE {where}", params
+            ).fetchone()[0]
             rows = conn.execute(
-                "SELECT id, at, actor, actor_account_id, target_id, action, detail "
-                "FROM admin_audit ORDER BY id DESC LIMIT ? OFFSET ?",
-                (limit, offset),
+                "SELECT a.id, a.at, a.actor, a.actor_account_id, a.target_id, a.action, "
+                "a.detail, COALESCE(a.target_username, u.username), u.id IS NOT NULL "
+                "FROM admin_audit a LEFT JOIN users u ON u.id = a.target_id "
+                f"WHERE {where} ORDER BY a.id DESC LIMIT ? OFFSET ?",
+                (*params, limit, offset),
             ).fetchall()
-            return [AuditRecord(*row) for row in rows], total
+            return [AuditRecord(*row[:8], target_exists=bool(row[8])) for row in rows], total
 
         return self._run(op, default=([], 0))
 
@@ -884,7 +954,7 @@ class AccountStore:
             now = self._now()
             self._reserve_username(conn, record.username, now)
             if audit is not None:
-                self._write_audit(conn, audit, user_id, now)
+                self._write_audit(conn, audit, user_id, now, target_username=record.username)
             return record
 
         return self._run(op)

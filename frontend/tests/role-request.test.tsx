@@ -121,6 +121,7 @@ describe("Hesabım — SOC rolü talebi", () => {
 describe("Denetim kaydı", () => {
   it("names a refused duplicate provider key", async () => {
     responses.push(json({ users: [] }));
+    responses.push(json({ entries: [], total: 0, limit: 6, offset: 0 })); // Genel bakış: son hareketler
     renderAs({ username: "admin", role: "admin" }, <AdminUsersPage />);
     responses.push(json({
       entries: [{
@@ -129,12 +130,13 @@ describe("Denetim kaydı", () => {
       }],
       total: 1, limit: 20, offset: 0,
     }));
-    await userEvent.click(await screen.findByRole("button", { name: "Denetim kaydını göster" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Denetim kaydı" }));
     expect(await screen.findByTestId("audit-log")).toHaveTextContent("Başka hesaptaki API key denemesi");
   });
 
   it("names a request sent from the account page", async () => {
     responses.push(json({ users: [] }));
+    responses.push(json({ entries: [], total: 0, limit: 6, offset: 0 })); // Genel bakış: son hareketler
     renderAs({ username: "admin", role: "admin" }, <AdminUsersPage />);
     responses.push(json({
       entries: [{
@@ -143,7 +145,7 @@ describe("Denetim kaydı", () => {
       }],
       total: 1, limit: 20, offset: 0,
     }));
-    await userEvent.click(await screen.findByRole("button", { name: "Denetim kaydını göster" }));
+    await userEvent.click(await screen.findByRole("tab", { name: "Denetim kaydı" }));
     const log = await screen.findByTestId("audit-log");
     expect(log).toHaveTextContent("SOC talebi gönderildi");
   });

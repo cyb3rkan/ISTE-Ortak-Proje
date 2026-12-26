@@ -101,6 +101,10 @@ export interface AdminUser {
   is_active: boolean;
   requested_role: string | null;
   created_at: string;
+  /** True only once MFA setup is complete. Absent on older backends. */
+  mfa_enabled?: boolean;
+  /** Last completed sign-in ("YYYY-MM-DDTHH:MM:SSZ"); null = never. Absent on older backends. */
+  last_login_at?: string | null;
 }
 
 export type AssignableRole = "user" | "analyst" | "admin";
@@ -154,6 +158,23 @@ export interface AuditEntry {
   target_id: number | null;
   action: string;
   detail: string | null;
+  /** Name written at event time, else the current account's; null when unknown. Absent on older backends. */
+  target_username?: string | null;
+  /** Whether the target account still exists (false when target_id is null). */
+  target_exists?: boolean;
+}
+
+/** Server-side filters of GET /admin/audit (all optional). */
+export interface AuditQuery {
+  limit: number;
+  offset: number;
+  actions?: readonly string[];
+  /** target_id = X OR actor_account_id = X. */
+  accountId?: number;
+  /** UTC ISO-8601 with Z, inclusive. */
+  since?: string;
+  /** UTC ISO-8601 with Z, exclusive. */
+  until?: string;
 }
 
 export interface AuditPage {

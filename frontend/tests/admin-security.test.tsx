@@ -10,7 +10,7 @@
  *    uyarı gösterir. Silme yalnızca onaydan sonra gönderilir.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router";
 import type { ReactNode } from "react";
@@ -21,7 +21,7 @@ vi.mock("@/lib/config", async () => {
 });
 
 import { AuthProvider } from "@/auth/AuthProvider";
-import type { AdminUser, AuthContextValue, AuthUser } from "@/auth/authTypes";
+import type { AuthContextValue, AuthUser } from "@/auth/authTypes";
 import { clearAccessToken, getAccessToken, setAccessToken } from "@/auth/tokenStore";
 import { AuthContext } from "@/auth/useAuth";
 import { AdminUsersPage } from "@/pages/AdminUsersPage";
@@ -40,13 +40,6 @@ function problem(code: string, status: number, detail: string): Response {
     JSON.stringify({ type: `https://errors.ioc-enricher.local/${code}`, title: code, status, detail }),
     { status, headers: { "content-type": "application/problem+json" } },
   );
-}
-
-function adminUser(over: Partial<AdminUser>): AdminUser {
-  return {
-    id: 7, username: "ayse", email: "ayse@example.com", role: "user", email_verified: true,
-    is_active: true, requested_role: null, created_at: "2026-10-31T01:57:04Z", ...over,
-  };
 }
 
 const fetchMock = vi.fn();
@@ -249,57 +242,6 @@ describe("Kullanıcılar sayfası — yönetici güvenliği", () => {
     expect(within(notice).getByRole("link", { name: /İki aşamalı doğrulamayı kur/ }))
       .toHaveAttribute("href", "/settings/mfa");
   });
-
-  it("silme yalnızca onaydan sonra gönderilir", async () => {
-    responses.push(json({ users: [adminUser({})] }));
-    renderAs(BOOTSTRAP, <AdminUsersPage />);
-    const row = await screen.findByTestId("admin-user-ayse");
-
-    await userEvent.click(within(row).getByRole("button", { name: "Hesabı sil" }));
-    const dialog = screen.getByRole("dialog", { name: /ayse hesabı silinsin mi/ });
-    await userEvent.click(within(dialog).getByRole("button", { name: "Vazgeç" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    await userEvent.click(within(row).getByRole("button", { name: "Hesabı sil" }));
-    responses.push(json({ deleted: true, id: 7 }));
-    await userEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Kalıcı olarak sil" }));
-
-    await waitFor(() => expect(screen.queryByTestId("admin-user-ayse")).not.toBeInTheDocument());
-    const [url, init] = call(1);
-    expect(url).toMatch(/\/api\/v1\/admin\/users\/7$/);
-    expect(init.method).toBe("DELETE");
-    expect(screen.getByTestId("admin-users-notice")).toHaveTextContent("ayse: hesap silindi.");
-  });
-
-  it("kendi hesabı için silme düğmesi kapalıdır", async () => {
-    responses.push(json({ users: [adminUser({ id: 3, username: "boss1", role: "admin" })] }));
-    renderAs(STORED, <AdminUsersPage />);
-    const row = await screen.findByTestId("admin-user-boss1");
-    expect(within(row).getByRole("button", { name: "Hesabı sil" })).toBeDisabled();
-  });
-
-  it("denetim kaydı istenince yüklenir ve sayfalanır", async () => {
-    responses.push(json({ users: [] }));
-    renderAs(BOOTSTRAP, <AdminUsersPage />);
-    await screen.findByText("Henüz kayıtlı hesap yok.");
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    const entry = (id: number, detail: string) => ({
-      id, at: "2026-11-01T03:00:00Z", actor: "admin", actor_account_id: null,
-      target_id: 7, action: "role", detail,
-    });
-    responses.push(json({ entries: [entry(30, "user->analyst")], total: 25, limit: 20, offset: 0 }));
-    await userEvent.click(screen.getByRole("button", { name: "Denetim kaydını göster" }));
-    const log = await screen.findByTestId("audit-log");
-    expect(within(log).getByText("user->analyst")).toBeInTheDocument();
-    expect(within(log).getByText("1–20 / 25")).toBeInTheDocument();
-    expect(call(1)[0]).toMatch(/\/api\/v1\/admin\/audit\?limit=20&offset=0$/);
-
-    responses.push(json({ entries: [entry(5, "analyst->user")], total: 25, limit: 20, offset: 20 }));
-    await userEvent.click(within(log).getByRole("button", { name: "Sonraki" }));
-    expect(await within(log).findByText("analyst->user")).toBeInTheDocument();
-    expect(call(2)[0]).toMatch(/offset=20$/);
-    expect(within(log).getByRole("button", { name: "Sonraki" })).toBeDisabled();
-  });
+  // Silme onayı, kendi hesabının kilidi ve denetim kaydı sayfalaması:
+  // tests/admin-users.test.tsx (yeni panel).
 });

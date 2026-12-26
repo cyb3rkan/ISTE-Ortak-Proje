@@ -8,7 +8,7 @@
  */
 
 import { ApiError, apiRequest } from "@/lib/api";
-import type { AdminUser, AssignableRole, AuditEntry, AuditPage } from "./authTypes";
+import type { AdminUser, AssignableRole, AuditEntry, AuditPage, AuditQuery } from "./authTypes";
 
 function isAdminUser(value: unknown): value is AdminUser {
   if (!value || typeof value !== "object") return false;
@@ -21,7 +21,10 @@ function isAdminUser(value: unknown): value is AdminUser {
     typeof v.email_verified === "boolean" &&
     typeof v.is_active === "boolean" &&
     (v.requested_role === null || typeof v.requested_role === "string") &&
-    typeof v.created_at === "string"
+    typeof v.created_at === "string" &&
+    // Added fields: absent on older backends, typed when present.
+    (v.mfa_enabled === undefined || typeof v.mfa_enabled === "boolean") &&
+    (v.last_login_at === undefined || v.last_login_at === null || typeof v.last_login_at === "string")
   );
 }
 
@@ -100,17 +103,23 @@ function isAuditEntry(value: unknown): value is AuditEntry {
     nullableNumber(v.actor_account_id) &&
     nullableNumber(v.target_id) &&
     typeof v.action === "string" &&
-    (v.detail === null || typeof v.detail === "string")
+    (v.detail === null || typeof v.detail === "string") &&
+    (v.target_username === undefined || v.target_username === null || typeof v.target_username === "string") &&
+    (v.target_exists === undefined || typeof v.target_exists === "boolean")
   );
 }
 
-/** GET /admin/audit — newest first. */
-export async function listAudit(
-  limit: number,
-  offset: number,
-  signal?: AbortSignal,
-): Promise<AuditPage> {
+/** GET /admin/audit — newest first; filters are validated by the backend (422). */
+export async function listAudit(q: AuditQuery, signal?: AbortSignal): Promise<AuditPage> {
+  const { limit, offset } = q;
   const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  for (const action of q.actions ?? []) query.append("action", action);
+  if (q.accountId !== undefined) {
+    checkId(q.accountId);
+    query.set("account_id", String(q.accountId));
+  }
+  if (q.since) query.set("since", q.since);
+  if (q.until) query.set("until", q.until);
   const result = await apiRequest<unknown>(`/admin/audit?${query.toString()}`, { signal });
   const v = (result ?? {}) as Record<string, unknown>;
   if (!Array.isArray(v.entries) || !v.entries.every(isAuditEntry) || typeof v.total !== "number") {

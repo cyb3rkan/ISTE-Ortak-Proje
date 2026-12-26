@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import os
 import secrets
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -48,6 +50,7 @@ from ioc_enricher.web.api.app import create_app  # noqa: E402
 from ioc_enricher.web.api.deps import get_enrichment_service  # noqa: E402
 from ioc_enricher.web.api.security.account_store import (  # noqa: E402
     PURPOSE_EMAIL_VERIFICATION,
+    AuditEntry,
 )
 from ioc_enricher.web.api.security.password import hash_password  # noqa: E402
 from ioc_enricher.web.api.security.provider_key_vault import generate_key  # noqa: E402
@@ -65,6 +68,9 @@ E2E_ANALYST_EMAIL = "e2e-analyst@example.test"
 # Strict own-key mode: only an account with a verified provider key can
 # analyse. These placeholders are never sent anywhere (the enricher is fake).
 E2E_ANALYST_PROVIDERS = ("virustotal", "abuseipdb", "otx", "greynoise", "shodan")
+# A stored administrator with MFA enabled (the admin panel requires it). The
+# TOTP key is the password's bytes, so the spec can compute codes.
+E2E_PANEL_ADMIN = "e2e-panel-admin"
 
 
 class _FakeCache:
@@ -199,24 +205,55 @@ def _add_refresh_response_delay(app, delay_ms: int) -> None:
         return response
 
 
-def _seed_analyst(store, vault) -> None:
-    """Create the verified analyst account, with verified provider keys,
-    through the store's public API."""
+def _seed_account(store, username: str, email: str, **fields):
+    """Create a verified account through the store's public API."""
     record = store.create_user(
-        username=E2E_ANALYST_USERNAME,
-        email=E2E_ANALYST_EMAIL,
-        password_hash=hash_password(E2E_PASSWORD),
-        role="analyst",
+        username=username, email=email, password_hash=hash_password(E2E_PASSWORD), **fields
     )
     seed = secrets.token_hex(16)
     store.issue_code(record.id, PURPOSE_EMAIL_VERIFICATION, seed, ttl_seconds=60)
     if not store.verify_email(record.id, seed, max_attempts=1):
-        raise RuntimeError("could not verify the E2E analyst account")
+        raise RuntimeError(f"could not verify the E2E account {username}")
+    return record
+
+
+def _seed_analyst(store, vault) -> None:
+    """Create the verified analyst account, with verified provider keys."""
+    record = _seed_account(store, E2E_ANALYST_USERNAME, E2E_ANALYST_EMAIL, role="analyst")
     for provider in E2E_ANALYST_PROVIDERS:
         nonce, ciphertext = vault.encrypt(record.id, provider, f"e2e-placeholder-{provider}")
         store.save_provider_key(record.id, provider, nonce, ciphertext, last4=None)
         if not store.set_provider_key_status(record.id, provider, "verified"):
             raise RuntimeError(f"could not seed the E2E {provider} key")
+
+
+def _seed_admin_panel(store, vault) -> None:
+    """The panel's administrator, an account with an open SOC request, a
+    deleted account, and audit records at fixed times (admin-panel.spec.ts)."""
+    admin = _seed_account(store, E2E_PANEL_ADMIN, "e2e-panel-admin@example.test", role="admin")
+    totp_secret = base64.b32encode(E2E_PASSWORD.encode()).decode().rstrip("=")
+    store.mfa_begin(admin.id, *vault.encrypt_mfa_secret(admin.id, totp_secret))
+    if not store.mfa_activate(admin.id, 0, []):
+        raise RuntimeError("could not enable MFA for the E2E panel administrator")
+    pending = _seed_account(
+        store, "e2e-pending", "e2e-pending@example.test", requested_role="analyst"
+    )
+    deleted = _seed_account(store, "e2e-deleted", "e2e-deleted@example.test")
+
+    def record(at: str, action: str, target_id: int, actor_id=admin.id, detail=None) -> None:
+        moment = int(datetime.fromisoformat(at).timestamp())
+        store._clock = lambda: moment
+        store.record_audit(AuditEntry("e2e-seed", actor_id, action, detail), target_id)
+
+    # An account deleted before names were recorded: only its number is left.
+    record("2026-12-20T09:00:00Z", "status", 999, detail="active->inactive")
+    for second in range(25):
+        record(f"2026-12-10T10:00:{second:02d}Z", "role", pending.id, detail="analyst->user")
+    # 24 December 00:30, and 25 December 00:00, in Europe/Istanbul.
+    record("2026-12-23T21:30:00Z", "mfa-throttled", pending.id, actor_id=pending.id)
+    record("2026-12-24T21:00:00Z", "role", deleted.id, detail="user->analyst")
+    store._clock = time.time
+    store.delete_user(deleted.id, audit=AuditEntry(E2E_PANEL_ADMIN, admin.id, "delete"))
 
 
 def build_app(frontend_origin: str, refresh_delay_ms: int = 0):
@@ -236,6 +273,7 @@ def build_app(frontend_origin: str, refresh_delay_ms: int = 0):
     )
     app = create_app(settings)
     _seed_analyst(app.state.account_store, app.state.provider_key_vault)
+    _seed_admin_panel(app.state.account_store, app.state.provider_key_vault)
     service = EnrichmentService(
         enricher=FakeEnricher(),
         report_store=ReportStore(base_dir=tempfile.mkdtemp(prefix="ioc-e2e-reports-")),

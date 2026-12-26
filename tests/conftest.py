@@ -117,6 +117,9 @@ class FakeService:
 
     # --- the surface FastAPI calls into --------------------------------
 
+    def cached_iocs(self, iocs, use_cache, cache_namespace):
+        return set()
+
     def enrich_single(
         self,
         request: EnrichRequest,

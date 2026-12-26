@@ -305,7 +305,12 @@ per-principal (signed-in users by account; each API key separately, under a
 SHA-256 prefix of the key — never the key itself) daily quota of `IOC_WEB_DAILY_IOC_QUOTA` (default 500/day, the VirusTotal
 public-API daily quota). A request that does not fit either is refused whole
 with the same 429 problem response and `Retry-After`, before any provider is
-called — a batch is never run partially. Cached results are counted too.
+called — a batch is never run partially. IOCs with a live entry in the
+caller's own private cache cost no unit, including when a missing provider
+answer is completed: the server checks the entry itself, no request field can
+claim it, and the request limits still apply. If the entry is gone by the time
+it is needed, the unit is charged then or the lookup is refused. A fresh lookup
+(`use_cache: false`) is always charged.
 Without Redis (`IOC_WEB_REDIS_URL`) both counters live in process memory:
 they restart from zero when the backend restarts and each worker counts on
 its own, so the effective daily quota is per worker. Use Redis wherever the

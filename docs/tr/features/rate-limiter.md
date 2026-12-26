@@ -42,8 +42,12 @@ uygulanır. Çağıran token'ını bucket kilidi altında ayırır, sırasını 
 
 Bunlar sağlayıcının abonelik kotası değil, bu sürecin hız bütçesidir.
 VirusTotal'ın 4/dk değeri genel (ücretsiz) API hızıdır; diğerleri proje
-varsayılanlarıdır. Günlük veya haftalık kotalar modellenmez: biri bittiğinde
-sağlayıcı HTTP 429 döner (bkz. bölüm 4).
+varsayılanlarıdır. VirusTotal için sınır *herhangi* bir 60 saniyede geçerlidir.
+Günlük veya haftalık kotalar modellenmez: biri bittiğinde sağlayıcı HTTP 429
+döner (bkz. bölüm 4). VirusTotal dakikalık ve günlük kotayı aynı hatayla
+(`QuotaExceededError`) bildirir; duraklamadan sonraki ilk istek de bu hatayı
+alırsa günlük kotanın dolduğu varsayılır ve key saatte bir ile 00:00 UTC'den
+hemen sonra tek istekle denenir.
 
 ### Hız ayarlarını değiştirmek
 

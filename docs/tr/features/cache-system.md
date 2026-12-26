@@ -120,3 +120,13 @@ kendiniz silin.
 - [Zenginleştirme Motoru](enrichment-engine.md)
 - [CLI Kullanımı](../cli/usage.md)
 - [Güvenlik Değerlendirmeleri](../security/considerations.md)
+
+## Eksik sonuçların tamamlanması
+
+Bir sağlayıcı hız sınırı, zaman aşımı veya geçici hata yüzünden yanıt vermediyse
+aynı IOC yeniden istendiğinde **yalnızca o sağlayıcı** sorgulanır; skor, MITRE ve
+özet yeniden hesaplanır. Kaydın ömrü uzamaz: TTL ilk sorgudan sayılır. Bir
+sağlayıcı 3 geçici hatadan sonra veya key'i reddedilince o kayıt için bir daha
+sorgulanmaz. Web API'sinde `use_cache: false` taze sorgular ve sonucu yine
+önbelleğe yazar. Çağıranın kendi önbelleğindeki IOC'ler IOC kotasından düşmez.
+Alanlar: `docs/superpowers/specs/2026-12-26-provider-completion-design.md`.

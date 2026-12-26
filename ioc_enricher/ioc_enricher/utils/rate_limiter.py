@@ -16,10 +16,13 @@ pinned for a whole quota window.
 What the limits represent
     A per-minute pacing budget per key in this process, not the provider's
     subscription quota. VirusTotal's 4/min is the rate of its public (free)
-    API; the other providers' 60/min with a burst of 10 are project defaults.
+    API, enforced as at most 4 requests in *any* 60 seconds; the other providers' 60/min with a burst of 10 are project defaults.
     Daily or weekly quotas depend on the subscription and are not modelled
     here: when one runs out the provider answers HTTP 429, and ``backoff()``
     pauses that key's bucket for its ``Retry-After`` (bounded) or 60 seconds.
+    VirusTotal gives the minute and the daily quota the same error, so
+    ``quota_backoff()`` infers the daily one: the first request after such a
+    pause was refused for quota too.
     ``PROVIDER_RATE_LIMITS`` overrides the pacing, for example
     ``"VirusTotal=500:10;GreyNoise=30:5"``.
 
@@ -45,11 +48,11 @@ import hmac
 import secrets
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from typing import Callable, Dict, Mapping, Optional, Tuple
+from typing import Callable, Deque, Dict, Mapping, Optional, Tuple
 
 from .config import Config
 from .logger import get_logger
@@ -76,6 +79,20 @@ DEFAULT_BACKOFF_SECONDS = 60.0
 #: Bounds of one 429 pause, whatever ``Retry-After`` asks for.
 MIN_BACKOFF_SECONDS = 1.0
 MAX_BACKOFF_SECONDS = 3600.0
+
+#: Providers whose per-minute limit holds for *any* 60 seconds: a token bucket
+#: alone lets its burst and the refill through in the same minute.
+_WINDOWED_PROVIDERS = frozenset({"VirusTotal"})
+#: One second over a minute, so network jitter cannot squeeze a request in.
+WINDOW_SECONDS = 61.0
+#: An inferred daily quota is probed this often, and right after 00:00 UTC.
+DAILY_PROBE_SECONDS = 3600.0
+_DAY_SECONDS = 86_400.0
+_MIDNIGHT_MARGIN_SECONDS = 5.0
+#: How long a probe without an answer holds others back.
+_PROBE_SECONDS = 60.0
+#: How long after its pause a quota refusal still counts as the previous one.
+_QUOTA_MEMORY_SECONDS = 7200.0
 
 _MAX_RPM = 100_000
 _MAX_BURST = 10_000
@@ -153,6 +170,10 @@ class _Bucket:
     tokens: float
     updated: float                  # clock reading of the last refill
     paused_until: float = 0.0       # no request before this clock reading (HTTP 429)
+    window_limit: Optional[int] = None  # most requests in any WINDOW_SECONDS
+    sent: Deque[float] = field(default_factory=deque)  # send times in the window
+    quota_strikes: int = 0          # 1: minute limit, 2+: the daily quota (inferred)
+    probe_until: float = 0.0        # one request is testing the quota until then
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def _refill(self, now: float) -> None:
@@ -167,12 +188,60 @@ class _Bucket:
         """
         with self.lock:
             self._refill(now)
-            debt = (1.0 - self.tokens) / self.refill_rate if self.tokens < 1.0 else 0.0
-            delay = max(debt, self.paused_until - now, 0.0)
+            delay = self._delay(now, 1)
             if delay > max_wait:
                 return None
             self.tokens -= 1.0
+            if self.window_limit is not None:
+                self.sent.append(now + delay)
+            if self.quota_strikes:
+                self.probe_until = now + delay + _PROBE_SECONDS
             return delay
+
+    def _delay(self, now: float, slots: int) -> float:
+        """Seconds until *slots* requests may be sent (caller holds ``lock``)."""
+        need = min(float(slots), self.capacity)
+        delay = max(
+            (need - self.tokens) / self.refill_rate if self.tokens < need else 0.0,
+            self.paused_until - now, 0.0,
+        )
+        if self.window_limit is not None:
+            while self.sent and self.sent[0] <= now - WINDOW_SECONDS:
+                self.sent.popleft()
+            missing = len(self.sent) + min(slots, self.window_limit) - self.window_limit
+            if missing > 0:
+                delay = max(delay, self.sent[missing - 1] + WINDOW_SECONDS - now)
+        if self.quota_strikes:
+            delay = max(delay, self.probe_until - now)
+        return delay
+
+    def peek(self, now: float, slots: int) -> Tuple[float, bool]:
+        """``(seconds until slots are free, daily quota used up)``; takes nothing."""
+        with self.lock:
+            self._refill(now)
+            return self._delay(now, slots), self.quota_strikes > 1
+
+    def quota_refused(self, now: float, minute_pause: float, daily_pause: float) -> float:
+        """A quota refusal: a pause, longer when the last one did not help."""
+        with self.lock:
+            self._refill(now)
+            if self.quota_strikes and now < self.paused_until:
+                return self.paused_until - now  # sent before the pause began
+            if now > self.paused_until + _QUOTA_MEMORY_SECONDS:
+                self.quota_strikes = 0
+            self.quota_strikes = min(self.quota_strikes + 1, 2)
+            seconds = daily_pause if self.quota_strikes > 1 else minute_pause
+            self.paused_until = max(self.paused_until, now + seconds)
+            self.probe_until = 0.0
+            self.tokens = min(self.tokens, 0.0)
+            return self.paused_until - now
+
+    def quota_answered(self, now: float) -> None:
+        """The provider answered a request: its quota is not used up."""
+        with self.lock:
+            if now >= self.paused_until:
+                self.quota_strikes = 0
+                self.probe_until = 0.0
 
     def pause(self, now: float, seconds: float) -> float:
         """Hold requests back for *seconds*; never shortens a longer pause."""
@@ -189,6 +258,10 @@ class _Bucket:
     def is_idle(self, now: float) -> bool:
         """Back at full capacity and not paused: no different from a new bucket."""
         with self.lock:
+            if self.quota_strikes and now <= self.paused_until + _QUOTA_MEMORY_SECONDS:
+                return False
+            if self.sent and self.sent[-1] > now - WINDOW_SECONDS:
+                return False
             refilled = self.tokens + (now - self.updated) * self.refill_rate
             return refilled >= self.capacity and self.paused_until <= now
 
@@ -205,7 +278,7 @@ class RateLimiter:
                   Applied to every credential's bucket of that provider.
         max_wait: Longest ``wait()`` may sleep (``Config.RATE_LIMIT_MAX_WAIT_SECONDS``).
         max_buckets: Most buckets kept at once (least recently used dropped).
-        clock / sleep: Injectable for tests.
+        clock / sleep / wall: Injectable for tests (*wall*: Unix time).
     """
 
     def __init__(
@@ -216,6 +289,7 @@ class RateLimiter:
         max_buckets: int = DEFAULT_MAX_BUCKETS,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
+        wall: Callable[[], float] = time.time,
     ) -> None:
         self._limits: Dict[str, Tuple[int, int]] = dict(_PROVIDER_LIMITS)
         self._limits.update(
@@ -225,6 +299,7 @@ class RateLimiter:
         self._max_buckets = max(1, int(max_buckets))
         self._clock = clock
         self._sleep = sleep
+        self._wall = wall
         # (provider, credential id or None) -> bucket, least recently used first.
         self._buckets: "OrderedDict[Tuple[str, Optional[str]], _Bucket]" = OrderedDict()
         self._next_sweep = clock() + BUCKET_SWEEP_SECONDS
@@ -248,6 +323,7 @@ class RateLimiter:
                     refill_rate=rpm / 60.0,
                     tokens=float(burst),
                     updated=now,
+                    window_limit=rpm if provider in _WINDOWED_PROVIDERS else None,
                 )
                 self._buckets[key] = bucket
                 while len(self._buckets) > self._max_buckets:
@@ -324,3 +400,48 @@ class RateLimiter:
         paused = self._get_bucket(provider, credential).pause(self._clock(), seconds)
         log.warning("Rate limit hit for %s — pausing %.0fs", provider, paused)
         return paused
+
+    def quota_backoff(
+        self,
+        provider: str,
+        delay: Optional[float] = None,
+        *,
+        credential: Optional[str] = None,
+    ) -> float:
+        """
+        :meth:`backoff` for an answer that names a used-up quota. When the
+        first request after such a pause is refused as well, the daily quota
+        is taken to be used up: the key then pauses until the next probe
+        (hourly, and right after 00:00 UTC when daily quotas reset).
+        """
+        minute = DEFAULT_BACKOFF_SECONDS if delay is None or delay != delay else float(delay)
+        minute = min(max(minute, MIN_BACKOFF_SECONDS), MAX_BACKOFF_SECONDS)
+        to_midnight = _DAY_SECONDS - self._wall() % _DAY_SECONDS + _MIDNIGHT_MARGIN_SECONDS
+        paused = self._get_bucket(provider, credential).quota_refused(
+            self._clock(), minute, min(DAILY_PROBE_SECONDS, to_midnight)
+        )
+        log.warning("Quota refusal from %s — pausing %.0fs", provider, paused)
+        return paused
+
+    def quota_answered(self, provider: str, *, credential: Optional[str] = None) -> None:
+        """A request got through: forget earlier quota refusals of this key."""
+        self._get_bucket(provider, credential).quota_answered(self._clock())
+
+    def slot_state(
+        self, provider: str, slots: int = 1, *, credential: Optional[str] = None
+    ) -> Tuple[float, bool]:
+        """
+        ``(seconds until *slots* requests may be sent, daily quota used up)``.
+        Takes nothing; the daily flag is inferred (:meth:`quota_backoff`).
+        """
+        return self._get_bucket(provider, credential).peek(self._clock(), max(1, slots))
+
+    def retry_after(
+        self, provider: str, slots: int = 1, *, credential: Optional[str] = None
+    ) -> float:
+        """Seconds until *slots* requests may be sent; takes nothing."""
+        return self.slot_state(provider, slots, credential=credential)[0]
+
+    def requests_per_minute(self, provider: str) -> int:
+        """The configured pace of *provider* (the same for every key)."""
+        return self._limits.get(provider, self._limits["_default"])[0]

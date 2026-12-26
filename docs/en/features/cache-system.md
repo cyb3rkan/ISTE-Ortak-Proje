@@ -121,3 +121,14 @@ needed.
 - [Enrichment Engine](enrichment-engine.md)
 - [CLI Usage](../cli/usage.md)
 - [Security Considerations](../security/considerations.md)
+
+## Completing missing answers
+
+When a provider did not answer because of a rate limit, a timeout or a temporary
+error, requesting the same IOC again asks **only that provider**; score, MITRE
+and summary are recomputed. The entry does not live longer: its TTL counts from
+the first lookup. After 3 temporary failures, or when its key was rejected, a
+provider is not asked again for that entry. In the web API, `use_cache: false`
+looks everything up again and still stores the result. IOCs held by the caller's
+own cache cost no IOC quota. Fields:
+`docs/superpowers/specs/2026-12-26-provider-completion-design.md`.

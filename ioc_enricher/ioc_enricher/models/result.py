@@ -43,6 +43,10 @@ class ProviderResult:
         error:          User-safe error message (None on success).
         response_time:  Round-trip time in seconds.
         timestamp:      UTC timestamp of the query.
+        failure:        Why there is no answer, for a later completion:
+                        "temporary" (timeout, 5xx, connection), "not_sent",
+                        "key_rejected"; None otherwise.
+        attempts:       Temporary failures so far for this IOC.
     """
 
     provider: str
@@ -51,6 +55,8 @@ class ProviderResult:
     error: Optional[str] = None
     response_time: float = 0.0
     timestamp: datetime = field(default_factory=_utc_now)
+    failure: Optional[str] = None
+    attempts: int = 0
 
     def is_success(self) -> bool:
         """Return True when the provider returned usable data."""
@@ -58,7 +64,7 @@ class ProviderResult:
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialise to a plain dictionary for JSON output."""
-        return {
+        out: Dict[str, Any] = {
             "provider": self.provider,
             "status": self.status.value,
             "data": self.data,
@@ -66,6 +72,33 @@ class ProviderResult:
             "response_time": round(self.response_time, 3),
             "timestamp": self.timestamp.isoformat(),
         }
+        if self.failure:
+            out["failure"] = self.failure
+        if self.attempts:
+            out["attempts"] = self.attempts
+        return out
+
+
+@dataclass
+class ProviderCompletion:
+    """One missing provider answer (see ``core.completion``)."""
+
+    name: str
+    state: str                      # "pending" | "failed"
+    reason: str
+    retry_after_seconds: Optional[int] = None
+    attempts: int = 0
+    max_attempts: int = 0
+
+
+@dataclass
+class Completion:
+    """What a result still misses; describes one response, never cached."""
+
+    state: str                      # "pending" | "failed"
+    retryable: bool
+    retry_after_seconds: Optional[int] = None
+    providers: List[ProviderCompletion] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -353,6 +386,7 @@ class EnrichmentResult:
     execution_time: float = 0.0
     timestamp: datetime = field(default_factory=_utc_now)
     from_cache: bool = False
+    completion: Optional[Completion] = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Serialise the full result to a plain dictionary."""

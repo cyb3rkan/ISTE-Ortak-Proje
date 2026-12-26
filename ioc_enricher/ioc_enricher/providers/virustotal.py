@@ -25,6 +25,10 @@ class VirusTotalProvider(BaseProvider):
     """VirusTotal threat intelligence provider."""
 
     BASE_URL = "https://www.virustotal.com/api/v3"
+    #: Every request must pass the limiter: a refused or failed lookup is
+    #: completed later instead of being retried behind its back.
+    HTTP_RETRIES = 0
+    QUOTA_ERROR_CODE = "QuotaExceededError"
 
     SUPPORTED_IOC_TYPES: FrozenSet[IOCType] = frozenset(
         [

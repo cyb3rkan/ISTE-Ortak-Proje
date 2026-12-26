@@ -44,6 +44,9 @@ class _NoWait:
     def backoff(self, provider, delay=None, *, credential=None) -> float:
         return 60.0
 
+    def quota_answered(self, provider, *, credential=None) -> None:
+        pass
+
 
 def _lookup(method: str, ioc: str, pulses):
     provider = OTXProvider(api_key=_KEY, timeout=5, rate_limiter=_NoWait())

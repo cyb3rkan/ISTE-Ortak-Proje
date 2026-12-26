@@ -172,6 +172,9 @@ _STATUS_TR = {
 }
 
 
+_MISSING_TR = {"pending": "bekleniyor", "failed": "tamamlanamadı"}
+
+
 def _md(text: Any) -> str:
     """
     One line of untrusted text, safe to place in markdown: newlines are
@@ -193,6 +196,10 @@ def everyday_markdown(dto: EnrichmentDTO) -> str:
     else:
         level = _LEVEL_TR.get(str(risk.level).upper(), _md(risk.level))
     cause = _REVIEW_CAUSE_TR.get(risk.review_cause or "", "")
+    missing = [
+        f"- **Not:** {_md(p.name)} {_MISSING_TR[p.state]}; bu sonuç kesin değildir."
+        for p in (dto.completion.providers if dto.completion else [])
+    ]
     lines: List[str] = [
         "# IOC Analiz Raporu",
         "",
@@ -200,6 +207,7 @@ def everyday_markdown(dto: EnrichmentDTO) -> str:
         f"- **Tür:** {_md(dto.ioc_type)}",
         f"- **Risk:** {level} ({_md(risk.score)}/100)",
         *([f"- **Not:** İnsan incelemesi gerekli{cause}"] if risk.requires_human_review else []),
+        *missing,
         "",
         "## Kaynaklar",
         "",

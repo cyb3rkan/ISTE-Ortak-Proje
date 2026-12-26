@@ -133,7 +133,7 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
   minute and `IOC_WEB_DAILY_IOC_QUOTA` (500) per principal per day. A batch
   that does not fit is refused whole with 429 before any provider call;
   items it skips at its deadline are refunded to the minute and day they were
-  charged in, never to a later one.
+  charged in, never to a later one. IOCs in the caller's own cache cost nothing.
 - Enrichment results are cached per principal, never shared between users,
   so a cache hit cannot reveal that someone else looked an IOC up.
 - Report detail follows the account role and is applied by the API itself

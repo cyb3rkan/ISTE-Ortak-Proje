@@ -54,6 +54,9 @@ class _NoWait:
     def backoff(self, provider: str, delay=None, *, credential=None) -> float:
         return 60.0
 
+    def quota_answered(self, provider, *, credential=None) -> None:
+        pass
+
 
 def _provider(cls):
     return cls(api_key=_KEY, timeout=5, rate_limiter=_NoWait())

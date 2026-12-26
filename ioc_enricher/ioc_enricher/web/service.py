@@ -13,18 +13,25 @@ import dataclasses
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import AbstractSet, Any, Callable, Dict, List, Optional, Set, Tuple
 
 from pydantic import ValidationError as SchemaValidationError
 
-from ..enricher import IOCEnricher
+from ..core import completion
+from ..enricher import _PROVIDER_NAMES, IOCEnricher, LookupNotAllowedError
 from ..models.ioc import IOCType
 from ..models.result import EnrichmentResult
+from ..providers import base as provider_base
 from ..reports.generator import ReportGenerator
 from ..utils.config import Config
 from ..utils.logger import get_logger, ioc_ref
 from .audience import ANALYST, AUDIENCES, EVERYDAY, everyday_markdown, shape_for_audience
-from .mappers import safe_provider_summary, sanitize_error_message, to_enrichment_dto
+from .mappers import (
+    safe_provider_summary,
+    sanitize_error_message,
+    to_enrichment_dto,
+    without_retry_times,
+)
 from .report_store import REPORT_SCHEMA_VERSION, ReportStore, ReportStoreError
 from .schemas import (
     BatchEnrichRequest,
@@ -52,6 +59,10 @@ class WebAdapterError(Exception):
 
 class ValidationError(WebAdapterError):
     """İş mantığı düzeyinde doğrulamayı geçen isteklere özel olmayan hata."""
+
+
+class LookupQuotaExceededError(WebAdapterError):
+    """A cached result was gone, and the IOC quota allows no new lookup."""
 
 
 class EnrichmentExecutionError(WebAdapterError):
@@ -113,6 +124,20 @@ class EnrichmentService:
             self._report_store = ReportStore()
         return self._report_store
 
+    def cached_iocs(
+        self, iocs: List[str], use_cache: bool, cache_namespace: Optional[str]
+    ) -> Set[str]:
+        """
+        The values of *iocs* that this caller's own cache can serve without a
+        full lookup. The HTTP layer charges no IOC units for them.
+        """
+        if not use_cache or not cache_namespace:
+            return set()
+        has_cached = getattr(self.enricher, "has_cached", None)
+        if not callable(has_cached):
+            return set()
+        return {value for value in iocs if has_cached(value, cache_namespace)}
+
     # ------------------------------------------------------------------
     # Single-IOC enrichment
     # ------------------------------------------------------------------
@@ -124,6 +149,7 @@ class EnrichmentService:
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
         audience: Optional[str] = None,
+        allow_lookup: Optional[Callable[[], bool]] = None,
     ) -> EnrichmentDTO:
         """
         Tek bir IOC'yi zenginleştirir ve web için güvenli bir DTO döner.
@@ -133,6 +159,9 @@ class EnrichmentService:
         ile birlikte verilir, böylece sonuç yalnızca o kullanıcının
         cache'ine yazılır. *owner*: kaydedilen raporun sahibi (çağıranın
         kimliği); rapor yalnızca ona sunulur (bkz. :meth:`get_report`).
+        *allow_lookup*: önbellekten sunulacağı varsayılan (kotadan düşülmemiş)
+        IOC için kayıt kaybolmuşsa, tam sorgudan önce sorulur; False ise
+        :class:`LookupQuotaExceededError`.
         """
         request_id = uuid.uuid4().hex
 
@@ -144,13 +173,21 @@ class EnrichmentService:
             own_keys["credentials"] = credentials
         if cache_namespace:
             own_keys["cache_namespace"] = cache_namespace
+        if allow_lookup is not None:
+            own_keys["allow_lookup"] = allow_lookup
+        use_cache = request.use_cache
+        if not use_cache and cache_namespace:
+            # "Fresh" still stores the result, so it can be completed later.
+            use_cache = own_keys["refresh"] = True
         try:
             result = self.enricher.enrich(
                 request.ioc,
                 save_report=None,  # the web layer handles persistence
-                use_cache=request.use_cache,
+                use_cache=use_cache,
                 **own_keys,
             )
+        except LookupNotAllowedError as exc:
+            raise LookupQuotaExceededError("IOC kotası doldu; bu IOC sorgulanmadı.") from exc
         except ValueError as exc:
             # Çekirdek validator'dan gelen doğrulama hatası.
             raise ValidationError(sanitize_error_message(str(exc)) or "Geçersiz IOC.") from exc
@@ -188,6 +225,8 @@ class EnrichmentService:
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
         audience: Optional[str] = None,
+        cached: AbstractSet[str] = frozenset(),
+        allow_lookup: Optional[Callable[[], bool]] = None,
     ) -> BatchEnrichResponse:
         """
         Enrich up to 50 IOCs. Partial failures are reported per-item; the
@@ -199,6 +238,10 @@ class EnrichmentService:
         interrupted; its provider phase is bounded by ``IOC_DEADLINE_SECONDS``,
         so the worst case is the budget plus one IOC's deadline (and its
         optional AI step).
+
+        *cached* names the IOCs the caller was not charged for
+        (:meth:`cached_iocs`); *allow_lookup* is asked before one of them
+        needs a full lookup after all.
 
         Up to ``batch_concurrency`` items run at once; results and errors
         keep the request order.
@@ -234,7 +277,12 @@ class EnrichmentService:
                 return self.enrich_single(
                     sub_req, credentials=credentials, cache_namespace=cache_namespace,
                     owner=owner, audience=audience,
+                    **({"allow_lookup": allow_lookup} if value in cached else {}),
                 ), None
+            except LookupQuotaExceededError as exc:
+                return None, {
+                    "ioc": value, "error_type": "quota_exceeded", "message": str(exc),
+                }
             except ValidationError as exc:
                 return None, {
                     "ioc": value,
@@ -276,6 +324,7 @@ class EnrichmentService:
             "failed": len(errors),
             "duplicates_removed": duplicates_removed,
             "deadline_exceeded": deadline_exceeded,
+            "completion": self._completion_summary(results, credentials),
         }
         if deadline_exceeded:
             log.warning(
@@ -284,6 +333,15 @@ class EnrichmentService:
                 len(unique),
             )
         return BatchEnrichResponse(results=results, errors=errors, summary=summary)
+
+    def _completion_summary(
+        self, results: List[EnrichmentDTO], credentials: Optional[Dict[str, str]]
+    ) -> Dict[str, Optional[int]]:
+        pace = getattr(self.enricher, "completion_pace", None)
+        size, wait = pace(credentials) if callable(pace) else (
+            IOCEnricher.DEFAULT_COMPLETION_BATCH, 0.0
+        )
+        return completion.summarise([dto.completion for dto in results], size, wait)
 
     # ------------------------------------------------------------------
     # Provider / cache introspection
@@ -317,6 +375,10 @@ class EnrichmentService:
                         else "disabled"
                     ),
                     last_error=None,
+                    requests_per_minute=(
+                        provider_base._default_limiter.requests_per_minute(name)
+                        if name in _PROVIDER_NAMES.values() else None
+                    ),
                 )
             )
 
@@ -440,9 +502,9 @@ class EnrichmentService:
             if fmt == "json":
                 # The same allow-listed view the API returns — never the raw
                 # provider data — so consumers can parse it back.
-                content: Any = to_enrichment_dto(
+                content: Any = without_retry_times(to_enrichment_dto(
                     result_dto_source, request_id=request_id
-                ).model_dump(mode="json")
+                )).model_dump(mode="json")
             elif fmt == "markdown" and saved_for == EVERYDAY:
                 # Markdown cannot be filtered when read: a plain account's
                 # report is written plain.

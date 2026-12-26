@@ -15,15 +15,18 @@ from __future__ import annotations
 
 import threading
 import time
-from pathlib import Path
-from typing import Dict, List, Mapping, Optional
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Callable, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from .core.validator import IOCValidator, sanitize_ioc
+from .core import completion
 from .core.aggregator import ProviderAggregator
 from .core.scoring import RiskScorer
 from .core.analyzer import AIAnalyzer
 from .mitre.mapper import MITREMapper
-from .models import IOCType, EnrichmentResult
+from .models import IOC, IOCType, EnrichmentResult, ProviderResult
+from .providers import base as provider_base
 from .providers import (
     VirusTotalProvider,
     AbuseIPDBProvider,
@@ -35,7 +38,9 @@ from .providers import (
 from .reports.generator import ReportGenerator
 from .utils.cache import Cache
 from .utils.config import Config
+from .utils.keyed_lock import KeyedLocks
 from .utils.logger import get_logger, ioc_ref
+from .utils.rate_limiter import credential_id
 
 log = get_logger(__name__)
 
@@ -60,6 +65,23 @@ class NoUsableProviderKeyError(ValueError):
     """
 
 
+class LookupNotAllowedError(RuntimeError):
+    """The caller may be served from its cache only, and the entry is gone."""
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_time(value: object) -> datetime:
+    """A stored provider timestamp; the epoch when it is missing or unreadable."""
+    try:
+        parsed = datetime.fromisoformat(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return datetime.fromtimestamp(0, timezone.utc)
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
 def _cache_key(ioc_value: str, namespace: Optional[str]) -> str:
     """Shared cache key, or one private to a caller's namespace."""
     return f"{namespace}\x1f{ioc_value}" if namespace else ioc_value
@@ -81,6 +103,9 @@ class IOCEnricher:
     #: After a failed AI call (fresh result or AI-only upgrade), cache hits for
     #: that entry skip the AI step for this long (no waiting on a failing service).
     AI_UPGRADE_RETRY_SECONDS: float = 600.0
+    #: IOCs per completion request: without a VirusTotal key, and at most.
+    DEFAULT_COMPLETION_BATCH: int = 10
+    MAX_COMPLETION_BATCH: int = 50
 
     def __init__(
         self,
@@ -105,6 +130,10 @@ class IOCEnricher:
         self._ai_upgrade_blocked_until: Dict[str, float] = {}
         # FastAPI serves requests from a thread pool: guard the shared map.
         self._ai_upgrade_lock = threading.Lock()
+
+        # Requests for the same cache entry take turns: the second one finds
+        # what the first one completed instead of asking the provider again.
+        self._entry_locks = KeyedLocks()
 
         # Aggregator
         self._aggregator = ProviderAggregator(
@@ -131,6 +160,8 @@ class IOCEnricher:
         use_cache: bool = True,
         credentials: Optional[Mapping[str, str]] = None,
         cache_namespace: Optional[str] = None,
+        refresh: bool = False,
+        allow_lookup: Optional[Callable[[], bool]] = None,
     ) -> EnrichmentResult:
         """
         Run the full enrichment pipeline for a single IOC.
@@ -150,6 +181,13 @@ class IOCEnricher:
                          *credentials*). Results are then never served to
                          anyone else, nor read from the shared cache. None
                          (CLI, library use) means the shared cache.
+            refresh:     Do not read the cache, but store the new result.
+            allow_lookup: Asked before a full lookup when the cache has no
+                         entry; False raises :class:`LookupNotAllowedError`.
+
+        A cached result with missing provider answers (rate limit, timeout,
+        temporary error) is completed: only those providers are asked, once
+        they are due, and the entry keeps its original expiry.
 
         Returns:
             :class:`EnrichmentResult` — never raises (errors are encapsulated).
@@ -157,7 +195,7 @@ class IOCEnricher:
         Raises:
             ValueError: If the IOC is invalid or unrecognised.
         """
-        start = time.monotonic()
+        started = _utc_now()
         # Any credentials at all (even only unknown ids) mean strict mode: the
         # server keys are never a fallback for them.
         strict = bool(credentials)
@@ -183,43 +221,121 @@ class IOCEnricher:
         if strict:
             self._require_own_key_for(own_keys, ioc.ioc_type)
 
-        # 3. Cache lookup
-        if use_cache:
-            cache_key = _cache_key(ioc.value, cache_namespace)
-            cached = self._cache.get(cache_key)
+        # 3. Without the cache: one full lookup, nothing stored
+        if not use_cache:
+            return self._look_up(ioc, own_keys, strict, save_report=save_report)
+
+        cache_key = _cache_key(ioc.value, cache_namespace)
+        with self._entry_locks.hold(cache_key):
+            # 4. Cache lookup, completing what is missing
+            cached = None if refresh else self._cache.get(cache_key)
             if cached:
                 result = self._from_cache(cached, ioc.value, ioc.ioc_type, cache_key)
                 if result is not None:
                     log.info("Cache hit — returning cached result for %s", ref)
-                    if self._upgrade_narrative(result, ioc.value, ioc.ioc_type, cache_key):
-                        self._cache.set(cache_key, result.to_dict())
-                        log.info("Cached result for %s upgraded with an AI analysis", ref)
+                    self._complete(result, cache_key, own_keys, strict)
                     return result
 
-        # 4. Query providers
-        if strict:
-            # A one-request aggregator: shut its worker pool down after use
-            # (calls past the deadline finish on their own, then the threads go).
-            aggregator = self._aggregator_for(own_keys)
-            try:
-                provider_results = aggregator.query(ioc.value, ioc.ioc_type)
-            finally:
-                aggregator.close(wait=False)
-        else:
-            provider_results = self._aggregator.query(ioc.value, ioc.ioc_type)
+            # 5. Full lookup
+            if allow_lookup is not None and not allow_lookup():
+                raise LookupNotAllowedError("No cached result and no lookup allowed.")
+            return self._look_up(
+                ioc, own_keys, strict, cache_key=cache_key, save_report=save_report,
+                newer_than=started if refresh else None,
+            )
 
-        # 5. Deterministic scoring (hash-mode + EICAR-aware when type is hash)
+    def has_cached(self, raw_ioc: str, cache_namespace: Optional[str]) -> bool:
+        """
+        True when this caller's own cache holds a live, readable result for
+        *raw_ioc*, so serving it needs no full lookup. Never true without a
+        namespace: a shared entry is not the caller's.
+        """
+        if not cache_namespace:
+            return False
+        ioc, error = IOCValidator.validate(sanitize_ioc(raw_ioc))
+        if error or ioc is None:
+            return False
+        cached = self._cache.get(_cache_key(ioc.value, cache_namespace))
+        if not cached:
+            return False
+        try:
+            self._deserialise_cached(cached, ioc.value, ioc.ioc_type)
+        except Exception:  # noqa: BLE001 — enrich() discards the entry
+            return False
+        return True
+
+    def completion_pace(self, credentials: Optional[Mapping[str, str]] = None) -> Tuple[int, float]:
+        """
+        ``(IOCs per completion request, seconds until that many fit)`` for a
+        caller. VirusTotal is the tightest limit, so it sets the pace when the
+        caller has a key for it.
+        """
+        key = (credentials or {}).get("virustotal") if credentials else self._config.VIRUSTOTAL_API_KEY
+        if not key:
+            return self.DEFAULT_COMPLETION_BATCH, 0.0
+        limiter = provider_base._default_limiter
+        size = max(1, min(self.MAX_COMPLETION_BATCH, limiter.requests_per_minute("VirusTotal")))
+        return size, limiter.retry_after("VirusTotal", size, credential=credential_id(key))
+
+    # ------------------------------------------------------------------
+    # Pipeline steps
+    # ------------------------------------------------------------------
+
+    @contextmanager
+    def _providers_for(
+        self, own_keys: Mapping[str, str], strict: bool
+    ) -> Iterator[ProviderAggregator]:
+        """The aggregator a caller's lookups run on."""
+        if not strict:
+            yield self._aggregator
+            return
+        # A one-request aggregator: shut its worker pool down after use
+        # (calls past the deadline finish on their own, then the threads go).
+        aggregator = self._aggregator_for(own_keys)
+        try:
+            yield aggregator
+        finally:
+            aggregator.close(wait=False)
+
+    def _look_up(
+        self,
+        ioc: IOC,
+        own_keys: Mapping[str, str],
+        strict: bool,
+        *,
+        cache_key: Optional[str] = None,
+        save_report: Optional[str] = None,
+        newer_than: Optional[datetime] = None,
+    ) -> EnrichmentResult:
+        """Ask every provider, analyse the answers and store them (*cache_key*)."""
+        start = time.monotonic()
+        cacheable = cache_key is not None and getattr(self._cache, "usable", True)
+        with self._providers_for(own_keys, strict) as aggregator:
+            provider_results = aggregator.query(ioc.value, ioc.ioc_type)
+            for pr in provider_results.values():
+                completion.count_attempt(pr)
+            if cache_key is not None and newer_than is not None:
+                self._keep_newer_answers(provider_results, cache_key, ioc, newer_than)
+            missing = completion.describe(
+                provider_results, aggregator.slot_state, _utc_now(), cacheable=cacheable
+            )
+
+        # Deterministic scoring (hash-mode + EICAR-aware when type is hash)
         risk = self._scorer.score(
             provider_results, ioc_value=ioc.value, ioc_type=ioc.ioc_type
         )
 
-        # 6. MITRE ATT&CK mapping
+        # MITRE ATT&CK mapping
         mitre = self._mapper.map(ioc.ioc_type, provider_results)
 
-        # 7. Optional AI analysis — advisory only, so it can never fail the
+        # Optional AI analysis — advisory only, so it can never fail the
         # enrichment: any error leaves the deterministic analysis in place.
+        # While provider answers are awaited it would be out of date at once.
         ai_analysis = None
-        if self._ai.enabled:
+        waiting = completion.is_waiting(missing)
+        if self._ai.enabled and waiting:
+            ai_analysis = self._ai.offline_analysis(risk, ioc_type=ioc.ioc_type)
+        elif self._ai.enabled:
             try:
                 serialised = {n: r.to_dict() for n, r in provider_results.items()}
                 ai_analysis = self._ai.analyse(ioc.value, ioc.ioc_type, serialised, risk)
@@ -240,28 +356,100 @@ class IOCEnricher:
             mitre_mappings=mitre,
             ai_analysis=ai_analysis,
             execution_time=elapsed,
+            completion=missing,
         )
 
-        # 8. Cache write
-        if use_cache:
-            cache_key = _cache_key(ioc.value, cache_namespace)
+        # Cache write
+        if cache_key is not None:
             self._cache.set(cache_key, result.to_dict())
-            if self._ai.enabled:
+            if self._ai.enabled and not waiting:
                 has_narrative = ai_analysis is not None and ai_analysis.ai_provider != "none"
                 self._note_ai_outcome(cache_key, has_narrative)
 
-        # 9. Save report (if requested)
+        # Save report (if requested)
         if save_report in ("json", "markdown"):
             self._reporter.save(result, save_report)  # type: ignore[arg-type]
 
         log.info(
             "Enrichment complete — %s score=%d level=%s (%.2fs)",
-            ref,
+            ioc_ref(ioc.value, ioc.ioc_type),
             risk.score,
             risk.level.value,
             elapsed,
         )
         return result
+
+    def _keep_newer_answers(
+        self, results: Dict[str, ProviderResult], cache_key: str, ioc: IOC, since: datetime
+    ) -> None:
+        """
+        A refresh that got no answer from a provider must not overwrite one
+        another request stored after this refresh was asked for.
+        """
+        cached = self._cache.get(cache_key)
+        if not cached:
+            return
+        try:
+            stored = self._deserialise_cached(cached, ioc.value, ioc.ioc_type).provider_results
+        except Exception:  # noqa: BLE001 — unreadable: nothing to keep
+            return
+        for name, result in results.items():
+            other = stored.get(name)
+            if (
+                other is not None and completion.is_answer(other) and other.timestamp >= since
+                and not completion.is_answer(result)
+            ):
+                results[name] = other
+
+    def _complete(
+        self, result: EnrichmentResult, cache_key: str, own_keys: Mapping[str, str], strict: bool
+    ) -> None:
+        """
+        Ask the due pending providers of a cached *result*, bring everything
+        derived from their answers up to date and store it (same expiry).
+        """
+        results = result.provider_results
+        ref = ioc_ref(result.ioc, result.ioc_type)
+        changed = False
+        if any(completion.missing_state(pr) is not None for pr in results.values()):
+            with self._providers_for(own_keys, strict) as aggregator:
+                due = completion.due_providers(
+                    results, aggregator.slot_state, _utc_now(),
+                    max_wait=Config.RATE_LIMIT_MAX_WAIT_SECONDS,
+                )
+                if due:
+                    answers = aggregator.query(result.ioc, result.ioc_type, only=due)
+                    for name, answer in answers.items():
+                        completion.count_attempt(answer, results.get(name))
+                        results[name] = answer
+                    changed = bool(answers)
+                    self._reanalyse(
+                        result, new_data=any(completion.is_answer(a) for a in answers.values())
+                    )
+                result.completion = completion.describe(
+                    results, aggregator.slot_state, _utc_now(),
+                    cacheable=getattr(self._cache, "usable", True),
+                )
+        if not completion.is_waiting(result.completion):
+            if self._upgrade_narrative(result, result.ioc, result.ioc_type, cache_key):
+                log.info("Cached result for %s upgraded with an AI analysis", ref)
+                changed = True
+        if changed:
+            # Never set(): completing a result must not extend its life.
+            getattr(self._cache, "update", self._cache.set)(cache_key, result.to_dict())
+
+    def _reanalyse(self, result: EnrichmentResult, *, new_data: bool) -> None:
+        """Recompute score, MITRE and summary after provider results changed."""
+        result.risk_score = self._scorer.score(
+            result.provider_results, ioc_value=result.ioc, ioc_type=result.ioc_type
+        )
+        result.mitre_mappings = self._mapper.map(result.ioc_type, result.provider_results)
+        narrative = result.ai_analysis
+        # An AI narrative written without the new data may contradict the score.
+        if narrative is not None and (new_data or narrative.ai_provider == "none"):
+            result.ai_analysis = self._ai.offline_analysis(
+                result.risk_score, ioc_type=result.ioc_type
+            )
 
     def _from_cache(
         self, cached: dict, ioc_value: str, ioc_type: IOCType, cache_key: Optional[str] = None
@@ -450,7 +638,6 @@ class IOCEnricher:
         from .models.result import (
             ProviderResult, ProviderStatus, RiskScore, RiskLevel, ScoreBreakdown
         )
-        from datetime import datetime
 
         # Rebuild provider results
         prs: Dict[str, ProviderResult] = {}
@@ -461,6 +648,9 @@ class IOCEnricher:
                 data=pr.get("data"),
                 error=pr.get("error"),
                 response_time=pr.get("response_time", 0.0),
+                timestamp=_parse_time(pr.get("timestamp")),
+                failure=pr.get("failure"),
+                attempts=int(pr.get("attempts") or 0),
             )
 
         # Rebuild risk score

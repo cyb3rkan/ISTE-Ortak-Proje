@@ -118,6 +118,7 @@ class ZeroBounceProvider(BaseProvider):
             self.name, self.AUTH_RETRY_SECONDS,
         )
         result.status = ProviderStatus.ERROR
+        result.failure = "key_rejected"
         result.data = None
         result.error = (
             f"{self.name} rejected the API key or the account has no credits; "

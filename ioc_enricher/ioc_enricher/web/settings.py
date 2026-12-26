@@ -23,7 +23,8 @@ Ortam değişkenleri (tümü opsiyoneldir):
   IOC bütçesi: ``/enrich`` 1, ``/enrich/batch`` benzersiz IOC başına 1 birim
   harcar (istek limitlerine ek olarak). Bütçeye sığmayan batch, provider'a
   hiç gitmeden bütünüyle 429 ile reddedilir. 50'den (batch üst sınırı) küçük
-  bir değer tam boy batch'i her zaman reddeder; 0 = kapalı.
+  bir değer tam boy batch'i her zaman reddeder; 0 = kapalı. Çağıranın kendi
+  önbelleğinde bulunan IOC'ler birim harcamaz (kararı sunucu verir).
 - ``IOC_WEB_DAILY_IOC_QUOTA``        — varsayılan 500. Principal
   (``Principal.subject``) başına günlük IOC kotası, aynı birimlerle; tüm
   API-key istemcileri tek bir ``api_key`` principal'ını paylaşır. 500, yaygın

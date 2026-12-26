@@ -526,6 +526,8 @@ def charge_login_account(
 
 #: Per-client per-minute IOC budget. ``POST /enrich`` takes one unit,
 #: ``POST /enrich/batch`` one per unique IOC (on top of the request limits).
+#: An IOC served from the caller's own cache costs none: the server decides
+#: that (``EnrichmentService.cached_iocs``), never the request.
 IOC_UNITS_ROUTE_KEY = "enrich_ioc_units"
 #: Per-principal (``Principal.subject``) daily IOC quota, in the same units.
 IOC_DAILY_ROUTE_KEY = "enrich_ioc_daily"
@@ -566,7 +568,7 @@ def refund_ioc_units(request: Request, units: int, subject: Optional[str]) -> No
 
 
 def charge_ioc_units(
-    request: Request, units: int, subject: Optional[str]
+    request: Request, units: int, subject: Optional[str], *, refundable: bool = True
 ) -> Optional[JSONResponse]:
     """
     Charge *units* IOC lookups to the caller before any provider is called.
@@ -575,7 +577,8 @@ def charge_ioc_units(
     the principal's daily quota, otherwise the 429 response to send. All or
     nothing: a rejected request takes no units from either budget, so a batch
     is never run partially. No-op when rate limiting is disabled (no limiter
-    on ``app.state``).
+    on ``app.state``). A charge made while a batch already runs is not
+    *refundable*: it leaves what :func:`refund_ioc_units` gives back alone.
     """
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None or units <= 0:
@@ -596,5 +599,6 @@ def charge_ioc_units(
         return too_many_requests(
             request, retry_after, "Daily IOC quota exceeded. Try again later."
         )
-    request.state.ioc_units_charged = (units, minute, day)
+    if refundable:
+        request.state.ioc_units_charged = (units, minute, day)
     return None

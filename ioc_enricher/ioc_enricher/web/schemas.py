@@ -99,6 +99,7 @@ class BatchEnrichRequest(BaseModel):
 
     iocs: List[str] = Field(..., min_length=1, max_length=_MAX_BATCH_SIZE)
     ioc_type: Optional[str] = "auto"
+    # False: look everything up again and store the new results.
     use_cache: bool = True
     save_report_format: Optional[str] = None
 
@@ -276,6 +277,39 @@ class AIAnalysisDTO(BaseModel):
     source: Optional[Literal["ai", "deterministic"]] = None
 
 
+class ProviderCompletionDTO(BaseModel):
+    """One missing provider answer."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    state: Literal["pending", "failed"]
+    # "daily_quota" is inferred: VirusTotal reports every quota the same way.
+    reason: Literal[
+        "minute_limit", "daily_quota", "temporary_error",
+        "attempts_exhausted", "key_rejected", "provider_error",
+    ]
+    retry_after_seconds: Optional[int] = None
+    attempts: int = 0
+    max_attempts: int = 0
+
+
+class CompletionDTO(BaseModel):
+    """
+    What a result still misses. Sending the same request again (with
+    ``use_cache``) asks only the pending providers, once they are due.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    state: Literal["pending", "failed"]
+    # False: the cache is off, so the result cannot be completed later.
+    retryable: bool = False
+    # None when nothing is pending, and in saved reports.
+    retry_after_seconds: Optional[int] = None
+    providers: List[ProviderCompletionDTO] = Field(default_factory=list)
+
+
 class EnrichmentDTO(BaseModel):
     """Top-level web response for a single enriched IOC."""
 
@@ -289,6 +323,8 @@ class EnrichmentDTO(BaseModel):
     ai_analysis: Optional[AIAnalysisDTO] = None
     meta: Dict[str, Any] = Field(default_factory=dict)
     report_id: Optional[str] = None
+    # None when no provider answer is missing.
+    completion: Optional[CompletionDTO] = None
 
 
 class BatchEnrichResponse(BaseModel):
@@ -311,6 +347,8 @@ class ProviderStatusDTO(BaseModel):
     configured: bool
     status: str
     last_error: Optional[str] = None
+    # Configured pace per API key, for time estimates; None for the AI layer.
+    requests_per_minute: Optional[int] = None
 
 
 class ProviderStatusResponse(BaseModel):

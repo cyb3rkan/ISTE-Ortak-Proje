@@ -360,6 +360,15 @@ class ReportGenerator:
                 "",
             ]
 
+        for missing in r.completion.providers if r.completion else []:
+            pending = missing.state == "pending"
+            lines += [
+                f"> {'⏳' if pending else '⚠️'} **{_safe(missing.name)} "
+                f"{'bekleniyor' if pending else 'tamamlanamadı'}** — this provider has not "
+                "answered; the score is not final.",
+                "",
+            ]
+
         if rs.reasons:
             lines.append("**Evidence (active data points):**")
             lines.append("")

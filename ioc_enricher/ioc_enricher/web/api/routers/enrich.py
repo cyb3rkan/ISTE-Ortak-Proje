@@ -1,7 +1,7 @@
 """``POST /enrich`` and ``POST /enrich/batch``."""
 from __future__ import annotations
 
-from typing import Union
+from typing import Optional, Union
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
@@ -13,7 +13,7 @@ from ....web.schemas import (
     EnrichRequest,
 )
 from ....web.audience import audience_for, shape_for_audience
-from ....web.service import EnrichmentService
+from ....web.service import EnrichmentService, LookupQuotaExceededError
 from ....web.settings import WebSettings
 from ..deps import get_enrichment_service, get_settings
 from ..middleware.rate_limit import charge_ioc_units, refund_ioc_units
@@ -41,20 +41,30 @@ def enrich_single(
     own: EnrichmentCredentials = Depends(enrichment_credentials),
 ) -> Union[EnrichmentDTO, JSONResponse]:
     # One IOC unit (per-client minute budget + per-principal daily quota),
-    # charged before any provider is called; 429 when it does not fit.
-    rejected = charge_ioc_units(request, 1, principal.subject)
-    if rejected is not None:
-        return rejected
+    # charged before any provider is called; 429 when it does not fit. Free
+    # when the caller's own cache holds the result, missing answers included.
+    cached = service.cached_iocs([payload.ioc], payload.use_cache, own.cache_namespace)
+    if not cached:
+        rejected = charge_ioc_units(request, 1, principal.subject)
+        if rejected is not None:
+            return rejected
     # Adapter-level ValidationError / EnrichmentExecutionError are caught
     # by the global handlers in ``errors.py``. A signed-in user enriches with
     # their own verified keys only; API-key clients with the server keys.
     # A saved report belongs to the caller. The response carries exactly the
     # detail the caller's role may see (``web.audience``).
     audience = audience_for(principal)
-    dto = service.enrich_single(
-        payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
-        owner=principal.subject, audience=audience,
-    )
+    late = _LateCharge(request, principal.subject)
+    try:
+        dto = service.enrich_single(
+            payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
+            owner=principal.subject, audience=audience,
+            **({"allow_lookup": late} if cached else {}),
+        )
+    except LookupQuotaExceededError:
+        if late.rejected is None:  # pragma: no cover - only a refusal raises it
+            raise
+        return late.rejected
     return shape_for_audience(dto, audience, own_key_providers=_own_key_providers(own))
 
 
@@ -74,16 +84,22 @@ def enrich_batch(
     # refused (403) before any IOC unit is charged.
     own: EnrichmentCredentials = Depends(enrichment_credentials),
 ) -> Union[BatchEnrichResponse, JSONResponse]:
-    # A batch costs one IOC unit per unique IOC. If they do not all fit the
-    # remaining budget / daily quota, the whole batch is refused with 429
-    # before any provider is called — it is never run partially.
-    rejected = charge_ioc_units(request, len(payload.unique_iocs()), principal.subject)
+    # A batch costs one IOC unit per unique IOC that the caller's own cache
+    # does not hold. If they do not all fit the remaining budget / daily
+    # quota, the whole batch is refused with 429 before any provider is
+    # called — it is never run partially.
+    unique = payload.unique_iocs()
+    cached = service.cached_iocs(unique, payload.use_cache, own.cache_namespace)
+    rejected = charge_ioc_units(request, len(unique) - len(cached), principal.subject)
     if rejected is not None:
         return rejected
     audience = audience_for(principal)
     response = service.enrich_batch(
         payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
         owner=principal.subject, audience=audience,
+        **({
+            "cached": cached, "allow_lookup": _LateCharge(request, principal.subject),
+        } if cached else {}),
     )
     providers = _own_key_providers(own)
     response = response.model_copy(update={
@@ -93,11 +109,32 @@ def enrich_batch(
         ],
     })
     # Items skipped once the batch budget ran out never reached a provider:
-    # their units go back to the caller's budgets.
-    skipped = response.summary.get("deadline_exceeded") or 0
-    if isinstance(skipped, int) and skipped > 0:
+    # their units go back to the caller's budgets, if they cost any.
+    skipped = sum(
+        e.get("error_type") == "deadline_exceeded" and e.get("ioc") not in cached
+        for e in response.errors
+    )
+    if skipped > 0:
         refund_ioc_units(request, skipped, principal.subject)
     return response
+
+
+class _LateCharge:
+    """
+    Charges one unit when an IOC that was free (cached) needs a full lookup
+    after all, because its entry expired or was removed in between.
+    """
+
+    def __init__(self, request: Request, subject: Optional[str]) -> None:
+        self._request = request
+        self._subject = subject
+        self.rejected: Optional[JSONResponse] = None
+
+    def __call__(self) -> bool:
+        rejected = charge_ioc_units(self._request, 1, self._subject, refundable=False)
+        if rejected is not None:
+            self.rejected = rejected
+        return rejected is None
 
 
 def _own_key_providers(own: EnrichmentCredentials):

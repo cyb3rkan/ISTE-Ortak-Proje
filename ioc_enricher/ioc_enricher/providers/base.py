@@ -14,7 +14,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, FrozenSet, Iterator, Optional
+from typing import Any, Callable, Dict, FrozenSet, Iterator, Optional, Tuple
 from urllib.parse import quote, quote_plus
 
 import requests
@@ -131,6 +131,10 @@ class BaseProvider(ABC):
 
     #: Connect timeout of one HTTP attempt (the read timeout is ``timeout``).
     CONNECT_TIMEOUT_SECONDS: float = 10.0
+    #: urllib3 retries inside one request; they do not pass the rate limiter.
+    HTTP_RETRIES: int = 2
+    #: ``error.code`` of a 429 body that names a used-up quota, if any.
+    QUOTA_ERROR_CODE: Optional[str] = None
     #: After HTTP 401 (API key rejected) the provider is not queried again
     #: for this long: every IOC would get the same answer.
     AUTH_RETRY_SECONDS: float = 300.0
@@ -194,7 +198,7 @@ class BaseProvider(ABC):
     def _build_session(self) -> requests.Session:
         """Create a hardened requests session with retry logic."""
         session = requests.Session()
-        # Retry budget: at most 2 retries for connection errors / 5xx. Read
+        # Retry budget: at most HTTP_RETRIES retries for connection errors / 5xx. Read
         # timeouts are *not* retried — the call already waited the full read
         # timeout, and retrying would multiply the worst-case latency per IOC
         # (and per batch) without much chance of success. The per-provider
@@ -202,7 +206,7 @@ class BaseProvider(ABC):
         # slept here: urllib3 would block the worker for up to 6 hours on a
         # 429/503; 429 pauses the provider in the rate limiter instead.
         retry = Retry(
-            total=2,
+            total=self.HTTP_RETRIES,
             read=0,
             backoff_factor=1,
             status_forcelist=[500, 502, 503, 504],
@@ -269,6 +273,7 @@ class BaseProvider(ABC):
                     f"HTTP 401: {self.name} rejected the API key; not queried again "
                     f"for {self._auth_rejected_until - now:.0f}s."
                 ),
+                failure="key_rejected",
             )
 
         # Circuit breaker — ardışık geçici hatalar sonrası geçici olarak devre dışı
@@ -277,6 +282,7 @@ class BaseProvider(ABC):
                 provider=self.name,
                 status=ProviderStatus.ERROR,
                 error=f"{self.name} circuit breaker açık — geçici olarak devre dışı.",
+                failure="not_sent",
             )
 
         # Rate limiting before each request; never waits past the deadline.
@@ -320,7 +326,11 @@ class BaseProvider(ABC):
             if resp.status_code == 429:
                 # A rate limit, not an outage: the limiter pauses the provider
                 # for its Retry-After (bounded); the circuit is left alone.
-                paused = self._limiter.backoff(
+                pause = (
+                    self._limiter.quota_backoff if self._names_quota(resp)
+                    else self._limiter.backoff
+                )
+                paused = pause(
                     self.name, retry_after_seconds(resp.headers.get("Retry-After")),
                     credential=self._limit_credential,
                 )
@@ -330,6 +340,9 @@ class BaseProvider(ABC):
                     error=f"Rate limit exceeded (HTTP 429); {self.name} paused for {paused:.0f}s.",
                     response_time=elapsed,
                 )
+
+            if self.QUOTA_ERROR_CODE is not None:
+                self._limiter.quota_answered(self.name, credential=self._limit_credential)
 
             if resp.status_code == 404:
                 # NOT_FOUND başarılı bir cevap — provider sağlıklı.
@@ -348,6 +361,7 @@ class BaseProvider(ABC):
                     status=ProviderStatus.ERROR,
                     error=f"HTTP {resp.status_code}",
                     response_time=elapsed,
+                    failure="temporary",
                 )
 
             if resp.status_code >= 400:
@@ -366,6 +380,7 @@ class BaseProvider(ABC):
                     status=ProviderStatus.ERROR,
                     error=f"HTTP {resp.status_code}",
                     response_time=elapsed,
+                    failure="key_rejected" if resp.status_code in (401, 403) else None,
                 )
 
             try:
@@ -384,6 +399,7 @@ class BaseProvider(ABC):
                     status=ProviderStatus.ERROR,
                     error=f"Invalid response from {self.name}: body is not a JSON object.",
                     response_time=elapsed,
+                    failure="temporary",
                 )
 
             log.debug(
@@ -405,6 +421,7 @@ class BaseProvider(ABC):
                     status=ProviderStatus.TIMEOUT,
                     error="Request stopped at the enrichment deadline.",
                     response_time=time.monotonic() - start,
+                    failure="temporary",
                 )
             self._circuit.record_failure()
             return ProviderResult(
@@ -412,6 +429,7 @@ class BaseProvider(ABC):
                 status=ProviderStatus.TIMEOUT,
                 error=f"Request timed out after {self._timeout}s.",
                 response_time=time.monotonic() - start,
+                failure="temporary",
             )
         except requests.exceptions.RequestException as exc:
             # Sanitise the exception message to avoid leaking key material
@@ -422,6 +440,7 @@ class BaseProvider(ABC):
                 status=ProviderStatus.ERROR,
                 error=f"Network error: {safe_msg}",
                 response_time=time.monotonic() - start,
+                failure="temporary",
             )
 
     # ------------------------------------------------------------------
@@ -444,7 +463,22 @@ class BaseProvider(ABC):
             provider=self.name,
             status=ProviderStatus.TIMEOUT,
             error="Enrichment deadline reached before the request was sent.",
+            failure="not_sent",
         )
+
+    def _names_quota(self, resp: Any) -> bool:
+        """True when a 429 body carries the provider's quota error code."""
+        if self.QUOTA_ERROR_CODE is None:
+            return False
+        try:
+            error = resp.json().get("error")
+            return isinstance(error, dict) and error.get("code") == self.QUOTA_ERROR_CODE
+        except (ValueError, AttributeError):
+            return False
+
+    def slot_state(self) -> Tuple[float, bool]:
+        """``(seconds until a request may be sent, daily quota used up)``."""
+        return self._limiter.slot_state(self.name, credential=self._limit_credential)
 
     def _invalid(self, result: ProviderResult, detail: str) -> ProviderResult:
         """Turn a 2xx answer whose body breaks the contract into an error."""

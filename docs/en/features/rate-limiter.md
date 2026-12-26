@@ -43,8 +43,12 @@ reserves its token under the bucket lock and then waits for its turn
 
 These are a pacing budget for this process, not the provider's subscription
 quota. VirusTotal's 4/min is the rate of its public (free) API; the others are
-project defaults. Daily or weekly quotas are not modelled: when one runs out
-the provider answers HTTP 429 (see section 4).
+project defaults. For VirusTotal the limit holds in *any* 60 seconds. Daily or
+weekly quotas are not modelled: when one runs out the provider answers HTTP 429
+(see section 4). VirusTotal reports the minute and the daily quota with the same
+error (`QuotaExceededError`); when the first request after a pause gets it too,
+the daily quota is taken to be used up, and the key is probed with one request
+every hour and right after 00:00 UTC.
 
 ### Overriding the pacing
 

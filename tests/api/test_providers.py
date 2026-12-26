@@ -19,6 +19,6 @@ class TestProviders:
         assert "ai_enabled" in body
         assert isinstance(body["providers"], list)
         assert all(
-            set(p.keys()) == {"name", "enabled", "configured", "status", "last_error"}
+            set(p.keys()) == {"name", "enabled", "configured", "status", "last_error", "requests_per_minute"}
             for p in body["providers"]
         )

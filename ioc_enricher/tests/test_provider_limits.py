@@ -109,6 +109,9 @@ class _Tokens:
         self.backoffs.append(delay)
         return 60.0
 
+    def slot_state(self, provider: str, slots=1, *, credential=None):
+        return 0.0, False
+
 
 # ---------------------------------------------------------------------------
 # Rate limiter
@@ -248,14 +251,14 @@ class TestRateLimiter:
         assert limiter.wait("P") is True
         assert clock.slept == [pytest.approx(0.5)]
 
-    def test_default_limits_are_unchanged(self):
+    def test_virustotal_default_is_four_in_any_minute(self):
         clock = _Clock()
-        limiter = _limiter(clock, max_wait=60)
+        limiter = _limiter(clock, max_wait=70)
         for _ in range(4):
             limiter.wait("VirusTotal")
         assert clock.slept == []
         limiter.wait("VirusTotal")
-        assert clock.slept == [pytest.approx(15.0)]
+        assert clock.slept == [pytest.approx(rate_limiter.WINDOW_SECONDS)]
 
 
 class TestRetryAfter:

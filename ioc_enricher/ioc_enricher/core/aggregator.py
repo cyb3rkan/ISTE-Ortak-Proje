@@ -17,7 +17,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeout
-from typing import Dict, List, Optional
+from typing import Collection, Dict, List, Optional, Tuple
 
 from ..models import IOCType, ProviderResult, ProviderStatus
 from ..providers.base import BaseProvider, call_deadline
@@ -78,6 +78,17 @@ class ProviderAggregator:
         if pool is not None:
             pool.shutdown(wait=wait, cancel_futures=True)
 
+    def slot_state(self, name: str) -> Optional[Tuple[float, bool]]:
+        """
+        ``(seconds until provider *name* may be asked, daily quota used up)``;
+        ``None`` when this aggregator has no such provider.
+        """
+        for provider in self._providers:
+            if provider.name == name:
+                state = getattr(provider, "slot_state", None)
+                return state() if callable(state) else (0.0, False)
+        return None
+
     @staticmethod
     def _call(
         provider: BaseProvider, method_name: str, ioc_value: str, deadline: Optional[float]
@@ -86,7 +97,7 @@ class ProviderAggregator:
             return getattr(provider, method_name)(ioc_value)
 
     def query(
-        self, ioc_value: str, ioc_type: IOCType
+        self, ioc_value: str, ioc_type: IOCType, only: Optional[Collection[str]] = None
     ) -> Dict[str, ProviderResult]:
         """
         Query all compatible providers concurrently.
@@ -94,6 +105,7 @@ class ProviderAggregator:
         Args:
             ioc_value: The indicator string.
             ioc_type:  Validated IOC type.
+            only:      Names of the providers to ask (default: all).
 
         Returns:
             Dict mapping provider name → ProviderResult.
@@ -104,7 +116,8 @@ class ProviderAggregator:
             return {}
 
         # Filter providers that declare support for this IOC type
-        eligible = [p for p in self._providers if p.supports(ioc_type)]
+        eligible = [p for p in self._providers if p.supports(ioc_type)
+                    and (only is None or p.name in only)]
 
         if not eligible:
             log.warning("No providers available for %s.", ioc_ref(ioc_value, ioc_type))
@@ -154,12 +167,13 @@ class ProviderAggregator:
             for future, provider in futures.items():
                 if provider.name in results:
                     continue
-                future.cancel()  # a call still queued never starts
+                queued = future.cancel()  # a call still queued never starts
                 late.append(provider.name)
                 results[provider.name] = ProviderResult(
                     provider=provider.name,
                     status=ProviderStatus.TIMEOUT,
                     error=f"No answer within the {self._deadline:g}s enrichment deadline.",
+                    failure="not_sent" if queued else "temporary",
                 )
             log.warning(
                 "Enrichment deadline (%gs) reached; no answer from: %s",

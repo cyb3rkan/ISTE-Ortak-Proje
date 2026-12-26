@@ -128,11 +128,42 @@ class Cache:
             key:   Cache key.
             value: JSON-serialisable object.
         """
+        self._write(key, value, self._clock())
+
+    def update(self, key: str, value: Any) -> None:
+        """
+        Replace the value of a live entry without extending its life: the TTL
+        still counts from the first :meth:`set`. An entry that expired or was
+        removed meanwhile is not brought back.
+        """
+        if not self._enabled:
+            return
+        path = self._path(key)
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return
+        problem, _ = self._check(raw)
+        if problem:
+            return
+        cached_at = json.loads(raw)["cached_at"]
+        self._write(key, value, cached_at)
+        try:
+            os.utime(path, (cached_at, cached_at))  # prune() goes by file age
+        except (OSError, OverflowError, ValueError):
+            pass
+
+    @property
+    def usable(self) -> bool:
+        """False when nothing written now could be read back."""
+        return bool(self._enabled) and self._ttl > 0
+
+    def _write(self, key: str, value: Any, cached_at: float) -> None:
         if not self._enabled:
             return
 
         self._maybe_prune()
-        entry = {"schema": CACHE_SCHEMA_VERSION, "cached_at": self._clock(), "value": value}
+        entry = {"schema": CACHE_SCHEMA_VERSION, "cached_at": cached_at, "value": value}
         try:
             private_dir(self._dir)
             atomic_write_text(

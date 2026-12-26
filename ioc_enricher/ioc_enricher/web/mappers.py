@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 from ..models.result import AIAnalysis, EnrichmentResult, ProviderResult
 from .schemas import (
+    CompletionDTO,
+    ProviderCompletionDTO,
     AIAnalysisDTO,
     EnrichmentDTO,
     MitreTechniqueDTO,
@@ -228,7 +230,40 @@ def to_enrichment_dto(
         ai_analysis=to_ai_analysis_dto(result),
         meta=meta,
         report_id=report_id,
+        completion=to_completion_dto(result),
     )
+
+
+def to_completion_dto(result: EnrichmentResult) -> Optional[CompletionDTO]:
+    """The missing provider answers of *result*, or None."""
+    completion = getattr(result, "completion", None)
+    if completion is None:
+        return None
+    return CompletionDTO(
+        state=completion.state,
+        retryable=completion.retryable,
+        retry_after_seconds=completion.retry_after_seconds,
+        providers=[
+            ProviderCompletionDTO(
+                name=p.name, state=p.state, reason=p.reason,
+                retry_after_seconds=p.retry_after_seconds,
+                attempts=p.attempts, max_attempts=p.max_attempts,
+            )
+            for p in completion.providers
+        ],
+    )
+
+
+def without_retry_times(dto: EnrichmentDTO) -> EnrichmentDTO:
+    """*dto* for saving: a waiting time means nothing in a report read later."""
+    if dto.completion is None:
+        return dto
+    return dto.model_copy(update={"completion": dto.completion.model_copy(update={
+        "retry_after_seconds": None,
+        "providers": [
+            p.model_copy(update={"retry_after_seconds": None}) for p in dto.completion.providers
+        ],
+    })})
 
 
 def to_risk_dto(result: EnrichmentResult) -> RiskDTO:

@@ -91,6 +91,7 @@ def enrichment_credentials(
         raise AuthUnavailableError(_UNAVAILABLE) from exc
 
     credentials: Dict[str, str] = {}
+    versions: Dict[str, bytes] = {}
     for record in records:
         if record.status != USABLE_KEY_STATUS:
             continue
@@ -98,6 +99,7 @@ def enrichment_credentials(
             credentials[record.provider] = vault.decrypt(
                 user.account_id, record.provider, record.nonce, record.ciphertext
             )
+            versions[record.provider] = record.nonce
         except VaultError:
             log.warning(
                 "provider-key-undecryptable user_id=%s provider=%s; not used",
@@ -105,16 +107,18 @@ def enrichment_credentials(
             )
     if not credentials:
         raise ProviderKeyRequiredError(_NO_VERIFIED_KEY)
-    return EnrichmentCredentials(credentials, own_key_namespace(user.account_id, credentials))
+    return EnrichmentCredentials(credentials, own_key_namespace(user.account_id, versions))
 
 
-def own_key_namespace(account_id: int, credentials: Dict[str, str]) -> str:
+def own_key_namespace(account_id: int, versions: Dict[str, bytes]) -> str:
     """
-    ``user-<id>-<fingerprint of the provider set>``: a result produced with
-    fewer providers is not served once the user adds a key. Only provider
-    ids enter the fingerprint, never a key.
+    ``user-<id>-<fingerprint of the stored keys>``: a result produced with
+    fewer providers, or with a key that has been replaced (say, a rejected
+    one), is not served once the user's keys change. *versions* maps provider
+    ids to the encryption nonce of the stored key, which is new for every
+    saved key and says nothing about it. The key itself never enters.
     """
-    providers = ",".join(sorted(credentials))
+    providers = ",".join(f"{name}:{versions[name].hex()}" for name in sorted(versions))
     return f"user-{account_id}-" + hashlib.sha256(providers.encode("utf-8")).hexdigest()[:12]
 
 

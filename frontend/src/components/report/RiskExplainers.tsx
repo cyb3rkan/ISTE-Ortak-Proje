@@ -10,7 +10,7 @@
 
 import { RiskGauge } from "@/components/risk/RiskGauge";
 import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
-import type { RiskDTO } from "@/types/api";
+import type { CompletionDTO, RiskDTO } from "@/types/api";
 import type { ReportAudience } from "./reportAudience";
 import { formatTimestamp } from "./reportLanguage";
 import { verdictLevel } from "@/lib/verdict";
@@ -58,12 +58,14 @@ const EVIDENCE_STRENGTH_LABEL: Readonly<Record<string, string>> = {
 interface PanelProps {
   risk: RiskDTO;
   audience: ReportAudience;
+  /** Missing provider answers: a LOW waiting for VirusTotal is not settled. */
+  completion?: CompletionDTO | null;
 }
 
 /** Risk score ve detection confidence — iki ayrı kavram, iki ayrı panel. */
-export function ScoreConfidencePanel({ risk, audience }: PanelProps) {
+export function ScoreConfidencePanel({ risk, audience, completion }: PanelProps) {
   const analyst = audience === "analyst";
-  const level = verdictLevel(risk);
+  const level = verdictLevel(risk, completion);
   const strength = risk.evidence_strength ?? null;
   const confidenceLabel = analyst ? "Detection confidence (detection_confidence)" : "Detection confidence";
 

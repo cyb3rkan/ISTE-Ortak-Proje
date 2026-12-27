@@ -46,7 +46,7 @@ const SEGMENTS = [
 function RiskDistribution({ results, failed }: { results: readonly EnrichmentDTO[]; failed: number }) {
   const counts = new Map<string, number>();
   for (const r of results) {
-    const level = verdictLevel(r.risk);
+    const level = verdictLevel(r.risk, r.completion);
     const key = SEGMENTS.some((s) => s.level === level) ? level : "UNKNOWN";
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }

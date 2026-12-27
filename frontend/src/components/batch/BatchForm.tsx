@@ -10,6 +10,7 @@ import { analyzeBatchLines, extractIocs, refang } from "@/lib/iocExtract";
 import type { BatchLine } from "@/lib/iocExtract";
 import { IOC_GROUPS, IOC_KIND_LABEL, groupOf } from "@/lib/iocKind";
 import type { IocGroup, IocKind } from "@/lib/iocKind";
+import { estimateBatchSeconds, formatDuration } from "@/lib/completion";
 import { groupCoverage, verifiedProviderIds } from "@/lib/keyCoverage";
 import { IOC_TYPES } from "@/types/api";
 import type { BatchEnrichRequest, IocType } from "@/types/api";
@@ -27,6 +28,8 @@ interface BatchFormProps {
   blockedReasonId?: string;
   /** The user's provider-key state; drives the expected coverage line. */
   keyState?: ProviderKeyGateState;
+  /** VirusTotal's requests per minute (GET /providers); shows the time estimate before starting. */
+  vtRequestsPerMinute?: number | null;
 }
 
 /** FileReader works in every browser (Blob.text() is newer and missing in jsdom). */
@@ -54,6 +57,7 @@ export function BatchForm({
   blocked = false,
   blockedReasonId,
   keyState,
+  vtRequestsPerMinute = null,
 }: BatchFormProps) {
   const [text, setText] = useState("");
   const [iocType, setIocType] = useState<IocType>("auto");
@@ -65,6 +69,7 @@ export function BatchForm({
   // Live parse so the user sees counts as they type.
   const parsed = useMemo(() => parseBatchInput(text), [text]);
   const lines = useMemo(() => analyzeBatchLines(text), [text]);
+  const estimate = vtRequestsPerMinute ? estimateBatchSeconds(parsed.iocs, vtRequestsPerMinute) : 0;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -152,6 +157,13 @@ export function BatchForm({
               </span>
             ) : null}
           </div>
+          {estimate > 0 && parsed.iocs.length <= MAX_BATCH_SIZE ? (
+            <p data-testid="batch-estimate" className="mt-2 text-xs text-slate-400">
+              Tahmini süre: <span className="font-semibold text-slate-200">~{formatDuration(estimate)}</span>. İlk
+              sonuçlar hemen gelir; VirusTotal dakikada {vtRequestsPerMinute} isteğe izin verdiği için eksikler sırayla
+              tamamlanır.
+            </p>
+          ) : null}
 
           <div className="mt-3 flex flex-wrap gap-2">
             <button

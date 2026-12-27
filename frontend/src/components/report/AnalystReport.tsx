@@ -80,7 +80,7 @@ export function AnalystReport({ result, showIndicator = true }: AnalystReportPro
       </div>
 
       <div id="rapor-risk" className="scroll-mt-4 space-y-4">
-        <RiskSummaryCard risk={result.risk} meta={result.meta} />
+        <RiskSummaryCard risk={result.risk} meta={result.meta} completion={result.completion} />
         {deterministicNarrative ? <AIAnalysisPanel analysis={deterministicNarrative} /> : null}
       </div>
 

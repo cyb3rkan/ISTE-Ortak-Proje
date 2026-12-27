@@ -13,12 +13,14 @@ import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys
 import { useReportSession } from "@/components/report/useReportAudience";
 import { ResultWorkspace } from "@/components/result/ResultWorkspace";
 import { useEnrich } from "@/hooks/useEnrich";
+import { describeError, enrichSingle } from "@/lib/api";
 import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
 import { detectIocKind, groupOf } from "@/lib/iocKind";
 import type { IocGroup } from "@/lib/iocKind";
 import { logAnalyses } from "@/lib/analysisLog";
 import { clearRecent, pushRecent, readRecent } from "@/lib/recentAnalyses";
 import { verdictLevel } from "@/lib/verdict";
+import type { EnrichRequest, EnrichmentDTO } from "@/types/api";
 
 function readIntent(state: unknown): AnalyzeIntent | null {
   const intent = (state as { intent?: Partial<AnalyzeIntent> } | null)?.intent;
@@ -34,7 +36,47 @@ function groupFor(value: string): IocGroup | null {
 }
 
 export function AnalyzePage() {
-  const { data, error, loading, run } = useEnrich();
+  const { data, error, loading, run: runEnrich } = useEnrich();
+
+  // The shown result: the analysis, then its completed version ("Eksikleri tamamla").
+  const lastPayload = useRef<EnrichRequest | null>(null);
+  const completeAbort = useRef<AbortController | null>(null);
+  // A completed version belongs to the analysis it completed; a new analysis drops it.
+  const [completed, setCompleted] = useState<{ of: EnrichmentDTO; result: EnrichmentDTO } | null>(null);
+  const shown = data && completed?.of === data ? completed.result : data;
+  const [completing, setCompleting] = useState(false);
+  const [completeError, setCompleteError] = useState<{ of: EnrichmentDTO; text: string } | null>(null);
+  useEffect(() => () => completeAbort.current?.abort(), []);
+
+  const run = useCallback(
+    (payload: EnrichRequest) => {
+      completeAbort.current?.abort(); // a new analysis wins over a completion in flight
+      setCompleting(false);
+      lastPayload.current = payload;
+      return runEnrich(payload);
+    },
+    [runEnrich],
+  );
+
+  const completeMissing = useCallback(async () => {
+    if (!shown || !data) return;
+    const of = data;
+    completeAbort.current?.abort();
+    const controller = new AbortController();
+    completeAbort.current = controller;
+    setCompleting(true);
+    setCompleteError(null);
+    // Same request, always from the cache: only the pending providers are asked.
+    const base = lastPayload.current ?? { ioc: shown.ioc, ioc_type: "auto" as const };
+    try {
+      const next = await enrichSingle({ ...base, ioc: shown.ioc, use_cache: true }, controller.signal);
+      if (!controller.signal.aborted) setCompleted({ of, result: next });
+    } catch (err: unknown) {
+      if (!controller.signal.aborted) setCompleteError({ of, text: describeError(err) });
+    } finally {
+      if (!controller.signal.aborted) setCompleting(false);
+    }
+  }, [shown, data]);
   const { audience, accountRoleLabel, isAdmin } = useReportSession();
   const keyStatus = useProviderKeyStatus();
   const location = useLocation();
@@ -69,7 +111,7 @@ export function AnalyzePage() {
       pushRecent(owner, {
         ioc: data.ioc,
         iocType: data.ioc_type,
-        level: verdictLevel(data.risk),
+        level: verdictLevel(data.risk, data.completion),
         score: data.risk.score,
         at: Date.now(),
       }),
@@ -157,8 +199,16 @@ export function AnalyzePage() {
 
       {error ? <ErrorState message={error} /> : null}
 
-      {data ? (
-        <ResultWorkspace result={data} audience={audience} accountRoleLabel={accountRoleLabel} isAdmin={isAdmin} />
+      {shown ? (
+        <ResultWorkspace
+          result={shown}
+          audience={audience}
+          accountRoleLabel={accountRoleLabel}
+          isAdmin={isAdmin}
+          onCompleteMissing={() => void completeMissing()}
+          completing={completing}
+          completeError={completeError && completeError.of === data ? completeError.text : null}
+        />
       ) : !loading ? (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-[1.15fr_1fr_0.95fr]">
           <RecentAnalysesCard

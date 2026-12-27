@@ -304,6 +304,22 @@ function rateLimitMessage(err: ApiError): string {
     : `${what} Lütfen biraz bekleyip tekrar deneyin.`;
 }
 
+export const LOOKUP_BUSY_MESSAGE = "Bu IOC şu an başka bir istekte sorgulanıyor; birazdan tekrar deneyin.";
+
+/**
+ * 429 "busy": the same IOC is being looked up by another request (another
+ * tab). Temporary and free. Recognised only by its problem type, never by
+ * the detail text.
+ */
+export function isLookupBusy(err: unknown): boolean {
+  return (
+    err instanceof ApiError &&
+    err.status === 429 &&
+    typeof err.problem?.type === "string" &&
+    err.problem.type.endsWith("/lookup-busy")
+  );
+}
+
 /** 422 request-validation: genel mesaj yerine alan bazlı sebepler (Pydantic öneki atılır). */
 function validationMessage(err: ApiError): string | null {
   const reasons = (err.problem?.errors ?? [])
@@ -336,6 +352,7 @@ export function describeError(err: unknown): string {
       const detail = err.problem?.detail?.trim();
       return detail ? detail : PROVIDER_KEY_REQUIRED_MESSAGE;
     }
+    if (isLookupBusy(err)) return LOOKUP_BUSY_MESSAGE;
     if (err.status === 429) return rateLimitMessage(err);
     if (err.status === 422) return validationMessage(err) ?? err.message;
     return err.message;

@@ -2,7 +2,7 @@ import { Card } from "@/components/common/Card";
 import { CoveragePanel, ScoreConfidencePanel } from "@/components/report/RiskExplainers";
 import { ScoreBreakdown } from "@/components/risk/ScoreBreakdown";
 import { toDisplayString } from "@/lib/safeRender";
-import type { RiskDTO } from "@/types/api";
+import type { CompletionDTO, RiskDTO } from "@/types/api";
 
 const EVIDENCE_LABEL: Record<string, string> = {
   very_strong: "Güçlü doğrulanmış malicious reputation kanıtı.",
@@ -200,10 +200,12 @@ interface RiskSummaryCardProps {
   risk: RiskDTO;
   /** `EnrichmentDTO.meta` — sonuç zamanı ve önbellek bilgisi için. */
   meta?: Record<string, unknown> | null;
+  /** `EnrichmentDTO.completion` — eksik provider yanıtları. */
+  completion?: CompletionDTO | null;
 }
 
 /** Analist görünümünün deterministik risk değerlendirmesi (raporun ana bölümü). */
-export function RiskSummaryCard({ risk, meta = null }: RiskSummaryCardProps) {
+export function RiskSummaryCard({ risk, meta = null, completion = null }: RiskSummaryCardProps) {
   const strength = risk.evidence_strength ?? null;
   const showStrength =
     strength != null && strength !== "none" && EVIDENCE_LABEL[strength];
@@ -257,7 +259,7 @@ export function RiskSummaryCard({ risk, meta = null }: RiskSummaryCardProps) {
       ) : null}
 
       <div className="space-y-3">
-        <ScoreConfidencePanel risk={risk} audience="analyst" />
+        <ScoreConfidencePanel risk={risk} audience="analyst" completion={completion} />
         <CoveragePanel risk={risk} audience="analyst" meta={meta} />
       </div>
 

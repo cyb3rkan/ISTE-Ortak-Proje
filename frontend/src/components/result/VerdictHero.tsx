@@ -6,6 +6,7 @@
  */
 import type { ReactNode } from "react";
 
+import { missingLabel, primaryMissing } from "@/lib/completion";
 import { riskLabel, riskTone, textGrad } from "@/lib/riskTone";
 import { revealInvisible } from "@/lib/safeRender";
 import { consensus, sourceRows } from "@/lib/socSignals";
@@ -52,8 +53,12 @@ interface VerdictHeroProps {
 }
 
 export function VerdictHero({ result, analyst = false, toolbar }: VerdictHeroProps) {
-  const level = verdictLevel(result.risk);
+  const level = verdictLevel(result.risk, result.completion);
   const tone = riskTone(level);
+  // VirusTotal missing and nothing higher found: its state is the verdict label, not "Düşük risk".
+  const vtMissing = level === "UNKNOWN" ? primaryMissing(result.completion) : null;
+  const pillLabel = vtMissing ? missingLabel({ name: "VirusTotal", state: vtMissing }) : riskLabel(level);
+  const pillClass = vtMissing === "failed" ? "bg-amber-500/15 text-amber-100 ring-amber-400/40" : PILL[tone];
   const review = needsHumanReview(result);
   const score = clampScore(result.risk.score);
   const [from, to] = RING[tone];
@@ -96,8 +101,8 @@ export function VerdictHero({ result, analyst = false, toolbar }: VerdictHeroPro
             <span lang="en" className="rounded-md bg-white/5 px-1.5 py-0.5 font-mono text-[11px] uppercase text-slate-300">
               {result.ioc_type}
             </span>
-            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${PILL[tone]}`}>
-              ● {riskLabel(level)}
+            <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ${pillClass}`}>
+              ● {pillLabel}
             </span>
             {review ? (
               <span

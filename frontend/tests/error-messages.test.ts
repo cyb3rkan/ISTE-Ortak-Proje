@@ -21,6 +21,42 @@ function apiError(problem: Partial<ProblemDetails> & { status: number }): ApiErr
   return new ApiError(full.detail, full.status, full);
 }
 
+describe("describeError — busy (aynı IOC başka bir istekte sorgulanıyor)", () => {
+  const BUSY_DETAIL = "Bu IOC başka bir istekte sorgulanıyor; birazdan tekrar deneyin.";
+
+  it("says 'birazdan tekrar deneyin' for the lookup-busy problem type", () => {
+    const msg = describeError(apiError({
+      status: 429,
+      type: "https://errors.ioc-enricher.local/lookup-busy",
+      detail: "Another request is looking this IOC up.",
+      retry_after_seconds: 5,
+    }));
+    expect(msg).toMatch(/birazdan tekrar deneyin/);
+    expect(msg).toMatch(/başka bir istekte sorgulanıyor/);
+    expect(msg).not.toMatch(/Çok fazla istek/);
+  });
+
+  it("goes by the type only: a rate-limit 429 is a rate limit whatever its detail says", () => {
+    const msg = describeError(apiError({
+      status: 429,
+      type: "https://errors.ioc-enricher.local/rate-limit",
+      detail: BUSY_DETAIL,
+      retry_after_seconds: 5,
+    }));
+    expect(msg).toMatch(/Çok fazla istek/);
+  });
+
+  it("keeps the rate-limit message for an ordinary 429", () => {
+    const msg = describeError(apiError({
+      status: 429,
+      type: "https://errors.ioc-enricher.local/rate-limit",
+      detail: "IOC rate limit exceeded: slow down.",
+      retry_after_seconds: 5,
+    }));
+    expect(msg).toMatch(/Çok fazla istek/);
+  });
+});
+
 describe("describeError", () => {
   it("429 with a wait time", () => {
     const msg = describeError(apiError({

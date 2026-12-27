@@ -79,7 +79,7 @@ export function actionPlan(result: EnrichmentDTO): { tone: Tone; steps: string[]
       ],
     };
   }
-  const level = verdictLevel(risk);
+  const level = verdictLevel(risk, result.completion);
   if (level === "UNKNOWN" && risk.evidence_status === "insufficient_data") {
     return {
       tone: "unknown",

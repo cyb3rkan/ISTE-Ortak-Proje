@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import type { ReportAudience } from "@/components/report/reportAudience";
 import { ReportView } from "@/components/report/ReportView";
+import { CompletionNotice } from "@/components/result/CompletionNotice";
 import { revealInvisible } from "@/lib/safeRender";
 import type { EnrichmentDTO } from "@/types/api";
 
@@ -130,6 +131,10 @@ export function BatchDetailPanel({
           {save.message}
         </p>
       ) : null}
+
+      <div className="mb-3">
+        <CompletionNotice completion={result.completion} />
+      </div>
 
       <ReportView
         result={result}

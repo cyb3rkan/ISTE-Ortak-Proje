@@ -102,7 +102,7 @@ export function TriageSummary({ result, showIndicator = true }: TriageSummaryPro
           label="Risk score"
           lang="en"
           value={<>{Math.round(risk.score)}<span className="text-xs font-normal text-slate-400">/100</span></>}
-          sub={<RiskLevelBadge level={verdictLevel(risk)} size="sm" />}
+          sub={<RiskLevelBadge level={verdictLevel(risk, result.completion)} size="sm" />}
         />
         <Kpi
           label="Detection confidence"

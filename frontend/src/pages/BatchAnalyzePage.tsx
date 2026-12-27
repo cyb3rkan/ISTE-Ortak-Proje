@@ -5,17 +5,21 @@ import { BatchDetailPanel } from "@/components/batch/BatchDetailPanel";
 import { BatchForm } from "@/components/batch/BatchForm";
 import { BatchResultsTable } from "@/components/batch/BatchResultsTable";
 import { BatchSummary } from "@/components/batch/BatchSummary";
+import { CompletionProgress } from "@/components/batch/CompletionProgress";
 import { Card } from "@/components/common/Card";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
 import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys/ProviderKeyGate";
 import { useReportSession } from "@/components/report/useReportAudience";
+import { useBatchCompletion } from "@/hooks/useBatchCompletion";
 import { useEnrichBatch } from "@/hooks/useEnrichBatch";
+import { useProviders } from "@/hooks/useProviders";
 import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
 import { useAuth } from "@/auth/useAuth";
 import { logAnalyses } from "@/lib/analysisLog";
 import type { BatchRun } from "@/lib/analysisLog";
 import { describeError, enrichBatch, enrichSingle } from "@/lib/api";
+import { isBusyError, listProgress, vtRequestsPerMinute } from "@/lib/completion";
 import type { BatchEnrichRequest, BatchEnrichResponse } from "@/types/api";
 
 /** A retry's results replace the retried IOCs' failures in the current view. */
@@ -31,6 +35,12 @@ function mergeRetry(
   return { results, errors, summary: { ...prev.summary, success: results.length, failed: errors.length } };
 }
 
+/** The progress card: something is missing, or the loop has run. */
+function showProgress(view: BatchEnrichResponse, queued: number, phase: string): boolean {
+  const p = listProgress(view.results);
+  return p.pending + p.failed + queued > 0 || phase !== "idle";
+}
+
 /**
  * Önce kısa özet (sayılar + tablo), sonra kullanıcının seçtiği IOC'nin
  * detaylı raporu. Detay seviyesini sunucu role göre belirler; arayüz yalnızca
@@ -41,17 +51,26 @@ export function BatchAnalyzePage() {
   const { audience, accountRoleLabel, isAdmin } = useReportSession();
   const keyStatus = useProviderKeyStatus();
   const [selectedIoc, setSelectedIoc] = useState<string | null>(null);
+  const { data: providerStatus } = useProviders();
+  const rpm = vtRequestsPerMinute(providerStatus);
 
-  // What is shown: the last batch, with any retried items merged in.
-  const [view, setView] = useState<BatchEnrichResponse | null>(null);
-  useEffect(() => setView(data), [data]);
+  const { user } = useAuth();
+  const owner = user?.username ?? "local";
+
+  // What is shown: the last batch, with completed and retried items merged in.
+  const completion = useBatchCompletion(owner);
+  const view = completion.view;
   const lastRequest = useRef<BatchEnrichRequest | null>(null);
+  const begun = useRef<unknown>(null);
+  useEffect(() => {
+    if (!data || !lastRequest.current || begun.current === data) return;
+    begun.current = data;
+    completion.begin(lastRequest.current, data);
+  }, [data, completion.begin]);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
 
   // Cache page tab log: every batch is one run; its retries join it.
-  const { user } = useAuth();
-  const owner = user?.username ?? "local";
   const batchRun = useRef<BatchRun | null>(null);
   const recorded = useRef<unknown>(null);
   useEffect(() => {
@@ -62,12 +81,14 @@ export function BatchAnalyzePage() {
 
   const submit = useCallback(
     (payload: BatchEnrichRequest) => {
+      // A new analysis ends the previous completion loop first.
+      completion.reset();
       lastRequest.current = payload;
       batchRun.current = { id: `run-${Date.now().toString(36)}`, at: Date.now() };
       setRetryError(null);
       void run(payload);
     },
-    [run],
+    [run, completion.reset],
   );
 
   const retry = useCallback(
@@ -78,14 +99,17 @@ export function BatchAnalyzePage() {
       try {
         const next = await enrichBatch({ ...lastRequest.current, iocs });
         logAnalyses(owner, next.results, batchRun.current);
-        setView((prev) => (prev ? mergeRetry(prev, iocs, next) : next));
+        // busy is not a failure: those IOCs join the queue ("sırada bekliyor") instead.
+        const answer = { ...next, errors: next.errors.filter((e) => !isBusyError(e)) };
+        completion.update((prev) => (prev ? mergeRetry(prev, iocs, answer) : answer));
+        completion.noteBusy(next);
       } catch (err: unknown) {
         setRetryError(describeError(err));
       } finally {
         setRetrying(false);
       }
     },
-    [keyStatus.canAnalyze, owner],
+    [keyStatus.canAnalyze, owner, completion.update, completion.noteBusy],
   );
 
   // A new batch result replaces the old one: close any open detail.
@@ -132,6 +156,7 @@ export function BatchAnalyzePage() {
           blocked={!keyStatus.canAnalyze}
           blockedReasonId={PROVIDER_KEY_GATE_ID}
           keyState={keyStatus.state}
+          vtRequestsPerMinute={rpm}
         />
       </Card>
 
@@ -141,6 +166,16 @@ export function BatchAnalyzePage() {
       {view ? (
         <>
           <BatchSummary summary={view.summary} results={view.results} />
+          {showProgress(view, completion.queued.size, completion.state.phase) ? (
+            <CompletionProgress
+              results={view.results}
+              queued={completion.queued}
+              state={completion.state}
+              rpm={rpm}
+              onStop={completion.stop}
+              onResume={completion.resume}
+            />
+          ) : null}
           {view.results.length > 0 ? (
             <p className="text-xs text-slate-500">
               Detaylı raporu görmek için bir sonucun yanındaki “Detay” düğmesini kullanın.
@@ -156,6 +191,8 @@ export function BatchAnalyzePage() {
             retrying={retrying}
             allowJson={audience === "analyst"}
             summary={view.summary}
+            queued={completion.queued}
+            onRetryQueued={keyStatus.canAnalyze ? completion.retryQueued : undefined}
           />
           {selected ? (
             <BatchDetailPanel

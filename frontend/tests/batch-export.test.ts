@@ -49,10 +49,10 @@ describe("batchToCsv", () => {
     const lines = csv.replace(/^﻿/, "").split("\r\n");
     expect(csv.startsWith("﻿")).toBe(true); // Excel opens UTF-8 (Turkish letters) correctly
     expect(lines[0]).toBe(
-      "ioc,ioc_type,risk_level,risk_score,detection_confidence,evidence_status,providers_responded,providers_queried,requires_human_review,report_id,error_type,error_message",
+      "ioc,ioc_type,risk_level,risk_score,detection_confidence,evidence_status,providers_responded,providers_queried,requires_human_review,report_id,error_type,error_message,completion_state,missing_providers",
     );
-    expect(lines[1]).toBe("9.9.9.9,ipv4,CRITICAL,90,0.65,partial,2,5,yes,r-1,,");
-    expect(lines[2]).toBe("'=bad,,,,,,,,,,validation_error,Invalid IOC.");
+    expect(lines[1]).toBe("9.9.9.9,ipv4,CRITICAL,90,0.65,partial,2,5,yes,r-1,,,complete,");
+    expect(lines[2]).toBe("'=bad,,,,,,,,,,validation_error,Invalid IOC.,,");
   });
 });
 

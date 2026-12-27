@@ -209,6 +209,40 @@ export interface AIAnalysisDTO {
 
 export type AIAnalysisSource = "ai" | "deterministic";
 
+/** Why a provider answer is missing (`daily_quota` is the backend's inference). */
+export type CompletionReason =
+  | "minute_limit"
+  | "daily_quota"
+  | "temporary_error"
+  | "attempts_exhausted"
+  | "key_rejected"
+  | "provider_error";
+
+/** One missing provider answer. */
+export interface ProviderCompletionDTO {
+  /** Same name as in `providers` (e.g. "VirusTotal"). */
+  name: string;
+  state: "pending" | "failed";
+  reason: CompletionReason | string;
+  retry_after_seconds?: number | null;
+  attempts?: number;
+  max_attempts?: number;
+}
+
+/**
+ * What a result still misses (null/absent when nothing is). Sending the same
+ * request again with `use_cache: true` asks only the pending providers.
+ */
+export interface CompletionDTO {
+  /** pending: at least one provider waits · failed: none waits, some could not be completed. */
+  state: "pending" | "failed";
+  /** False: the cache is off, so the result cannot be completed later. */
+  retryable: boolean;
+  /** Earliest retry; null when failed and in saved reports. */
+  retry_after_seconds?: number | null;
+  providers: ProviderCompletionDTO[];
+}
+
 export interface EnrichmentDTO {
   ioc: string;
   ioc_type: string;
@@ -218,6 +252,21 @@ export interface EnrichmentDTO {
   ai_analysis?: AIAnalysisDTO | null;
   meta: Record<string, unknown>;
   report_id?: string | null;
+  completion?: CompletionDTO | null;
+}
+
+/** `summary.completion` of a batch response: covers only the IOCs of that response. */
+export interface BatchCompletionSummary {
+  pending: number;
+  failed: number;
+  /** IOCs waiting only for the daily quota (included in `pending`). */
+  daily_quota: number;
+  /** Most IOCs to send in the next request. */
+  next_batch_size: number;
+  /** Wait before the next request (at least 20). */
+  retry_after_seconds: number;
+  /** 0 when nothing is pending, null while waiting for the daily quota. */
+  estimated_seconds: number | null;
 }
 
 /** One failed item in a batch response (see web/service.py). */
@@ -235,6 +284,8 @@ export interface BatchSummary {
   success: number;
   failed: number;
   duplicates_removed: number;
+  deadline_exceeded?: number;
+  completion?: BatchCompletionSummary;
 }
 
 export interface BatchEnrichResponse {
@@ -251,6 +302,8 @@ export interface ProviderStatusDTO {
   configured: boolean;
   status: string;
   last_error?: string | null;
+  /** Configured pace per API key (for time estimates); null for the AI layer. */
+  requests_per_minute?: number | null;
 }
 
 export interface ProviderStatusResponse {

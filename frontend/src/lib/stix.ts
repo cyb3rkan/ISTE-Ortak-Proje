@@ -6,7 +6,8 @@
  */
 import { parseTimestamp } from "@/components/report/reportLanguage";
 import { normalizeRiskLevel } from "@/lib/format";
-import type { EnrichmentDTO } from "@/types/api";
+import { missingLabel } from "@/lib/completion";
+import type { CompletionDTO, EnrichmentDTO } from "@/types/api";
 import { verdictLevel } from "@/lib/verdict";
 
 interface StixObject {
@@ -61,6 +62,20 @@ function isoOr(value: unknown, fallback: string): string {
   return t != null ? new Date(t).toISOString() : fallback;
 }
 
+/** Missing providers as labels, a description sentence and an `x_` property (STIX 2.1 custom property). */
+function completionParts(completion: CompletionDTO | null | undefined) {
+  const providers = completion?.providers ?? [];
+  if (!completion || providers.length === 0) return null;
+  return {
+    labels: [`completion-${completion.state}`, ...providers.map((p) => `missing-${p.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`)],
+    sentence: `${providers.map(missingLabel).join(", ")}.`,
+    property: {
+      state: completion.state,
+      providers: providers.map((p) => ({ name: p.name, state: p.state, reason: p.reason })),
+    },
+  };
+}
+
 export function toStixBundle(results: readonly EnrichmentDTO[], now: Date = new Date()): StixBundle {
   const ts = now.toISOString();
   const objects: StixObject[] = [];
@@ -69,8 +84,10 @@ export function toStixBundle(results: readonly EnrichmentDTO[], now: Date = new 
   for (const r of results) {
     const pattern = stixPattern(r.ioc, r.ioc_type);
     if (!pattern) continue;
-    const level = verdictLevel(r.risk);
+    const level = verdictLevel(r.risk, r.completion);
     const conf = r.risk.detection_confidence;
+    const missing = completionParts(r.completion);
+    const description = (r.risk.reasons ?? []).join(" ") || `Risk: ${level} (${Math.round(r.risk.score)}/100)`;
     const indicator: StixObject = {
       type: "indicator",
       spec_version: "2.1",
@@ -78,12 +95,13 @@ export function toStixBundle(results: readonly EnrichmentDTO[], now: Date = new 
       created: ts,
       modified: ts,
       name: r.ioc,
-      description: (r.risk.reasons ?? []).join(" ") || `Risk: ${level} (${Math.round(r.risk.score)}/100)`,
+      description: missing ? `${description} ${missing.sentence}` : description,
       pattern,
       pattern_type: "stix",
       valid_from: isoOr(r.meta?.timestamp, ts),
       indicator_types: indicatorTypes(level),
-      labels: [`risk-${level.toLowerCase()}`, `score-${Math.round(r.risk.score)}`],
+      labels: [`risk-${level.toLowerCase()}`, `score-${Math.round(r.risk.score)}`, ...(missing?.labels ?? [])],
+      ...(missing ? { x_ioc_enricher_completion: missing.property } : {}),
       ...(typeof conf === "number" && Number.isFinite(conf) ? { confidence: Math.round(Math.min(1, Math.max(0, conf)) * 100) } : {}),
     };
     objects.push(indicator);

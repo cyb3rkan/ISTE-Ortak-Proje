@@ -71,7 +71,7 @@ const REVIEW_VERDICT: Readonly<Record<HumanReviewCause, Verdict>> = {
  */
 function verdictFor(result: EnrichmentDTO): Verdict {
   const risk = result.risk;
-  const level = verdictLevel(risk);
+  const level = verdictLevel(risk, result.completion);
   if (risk.is_known_test_file) {
     return {
       headline: "Bu, güvenlik yazılımlarını denemek için kullanılan zararsız bir test dosyası (ör. EICAR).",
@@ -157,7 +157,7 @@ function dataBasis(result: EnrichmentDTO): string | null {
 
 function EverydayResultSummary({ result, showIndicator }: { result: EnrichmentDTO; showIndicator: boolean }) {
   const verdict = verdictFor(result);
-  const level = verdictLevel(result.risk);
+  const level = verdictLevel(result.risk, result.completion);
   const basis = dataBasis(result);
   const partial = result.risk.evidence_status === "partial";
 
@@ -252,7 +252,7 @@ function EverydayRiskAssessment({ result }: { result: EnrichmentDTO }) {
         Bu bölüm sabit kurallarla (deterministic) hesaplanır; AI analizinden bağımsızdır.
       </p>
       <div className="space-y-3">
-        <ScoreConfidencePanel risk={result.risk} audience="everyday" />
+        <ScoreConfidencePanel risk={result.risk} audience="everyday" completion={result.completion} />
         <CoveragePanel risk={result.risk} audience="everyday" meta={result.meta} />
         <TopContributors risk={result.risk} />
       </div>

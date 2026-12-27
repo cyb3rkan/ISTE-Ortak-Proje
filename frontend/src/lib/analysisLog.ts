@@ -107,7 +107,7 @@ export function logAnalyses(username: string, results: readonly EnrichmentDTO[],
       ioc: dto.ioc,
       fromCache,
       writtenAt: writtenAt(dto),
-      level: verdictLevel(dto.risk),
+      level: verdictLevel(dto.risk, dto.completion),
       runId: run?.id ?? null,
       runAt: run?.at ?? null,
     });

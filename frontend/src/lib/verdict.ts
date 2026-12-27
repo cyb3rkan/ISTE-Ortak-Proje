@@ -8,12 +8,27 @@
  * the score level. No threshold of its own.
  */
 import { normalizeRiskLevel } from "@/lib/format";
-import type { EnrichmentDTO, RiskDTO, RiskLevel } from "@/types/api";
+import { primaryMissing } from "@/lib/completion";
+import type { CompletionDTO, EnrichmentDTO, RiskDTO, RiskLevel } from "@/types/api";
 
 type RiskVerdictInput = Pick<RiskDTO, "level" | "verdict" | "evidence_status">;
 
-export function verdictLevel(risk: RiskVerdictInput | null | undefined): RiskLevel {
+/**
+ * `completion`: while VirusTotal is pending or could not be completed, a LOW
+ * is not settled, so it reads UNKNOWN (never a green "Düşük"). A higher level
+ * stays: the sources that answered already found a risk.
+ */
+export function verdictLevel(
+  risk: RiskVerdictInput | null | undefined,
+  completion?: CompletionDTO | null,
+): RiskLevel {
   if (!risk) return "UNKNOWN";
+  const level = baseLevel(risk);
+  if (level === "LOW" && primaryMissing(completion)) return "UNKNOWN";
+  return level;
+}
+
+function baseLevel(risk: RiskVerdictInput): RiskLevel {
   if (typeof risk.verdict === "string" && risk.verdict.trim() !== "") {
     return normalizeRiskLevel(risk.verdict);
   }

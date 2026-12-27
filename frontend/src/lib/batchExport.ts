@@ -5,7 +5,8 @@
  * and OWASP CSV-injection protection — a cell starting with = + - @ tab or
  * CR is prefixed with ' so a spreadsheet shows it as text instead of running it.
  */
-import type { BatchEnrichResponse, BatchErrorItem, EnrichmentDTO } from "@/types/api";
+import { listProgress } from "@/lib/completion";
+import type { BatchEnrichResponse, BatchErrorItem, CompletionDTO, EnrichmentDTO } from "@/types/api";
 import { needsHumanReview, verdictLevel } from "@/lib/verdict";
 
 const FORMULA_START = /^[=+\-@\t\r]/;
@@ -20,8 +21,17 @@ export function csvCell(value: unknown): string {
 const HEADER = [
   "ioc", "ioc_type", "risk_level", "risk_score", "detection_confidence", "evidence_status",
   "providers_responded", "providers_queried", "requires_human_review", "report_id",
-  "error_type", "error_message",
+  "error_type", "error_message", "completion_state", "missing_providers",
 ];
+
+/** "VirusTotal:pending:minute_limit; Shodan:failed:provider_error" (empty when nothing is missing). */
+function missingProviders(completion: CompletionDTO | null | undefined): string {
+  return (completion?.providers ?? []).map((p) => `${p.name}:${p.state}:${p.reason}`).join("; ");
+}
+
+function completionState(completion: CompletionDTO | null | undefined): string {
+  return completion && (completion.providers ?? []).length > 0 ? completion.state : "complete";
+}
 
 function resultRow(r: EnrichmentDTO): unknown[] {
   const coverage = r.risk.provider_coverage;
@@ -29,14 +39,15 @@ function resultRow(r: EnrichmentDTO): unknown[] {
   const answered = typeof r.risk.requires_human_review === "boolean" || typeof r.ai_analysis?.requires_human_review === "boolean";
   const review = needsHumanReview(r) ? true : answered ? false : undefined;
   return [
-    r.ioc, r.ioc_type, verdictLevel(r.risk), Math.round(r.risk.score), r.risk.detection_confidence,
+    r.ioc, r.ioc_type, verdictLevel(r.risk, r.completion), Math.round(r.risk.score), r.risk.detection_confidence,
     r.risk.evidence_status, coverage?.responded, coverage?.queried,
     review === true ? "yes" : review === false ? "no" : "", r.report_id, "", "",
+    completionState(r.completion), missingProviders(r.completion),
   ];
 }
 
 function errorRow(e: BatchErrorItem): unknown[] {
-  return [e.ioc, "", "", "", "", "", "", "", "", "", e.error_type, e.message];
+  return [e.ioc, "", "", "", "", "", "", "", "", "", e.error_type, e.message, "", ""];
 }
 
 export function batchToCsv(results: readonly EnrichmentDTO[], errors: readonly BatchErrorItem[]): string {
@@ -44,9 +55,32 @@ export function batchToCsv(results: readonly EnrichmentDTO[], errors: readonly B
   return `﻿${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}`;
 }
 
+/** A file is a snapshot: waits are null in it, as in saved JSON reports. */
+function withoutWaits(r: EnrichmentDTO): EnrichmentDTO {
+  if (!r.completion) return r;
+  return {
+    ...r,
+    completion: {
+      ...r.completion,
+      retry_after_seconds: null,
+      providers: (r.completion.providers ?? []).map((p) => ({ ...p, retry_after_seconds: null })),
+    },
+  };
+}
+
 export function batchToJson(response: BatchEnrichResponse, now: Date = new Date()): string {
+  // summary.completion of the first response covers only that request: the
+  // list-wide counts replace it.
+  const { completion: _perRequest, ...summary } = response.summary;
+  const p = listProgress(response.results);
   return JSON.stringify(
-    { generated_at: now.toISOString(), summary: response.summary, results: response.results, errors: response.errors },
+    {
+      generated_at: now.toISOString(),
+      summary,
+      completion: { pending: p.pending, failed: p.failed, complete: p.done, daily_quota: p.dailyQuota },
+      results: response.results.map(withoutWaits),
+      errors: response.errors,
+    },
     null,
     2,
   );

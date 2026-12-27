@@ -23,6 +23,7 @@ import { useHotkeys } from "@/hooks/useHotkeys";
 import { defang, triageNote } from "@/lib/socPivots";
 import type { EnrichmentDTO } from "@/types/api";
 import { AiSidePanel } from "./AiSidePanel";
+import { CompletionNotice } from "./CompletionNotice";
 import { TerminalView } from "./TerminalView";
 import { VerdictHero } from "./VerdictHero";
 
@@ -32,6 +33,10 @@ interface ResultWorkspaceProps {
   /** Kept for callers; the role is shown in the top bar, not repeated here. */
   accountRoleLabel?: string | null;
   isAdmin?: boolean;
+  /** Single analysis: complete the missing provider answers ("Eksikleri tamamla"). */
+  onCompleteMissing?: () => void;
+  completing?: boolean;
+  completeError?: string | null;
 }
 
 const TOOL =
@@ -73,7 +78,14 @@ function useCopy(): [string | null, (key: string, value: string) => void] {
   return [copied, copy];
 }
 
-export function ResultWorkspace({ result, audience, isAdmin }: ResultWorkspaceProps) {
+export function ResultWorkspace({
+  result,
+  audience,
+  isAdmin,
+  onCompleteMissing,
+  completing,
+  completeError,
+}: ResultWorkspaceProps) {
   const analyst = effectiveAudience(audience, result.meta) === "analyst";
   const fromAi = result.ai_analysis?.source === "ai";
   const [aiOpen, setAiOpen] = useState(fromAi);
@@ -119,6 +131,13 @@ export function ResultWorkspace({ result, audience, isAdmin }: ResultWorkspacePr
   return (
     <div className="space-y-4">
       <VerdictHero result={result} analyst={analyst} toolbar={toolbar} />
+
+      <CompletionNotice
+        completion={result.completion}
+        onComplete={onCompleteMissing}
+        completing={completing}
+        error={completeError}
+      />
 
       {!aiOpen && !fromAi ? (
         <p

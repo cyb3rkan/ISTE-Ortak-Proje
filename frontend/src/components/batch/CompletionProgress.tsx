@@ -110,7 +110,7 @@ export function CompletionProgress({ results, queued = new Map(), state, rpm, on
       </p>
     );
   } else if (state.phase === "done" && stuck === 0 && p.failed === 0 && held.size === 0) {
-    status = <p className="text-sm text-green-300">Tüm eksik sonuçlar tamamlandı.</p>;
+    status = <p className="text-sm text-green-300">{p.monthlyQuota > 0 ? "Tamamlanabilecek sonuçların tümü tamamlandı." : "Tüm eksik sonuçlar tamamlandı."}</p>;
   } else if (state.phase === "done" && stuck === 0 && p.failed === 0) {
     status = <p className="text-sm text-slate-300">Otomatik tamamlama bitti; sırada kalan IOC'ler elle denenebilir.</p>;
   } else if (state.phase === "done") {

@@ -86,6 +86,7 @@ export function AnalystReport({ result, showIndicator = true }: AnalystReportPro
 
       <div id="rapor-provider" className="scroll-mt-4">
         <ProviderResults
+          completion={result.completion}
           providers={result.providers}
           audience="analyst"
           breakdown={result.risk.breakdown ?? null}

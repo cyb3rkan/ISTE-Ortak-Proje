@@ -36,10 +36,10 @@ import { AnalyzePage } from "@/pages/AnalyzePage";
 const STORED: AuthUser = { username: "ayse", role: "user", email: "ayse@example.com", email_verified: true };
 const BOOTSTRAP: AuthUser = { username: "admin", role: "admin" };
 
-const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"] as const;
+const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"] as const;
 const NAMES: Record<string, string> = {
   virustotal: "VirusTotal", abuseipdb: "AbuseIPDB", shodan: "Shodan",
-  otx: "AlienVault OTX", greynoise: "GreyNoise", zerobounce: "ZeroBounce",
+  otx: "AlienVault OTX", crowdsec: "CrowdSec", zerobounce: "ZeroBounce",
 };
 
 function keys(statuses: Partial<Record<string, ProviderKey["status"]>> = {}, encryption = true) {

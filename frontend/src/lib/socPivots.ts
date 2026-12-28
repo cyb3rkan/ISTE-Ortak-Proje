@@ -72,7 +72,7 @@ export function externalLinks(ioc: string, iocType: string): ExternalLink[] {
         { name: "AbuseIPDB", href: `https://www.abuseipdb.com/check/${e}` },
         { name: "Shodan", href: `https://www.shodan.io/host/${e}` },
         { name: "AlienVault OTX", href: `https://otx.alienvault.com/indicator/ip/${e}` },
-        { name: "GreyNoise", href: `https://viz.greynoise.io/ip/${e}` },
+        { name: "CrowdSec", href: `https://app.crowdsec.net/cti/${e}` },
       ];
     case "domain":
       return [

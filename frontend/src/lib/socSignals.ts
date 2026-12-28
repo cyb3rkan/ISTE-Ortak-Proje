@@ -13,6 +13,7 @@
  *    and rendered as React text, never as HTML.
  */
 import { formatTimestamp, num, parseTimestamp, providerId, providerStatusInfo, str } from "@/components/report/reportLanguage";
+import { crowdsecLabels, crowdsecScores, crowdsecVouches, hasCrowdsecName, levelLabel, reputationLabel } from "@/lib/crowdsec";
 import type { EnrichmentDTO, ProviderResultDTO } from "@/types/api";
 
 // ---------------------------------------------------------------------------
@@ -34,7 +35,7 @@ function texts(value: unknown, limit = 30): string[] {
       typeof item === "string"
         ? item
         : item && typeof item === "object"
-          ? str((item as Record<string, unknown>).display_name) ?? str((item as Record<string, unknown>).name)
+          ? str((item as Record<string, unknown>).display_name) ?? str((item as Record<string, unknown>).label) ?? str((item as Record<string, unknown>).name)
           : null;
     const clean = named?.trim();
     if (clean && !out.includes(clean)) out.push(clean);
@@ -117,6 +118,25 @@ function judge(id: string | null, s: Record<string, unknown>): { verdict: Source
         bool(s.is_whitelisted) === true ? "clean" : score == null ? "no_data" : score >= 75 ? "malicious" : score >= 25 ? "suspicious" : "clean";
       return { verdict, indicator: parts.join(" · ") || null };
     }
+    case "crowdsec": {
+      const reputation = str(s.reputation)?.trim().toLowerCase() ?? null;
+      const services = crowdsecLabels(s.false_positives, 2);
+      const noise = levelLabel(s.background_noise);
+      const parts: string[] = [];
+      if (reputation) parts.push(`itibar: ${reputationLabel(reputation)}`);
+      if (services.length) parts.push(`bilinen servis: ${services.join(", ")}`);
+      // Shown next to the reputation, never part of the verdict.
+      if (noise) parts.push(`arka plan gürültüsü: ${noise}`);
+      const verdict: SourceVerdict = crowdsecVouches(s)
+        ? "clean"
+        : reputation === "malicious" || reputation === "suspicious"
+          ? reputation
+          : reputation === "known"
+            ? "context"
+            : "no_data";
+      return { verdict, indicator: parts.join(" · ") || null };
+    }
+    // Saved reports from before CrowdSec.
     case "greynoise": {
       const cls = str(s.classification)?.toLowerCase() ?? null;
       const riot = bool(s.riot) === true;
@@ -163,7 +183,7 @@ export function sourceRows(result: EnrichmentDTO): SourceRow[] {
   const breakdown = result.risk.breakdown ?? null;
   return result.providers.map((p: ProviderResultDTO) => {
     const id = providerId(p.name);
-    const info = providerStatusInfo(p);
+    const info = providerStatusInfo(p, result.completion);
     const s = p.data_summary && typeof p.data_summary === "object" ? p.data_summary : {};
     const points = id && breakdown && Number.isFinite(breakdown[id]) ? breakdown[id] : null;
     const responseMs = num(p.response_time_ms);
@@ -212,6 +232,8 @@ export interface TimelineEvent {
 }
 
 const TIMELINE_FIELDS: ReadonlyArray<{ id: string; field: string; label: string; kind: TimelineKind }> = [
+  { id: "crowdsec", field: "first_seen", label: "İlk görülme", kind: "first" },
+  { id: "crowdsec", field: "last_seen", label: "Son görülme", kind: "last" },
   { id: "greynoise", field: "first_seen", label: "İlk görülme", kind: "first" },
   { id: "greynoise", field: "last_seen", label: "Son görülme", kind: "last" },
   { id: "abuseipdb", field: "last_reported_at", label: "Son abuse raporu", kind: "report" },
@@ -264,13 +286,14 @@ interface FactSpec {
 
 function asnOf(raw: string): string {
   const digits = raw.replace(/^AS/i, "").trim();
+  if (/^0+$/.test(digits)) return ""; // AS0: no network
   return /^\d+$/.test(digits) ? `AS${digits}` : raw.trim();
 }
 
 const FACTS: readonly FactSpec[] = [
-  { key: "asn", label: "ASN", compare: true, normalise: asnOf, from: [["virustotal", "asn"], ["shodan", "asn"], ["greynoise", "asn"]] },
-  { key: "org", label: "Organizasyon", from: [["virustotal", "as_owner"], ["abuseipdb", "isp"], ["shodan", "org"], ["greynoise", "organization"]] },
-  { key: "country", label: "Ülke", compare: true, normalise: (c) => c.trim().toUpperCase(), from: [["virustotal", "country"], ["abuseipdb", "country_code"], ["shodan", "country_code"], ["otx", "country_code"], ["greynoise", "country_code"]] },
+  { key: "asn", label: "ASN", compare: true, normalise: asnOf, from: [["virustotal", "asn"], ["shodan", "asn"], ["crowdsec", "as_num"], ["greynoise", "asn"]] },
+  { key: "org", label: "Organizasyon", from: [["virustotal", "as_owner"], ["abuseipdb", "isp"], ["shodan", "org"], ["crowdsec", "as_name"], ["greynoise", "organization"]] },
+  { key: "country", label: "Ülke", compare: true, normalise: (c) => c.trim().toUpperCase(), from: [["virustotal", "country"], ["abuseipdb", "country_code"], ["shodan", "country_code"], ["otx", "country_code"], ["crowdsec", "country"], ["greynoise", "country_code"]] },
   { key: "city", label: "Şehir", from: [["shodan", "city"]] },
   { key: "usage_type", label: "Kullanım tipi", from: [["abuseipdb", "usage_type"]] },
   { key: "hostnames", label: "Hostname", list: true, from: [["abuseipdb", "hostnames"], ["shodan", "hostnames"]] },
@@ -297,6 +320,7 @@ export function infraFacts(result: EnrichmentDTO): InfraFact[] {
       if (!entry) continue;
       for (const raw of rawValues(entry.s[field])) {
         const value = spec.normalise ? spec.normalise(raw) : raw;
+        if (!value) continue;
         const same = values.find((v) => v.value.toLowerCase() === value.toLowerCase());
         if (same) {
           if (!same.sources.includes(entry.name)) same.sources.push(entry.name);
@@ -467,6 +491,20 @@ export function vtDetails(result: EnrichmentDTO): VtDetails | null {
 // ---------------------------------------------------------------------------
 
 export interface ThreatContext {
+  crowdsec: {
+    /** Turkish labels; null when CrowdSec did not report the field. */
+    reputation: string | null;
+    confidence: string | null;
+    noise: string | null;
+    noiseScore: number | null;
+    scores: string | null;
+    /** null: not known (not "no"). */
+    proxyOrVpn: boolean | null;
+    falsePositives: string[];
+    behaviors: string[];
+    classifications: string[];
+  } | null;
+  /** Saved reports from before CrowdSec. */
   greynoise: {
     classification: string | null;
     actor: string | null;
@@ -487,6 +525,7 @@ export interface ThreatContext {
 
 export function threatContext(result: EnrichmentDTO): ThreatContext {
   const byId = answered(result);
+  const cs = byId.get("crowdsec")?.s;
   const gn = byId.get("greynoise")?.s;
   const otx = byId.get("otx")?.s;
   const refs: Array<{ name: string; author: string | null }> = [];
@@ -498,6 +537,19 @@ export function threatContext(result: EnrichmentDTO): ThreatContext {
     }
   }
   return {
+    crowdsec: cs
+      ? {
+          reputation: reputationLabel(cs.reputation),
+          confidence: levelLabel(cs.confidence),
+          noise: levelLabel(cs.background_noise),
+          noiseScore: num(cs.background_noise_score),
+          scores: crowdsecScores(cs.scores_overall),
+          proxyOrVpn: bool(cs.proxy_or_vpn),
+          falsePositives: crowdsecLabels(cs.false_positives, 10),
+          behaviors: crowdsecLabels(cs.behaviors, 20),
+          classifications: crowdsecLabels(cs.classifications, 20),
+        }
+      : null,
     greynoise: gn
       ? {
           classification: str(gn.classification),
@@ -517,7 +569,8 @@ export function threatContext(result: EnrichmentDTO): ThreatContext {
 }
 
 const TAG_FIELDS: ReadonlyArray<[providerId: string, field: string]> = [
-  ["virustotal", "tags"], ["shodan", "tags"], ["otx", "tags"], ["greynoise", "tags"],
+  ["virustotal", "tags"], ["shodan", "tags"], ["otx", "tags"],
+  ["crowdsec", "behaviors"], ["crowdsec", "classifications"], ["greynoise", "tags"],
 ];
 
 export function mergedTags(result: EnrichmentDTO): Array<{ tag: string; sources: string[] }> {
@@ -549,12 +602,26 @@ export interface ContextBadge {
 export function contextBadges(result: EnrichmentDTO): ContextBadge[] {
   const byId = answered(result);
   const abuse = byId.get("abuseipdb")?.s;
+  const cs = byId.get("crowdsec")?.s;
   const gn = byId.get("greynoise")?.s;
   const tags = mergedTags(result).map((t) => t.tag);
   const out: ContextBadge[] = [];
   const isTor =
-    bool(abuse?.is_tor) === true || bool(gn?.tor) === true || tags.some((t) => t === "tor" || t.startsWith("tor "));
+    bool(abuse?.is_tor) === true ||
+    hasCrowdsecName(cs?.classifications, "proxy:tor") ||
+    bool(gn?.tor) === true || tags.some((t) => t === "tor" || t.startsWith("tor "));
   if (isTor) out.push({ label: "Tor çıkış düğümü", tone: "warn" });
+  if (cs) {
+    const reputation = str(cs.reputation)?.trim().toLowerCase();
+    if (crowdsecVouches(cs)) out.push({ label: "CrowdSec: bilinen zararsız servis", tone: "info" });
+    else if (reputation === "malicious") out.push({ label: "CrowdSec: Zararlı", tone: "danger" });
+    else if (reputation === "suspicious") out.push({ label: "CrowdSec: Şüpheli", tone: "warn" });
+    // Noise is context, not a finding: always the neutral tone.
+    const noise = str(cs.background_noise)?.trim().toLowerCase();
+    if (noise === "high" || noise === "medium") out.push({ label: `Arka plan gürültüsü: ${levelLabel(noise)}`, tone: "info" });
+    if (hasCrowdsecName(cs.classifications, "proxy:vpn")) out.push({ label: "VPN", tone: "warn" });
+    else if (bool(cs.proxy_or_vpn) === true && !isTor) out.push({ label: "Proxy veya VPN", tone: "warn" });
+  }
   if (str(gn?.classification)?.toLowerCase() === "malicious") out.push({ label: "GreyNoise: malicious", tone: "danger" });
   if (bool(gn?.noise) === true) out.push({ label: "Internet scanner", tone: "warn" });
   if (bool(gn?.riot) === true) out.push({ label: "Bilinen iyi servis (RIOT)", tone: "info" });

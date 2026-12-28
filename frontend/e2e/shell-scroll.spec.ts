@@ -12,7 +12,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 
 const USER = { username: "ayse", role: "user", email: "ayse@example.com", email_verified: true };
-const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"];
+const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"];
 const KEYS = {
   encryption_configured: true,
   keys: IDS.map((provider, i) => ({

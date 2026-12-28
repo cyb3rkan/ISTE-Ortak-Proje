@@ -46,7 +46,7 @@ describe("keyCoverage", () => {
   });
 
   it("has nothing to suggest when every provider is covered", () => {
-    const coverage = keyCoverage(["virustotal", "abuseipdb", "otx", "shodan", "greynoise", "zerobounce"]);
+    const coverage = keyCoverage(["virustotal", "abuseipdb", "otx", "shodan", "crowdsec", "zerobounce"]);
     expect(coverage).toMatchObject({ verified: 6, maxScore: 100, next: null });
   });
 });

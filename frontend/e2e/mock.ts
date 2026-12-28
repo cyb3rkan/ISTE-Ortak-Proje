@@ -64,10 +64,10 @@ const ENRICHMENT = {
   report_id: null,
 };
 
-const PROVIDER_IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"] as const;
+const PROVIDER_IDS = ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"] as const;
 const PROVIDER_NAMES: Record<string, string> = {
   virustotal: "VirusTotal", abuseipdb: "AbuseIPDB", shodan: "Shodan",
-  otx: "AlienVault OTX", greynoise: "GreyNoise", zerobounce: "ZeroBounce",
+  otx: "AlienVault OTX", crowdsec: "CrowdSec", zerobounce: "ZeroBounce",
 };
 
 /** GET /me/provider-keys — strict own-key mode needs a verified key to analyse. */

@@ -4,6 +4,7 @@
  * for it. Values are untrusted provider data, rendered as text only.
  */
 import { Panel } from "@/components/analyze/Panel";
+import { NOISE_IS_NOT_A_VERDICT } from "@/lib/crowdsec";
 import { toDisplayString } from "@/lib/safeRender";
 import {
   abuseDetails,
@@ -248,10 +249,21 @@ export function InfrastructureCard({ result }: { result: EnrichmentDTO }) {
 const yesNo = (v: boolean | null): string | null => (v == null ? null : v ? "evet" : "hayır");
 
 export function ThreatContextCard({ result }: { result: EnrichmentDTO }) {
-  const { greynoise: gn, otx } = threatContext(result);
+  const { crowdsec: cs, greynoise: gn, otx } = threatContext(result);
   const tags = mergedTags(result);
   const otxHasData = otx && (otx.pulses != null || otx.malwareFamilies.length || otx.industries.length || otx.pulseRefs.length);
-  if (!gn && !otxHasData && !tags.length) return null;
+  if (!cs && !gn && !otxHasData && !tags.length) return null;
+
+  const csRows: Array<[string, string | null]> = cs
+    ? [
+        ["İtibar", cs.reputation],
+        ["Güven", cs.confidence],
+        ["Bilinen zararsız servis", cs.falsePositives.join(", ") || null],
+        ["Skorlar (0–5)", cs.scores],
+        ["Proxy veya VPN", yesNo(cs.proxyOrVpn) ?? "bilinmiyor"],
+        ["Sınıflandırma", cs.classifications.join(", ") || null],
+      ]
+    : [];
 
   const gnRows: Array<[string, string | null]> = gn
     ? [
@@ -268,6 +280,48 @@ export function ThreatContextCard({ result }: { result: EnrichmentDTO }) {
   return (
     <Panel title="Tehdit bağlamı" icon="report" note="kim, ne amaçla, hangi kampanyalarda?">
       <div className="grid gap-5 lg:grid-cols-2">
+        {cs ? (
+          <div className="min-w-0" data-testid="crowdsec-context">
+            <SubHeading>CrowdSec</SubHeading>
+            <dl className="grid grid-cols-[minmax(120px,auto)_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-[13px]">
+              {csRows
+                .filter(([, v]) => v != null)
+                .map(([label, value]) => (
+                  <div key={label} className="contents">
+                    <dt className="text-slate-400">{label}</dt>
+                    <dd className="min-w-0 break-words text-slate-100">{toDisplayString(value)}</dd>
+                  </div>
+                ))}
+            </dl>
+            {cs.behaviors.length ? (
+              <>
+                <p className="mt-2.5 text-[13px] text-slate-400">Görülen davranışlar</p>
+                <ul lang="en" className="mt-1.5 flex flex-wrap gap-1.5">
+                  {cs.behaviors.map((b) => (
+                    <li key={b}>
+                      <Chip>{b}</Chip>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+            {/* Apart from the reputation: noise says how loud the IP is, not that it is malicious. */}
+            <p
+              data-testid="crowdsec-noise"
+              className="mt-3 rounded-lg border border-indigo-300/15 bg-white/[0.02] px-3 py-2 text-[12.5px] text-slate-300"
+            >
+              Arka plan gürültüsü:{" "}
+              <b className="font-semibold text-slate-100">
+                {toDisplayString(cs.noise ?? "bilinmiyor")}
+                {cs.noiseScore != null ? ` (${cs.noiseScore}/10)` : ""}
+              </b>
+              <span className="mt-0.5 block text-[11.5px] text-slate-500">
+                İnternet genelindeki, hedef seçmeyen etkinliğin yoğunluğu; {NOISE_IS_NOT_A_VERDICT}.
+              </span>
+            </p>
+          </div>
+        ) : null}
+
         {gn ? (
           <div className="min-w-0">
             <SubHeading>GreyNoise</SubHeading>

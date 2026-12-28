@@ -29,7 +29,7 @@ describe("externalLinks", () => {
       { name: "AbuseIPDB", href: "https://www.abuseipdb.com/check/185.220.101.47" },
       { name: "Shodan", href: "https://www.shodan.io/host/185.220.101.47" },
       { name: "AlienVault OTX", href: "https://otx.alienvault.com/indicator/ip/185.220.101.47" },
-      { name: "GreyNoise", href: "https://viz.greynoise.io/ip/185.220.101.47" },
+      { name: "CrowdSec", href: "https://app.crowdsec.net/cti/185.220.101.47" },
     ]);
   });
 

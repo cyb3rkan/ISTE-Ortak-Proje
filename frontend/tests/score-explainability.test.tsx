@@ -15,7 +15,7 @@ const TOR_RISK: RiskDTO = {
   level: "MEDIUM",
   reasons: ["AbuseIPDB: 100% abuse confidence, 409 reports."],
   detection_confidence: 0.65,
-  breakdown: { virustotal: 4, abuseipdb: 25, shodan: 0, otx: 15, greynoise: 0, zerobounce: 0 },
+  breakdown: { virustotal: 4, abuseipdb: 25, shodan: 0, otx: 15, crowdsec: 0, zerobounce: 0 },
   evidence_status: "partial",
   provider_coverage: { queried: 5, responded: 4, failed: 1, not_found: 0 },
   unavailable_providers: ["Shodan"],

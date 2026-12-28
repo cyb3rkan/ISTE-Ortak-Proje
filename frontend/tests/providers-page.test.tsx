@@ -24,10 +24,10 @@ import { ApiKeysPage } from "@/pages/ApiKeysPage";
 import { ProvidersPage } from "@/pages/ProvidersPage";
 import type { ProviderStatusDTO } from "@/types/api";
 
-const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"] as const;
+const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"] as const;
 const NAMES: Record<string, string> = {
   virustotal: "VirusTotal", abuseipdb: "AbuseIPDB", shodan: "Shodan",
-  otx: "AlienVault OTX", greynoise: "GreyNoise", zerobounce: "ZeroBounce",
+  otx: "AlienVault OTX", crowdsec: "CrowdSec", zerobounce: "ZeroBounce",
 };
 const SERVER: ProviderStatusDTO[] = IDS.map((id) => ({
   name: NAMES[id], enabled: true, configured: true, status: "ready", last_error: null,
@@ -44,7 +44,7 @@ const KEYS: ProviderKey[] = [
   key("abuseipdb", "verified", "9f3c"),
   key("shodan", "saved_unverified", "77de"),
   key("otx", "not_configured"),
-  key("greynoise", "not_configured"),
+  key("crowdsec", "not_configured"),
   key("zerobounce", "not_configured"),
 ];
 
@@ -65,18 +65,18 @@ afterEach(() => vi.unstubAllGlobals());
 describe("score coefficients", () => {
   it("mirror the backend scoring envelope and add up to 100", () => {
     expect(PROVIDER_WEIGHTS).toEqual({
-      virustotal: 35, abuseipdb: 25, otx: 15, shodan: 10, greynoise: 10, zerobounce: 5,
+      virustotal: 35, abuseipdb: 25, otx: 15, shodan: 10, crowdsec: 10, zerobounce: 5,
     });
   });
 
   it("draw a donut whose values are also written in the legend", () => {
     wrap(<WeightDonut />);
     expect(screen.getByRole("img", { name: /^Skor katsayıları:/ })).toHaveAccessibleName(
-      "Skor katsayıları: VirusTotal 35, AbuseIPDB 25, AlienVault OTX 15, Shodan 10, GreyNoise 10, ZeroBounce 5",
+      "Skor katsayıları: VirusTotal 35, AbuseIPDB 25, AlienVault OTX 15, Shodan 10, CrowdSec 10, ZeroBounce 5",
     );
     const rows = within(screen.getByTestId("weight-legend")).getAllByRole("listitem");
     expect(rows.map((r) => r.textContent)).toEqual([
-      "VirusTotal35%35", "AbuseIPDB25%25", "AlienVault OTX15%15", "Shodan10%10", "GreyNoise10%10", "ZeroBounce5%5",
+      "VirusTotal35%35", "AbuseIPDB25%25", "AlienVault OTX15%15", "Shodan10%10", "CrowdSec10%10", "ZeroBounce5%5",
     ]);
   });
 });
@@ -110,8 +110,8 @@ describe("provider cards with the user's keys", () => {
     const chip = (name: string) => within(screen.getByRole("region", { name })).getByTestId("provider-status-chip");
     expect(chip("VirusTotal")).toHaveTextContent("Aktif");
     expect(chip("Shodan")).toHaveTextContent("Doğrula");
-    expect(chip("GreyNoise")).toHaveTextContent("Devre dışı · key ekle");
-    for (const id of ["virustotal", "shodan", "greynoise"]) {
+    expect(chip("CrowdSec")).toHaveTextContent("Devre dışı · key ekle");
+    for (const id of ["virustotal", "shodan", "crowdsec"]) {
       expect(chip(NAMES[id])).toHaveAttribute("href", `/settings/api-keys#provider-${id}`);
     }
   });

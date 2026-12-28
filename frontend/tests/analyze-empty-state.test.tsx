@@ -24,7 +24,7 @@ import { AnalyzePage } from "@/pages/AnalyzePage";
 const TOR = JSON.parse(
   readFileSync(resolve(process.cwd(), "e2e/fixtures/scoring-dtos.json"), "utf-8"),
 ).tor;
-const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"];
+const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"];
 const fetchMock = vi.fn();
 
 function json(body: unknown): Response {

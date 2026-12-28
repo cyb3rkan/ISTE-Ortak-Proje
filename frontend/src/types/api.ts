@@ -145,7 +145,7 @@ export interface RiskDTO {
   requires_human_review?: boolean | null;
   /**
    * Why `requires_human_review` is set: "conflict" (a trusted source such as
-   * GreyNoise RIOT contradicts VirusTotal) or "scanner" (known internet scanner).
+   * CrowdSec contradicts VirusTotal) or "scanner" (known internet scanner).
    * Sent in every view, including everyday where `reasons` is empty. Null/absent
    * on older results; read it through `humanReviewCause()`.
    */
@@ -209,10 +209,11 @@ export interface AIAnalysisDTO {
 
 export type AIAnalysisSource = "ai" | "deterministic";
 
-/** Why a provider answer is missing (`daily_quota` is the backend's inference). */
+/** Why a provider answer is missing (both quotas are the backend's inference; `monthly_quota` is always "failed"). */
 export type CompletionReason =
   | "minute_limit"
   | "daily_quota"
+  | "monthly_quota"
   | "temporary_error"
   | "attempts_exhausted"
   | "key_rejected"

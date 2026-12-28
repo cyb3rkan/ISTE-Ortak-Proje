@@ -71,13 +71,13 @@ describe("rowCompletion", () => {
     expect(failed).toMatchObject({ shortLabel: "VT eksik" });
   });
 
-  it("treats a missing extra source (Shodan, GreyNoise) as a minor note only", () => {
+  it("treats a missing extra source (Shodan, CrowdSec) as a minor note only", () => {
     const view = rowCompletion(
       row("1.1.1.1", {
-        completion: completion([missing("Shodan"), missing("GreyNoise", { state: "failed", reason: "provider_error" })]),
+        completion: completion([missing("Shodan"), missing("CrowdSec", { state: "failed", reason: "provider_error" })]),
       }),
     );
-    expect(view).toMatchObject({ kind: "minor", notes: ["Shodan bekleniyor", "GreyNoise tamamlanamadı"] });
+    expect(view).toMatchObject({ kind: "minor", notes: ["Shodan bekleniyor", "CrowdSec tamamlanamadı"] });
   });
 
   it("words a daily quota as an inference", () => {
@@ -219,7 +219,7 @@ describe("mergeCompletion", () => {
       errors: [],
       summary: {},
     });
-    expect(listProgress(merged.results)).toEqual({ total: 3, done: 2, pending: 0, failed: 1, dailyQuota: 0, vtPending: false, notRetryable: 0 });
+    expect(listProgress(merged.results)).toEqual({ total: 3, done: 2, pending: 0, failed: 1, monthlyQuota: 0, doneWithoutQuota: 0, dailyQuota: 0, vtPending: false, notRetryable: 0 });
     expect(listProgress(base.results)).toMatchObject({ total: 3, done: 1, pending: 2, failed: 0, vtPending: true });
   });
 });

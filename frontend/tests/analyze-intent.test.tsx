@@ -30,7 +30,7 @@ const FIXTURES = JSON.parse(
   readFileSync(resolve(process.cwd(), "e2e/fixtures/scoring-dtos.json"), "utf-8"),
 ) as Record<string, unknown>;
 
-const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"];
+const IDS = ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"];
 function keyList(verified: boolean) {
   return {
     encryption_configured: true,

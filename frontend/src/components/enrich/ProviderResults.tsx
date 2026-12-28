@@ -16,7 +16,8 @@ import {
 import type { ProviderOutcome } from "@/components/report/reportLanguage";
 import { formatDuration } from "@/lib/format";
 import { summaryEntries, toDisplayString } from "@/lib/safeRender";
-import type { ProviderResultDTO } from "@/types/api";
+import { crowdsecFieldNote, crowdsecFieldText } from "@/lib/crowdsec";
+import type { CompletionDTO, ProviderResultDTO } from "@/types/api";
 
 // Provider erişilebilirliği tehdit değerlendirmesi değildir: hatalar risk
 // paletinin "kritik" rengiyle değil, nötr/uyarı tonuyla gösterilir.
@@ -27,21 +28,24 @@ interface ProviderResultsProps {
   audience?: ReportAudience;
   /** `RiskDTO.breakdown` — sağlayıcının skora sayısal katkısı (analist). */
   breakdown?: Record<string, number> | null;
+  /** `EnrichmentDTO.completion` — why an answer is missing (monthly quota). */
+  completion?: CompletionDTO | null;
 }
 
 const OUTCOME_ORDER: ReadonlyArray<{ outcome: ProviderOutcome; label: string; icon: string }> = [
   { outcome: "responded", label: "yanıt verdi", icon: "✓" },
   { outcome: "no_record", label: "kayıt bulamadı", icon: "○" },
   { outcome: "failed", label: "erişilemedi", icon: "!" },
+  { outcome: "quota", label: "aylık kotası dolmuş olabilir", icon: "–" },
   { outcome: "unsupported", label: "desteklenmiyor", icon: "–" },
   { outcome: "unknown", label: "durumu bilinmiyor", icon: "?" },
 ];
 
 /** Sağlayıcıların kısa durum özeti — her durum ikon ve metinle. */
-function CoverageStrip({ providers }: { providers: ProviderResultDTO[] }) {
+function CoverageStrip({ providers, completion }: { providers: ProviderResultDTO[]; completion?: CompletionDTO | null }) {
   const counts = new Map<ProviderOutcome, number>();
   for (const p of providers) {
-    const { outcome } = providerStatusInfo(p);
+    const { outcome } = providerStatusInfo(p, completion);
     counts.set(outcome, (counts.get(outcome) ?? 0) + 1);
   }
   const failed = counts.get("failed") ?? 0;
@@ -84,6 +88,14 @@ function AnalystOutcomeNote({ outcome }: { outcome: ProviderOutcome }) {
       </p>
     );
   }
+  if (outcome === "quota") {
+    return (
+      <p className="mt-1 text-xs text-slate-400">
+        Bu IOC için yanıt alınamadı; sonucu bilinmiyor. Risk skorunu etkilemez, diğer provider'ların
+        sonuçları geçerlidir.
+      </p>
+    );
+  }
   if (outcome === "no_record") {
     return (
       <p className="mt-1 text-xs text-slate-400">
@@ -102,6 +114,7 @@ function AnalystOutcomeNote({ outcome }: { outcome: ProviderOutcome }) {
 
 function AnalystDetails({ provider }: { provider: ProviderResultDTO }) {
   const entries = summaryEntries(provider.data_summary);
+  const crowdsec = providerId(provider.name) === "crowdsec";
   return (
     <div className="space-y-3">
       <ProviderMetricChart
@@ -111,8 +124,12 @@ function AnalystDetails({ provider }: { provider: ProviderResultDTO }) {
 
       {entries.length > 0 ? (
         <dl className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2">
-          {entries.map(({ key, value, unknown }) => {
-            const when = TIME_FIELDS.has(key) ? formatTimestamp(provider.data_summary[key]) : null;
+          {entries.map(({ key, value: rawText, unknown }) => {
+            const raw = provider.data_summary[key];
+            const when = TIME_FIELDS.has(key) ? formatTimestamp(raw) : null;
+            const readable = crowdsec ? crowdsecFieldText(key, raw) : null;
+            const value = readable != null ? toDisplayString(readable) : rawText;
+            const label = (crowdsec ? crowdsecFieldNote(key, raw) : null) ?? FIELD_LABELS[key];
             return (
               <div key={key} className="min-w-0 text-xs">
                 <div className="flex justify-between gap-2">
@@ -132,10 +149,10 @@ function AnalystDetails({ provider }: { provider: ProviderResultDTO }) {
                     </dd>
                   )}
                 </div>
-                {FIELD_LABELS[key] || when ? (
+                {label || when ? (
                   <p className="text-[11px] text-slate-500">
-                    {FIELD_LABELS[key] ?? ""}
-                    {when ? `${FIELD_LABELS[key] ? " · " : ""}${when}` : ""}
+                    {label ? toDisplayString(label) : ""}
+                    {when ? `${label ? " · " : ""}${when}` : ""}
                   </p>
                 ) : null}
               </div>
@@ -222,14 +239,16 @@ function ProviderCard({
   provider,
   audience,
   contribution,
+  completion,
 }: {
   provider: ProviderResultDTO;
   audience: ReportAudience;
   contribution: number | null;
+  completion?: CompletionDTO | null;
 }) {
   const [open, setOpen] = useState(false);
   const detailsId = useId();
-  const info = providerStatusInfo(provider);
+  const info = providerStatusInfo(provider, completion);
   const analyst = audience === "analyst";
   const brief = analyst
     ? analystProviderBrief(provider)
@@ -304,6 +323,7 @@ export function ProviderResults({
   providers,
   audience = "analyst",
   breakdown = null,
+  completion = null,
 }: ProviderResultsProps) {
   const analyst = audience === "analyst";
   return (
@@ -316,7 +336,7 @@ export function ProviderResults({
         </p>
       ) : (
         <>
-          <CoverageStrip providers={providers} />
+          <CoverageStrip providers={providers} completion={completion} />
           <ul className="grid grid-cols-1 gap-2 lg:grid-cols-2">
             {providers.map((p, i) => {
               const id = providerId(p.name);
@@ -326,6 +346,7 @@ export function ProviderResults({
                   key={`${p.name}-${i}`}
                   provider={p}
                   audience={audience}
+                  completion={completion}
                   contribution={typeof points === "number" && Number.isFinite(points) ? points : null}
                 />
               );

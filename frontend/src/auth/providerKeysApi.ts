@@ -13,7 +13,7 @@ export type ProviderKeyId =
   | "abuseipdb"
   | "shodan"
   | "otx"
-  | "greynoise"
+  | "crowdsec"
   | "zerobounce";
 
 export type ProviderKeyStatus =
@@ -42,7 +42,7 @@ export interface ProviderKeyList {
 }
 
 const PROVIDERS: ReadonlySet<string> = new Set([
-  "virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce",
+  "virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce",
 ]);
 const STATUSES: ReadonlySet<string> = new Set([
   "not_configured", "saved_unverified", "verified", "invalid", "permission_denied",

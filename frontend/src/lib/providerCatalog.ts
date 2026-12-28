@@ -10,7 +10,7 @@
 
 import type { IocGroup } from "@/lib/iocKind";
 
-export type ProviderId = "virustotal" | "abuseipdb" | "shodan" | "otx" | "greynoise" | "zerobounce";
+export type ProviderId = "virustotal" | "abuseipdb" | "shodan" | "otx" | "crowdsec" | "zerobounce";
 
 export interface ProviderInfo {
   id: ProviderId;
@@ -58,12 +58,12 @@ export const PROVIDERS: readonly ProviderInfo[] = Object.freeze([
     docsUrl: "https://otx.alienvault.com/api",
   },
   {
-    id: "greynoise",
-    checks: ["Zararlı sınıflandırma", "İnternet tarayıcı gürültüsü", "Bilinen iyi altyapı (RIOT)"],
+    id: "crowdsec",
+    checks: ["Zararlı / şüpheli itibar", "Bilinen zararsız servis (false positive)"],
     supports: ["ip"],
-    name: "GreyNoise",
+    name: "CrowdSec",
     iocTypes: "IPv4, IPv6",
-    docsUrl: "https://docs.greynoise.io/",
+    docsUrl: "https://docs.crowdsec.net/u/cti_api/intro/",
   },
   {
     id: "zerobounce",

@@ -63,6 +63,11 @@ export function ProviderGuidePage() {
       {guide ? (
         <section aria-labelledby="guide-steps-title" className="space-y-3">
           <h2 id="guide-steps-title" className="text-sm font-semibold text-slate-200">Adım adım</h2>
+          {guide.quotaWarning ? (
+            <p data-testid="guide-quota" className="rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100">
+              {guide.quotaWarning}
+            </p>
+          ) : null}
           <ol aria-label="Adımlar" className="space-y-3" data-testid="provider-guide-steps">
             {guide.steps.map((step, index) => (
               <li key={step.title} className="rounded-lg border border-surface-border bg-surface-raised p-4">

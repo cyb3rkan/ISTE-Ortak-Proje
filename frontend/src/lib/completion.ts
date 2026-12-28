@@ -8,7 +8,7 @@
  *
  * VirusTotal is the primary source: without it a low score is not a settled
  * "low risk" (the backend says "no known threat" only with a VirusTotal
- * verdict). A missing extra source (Shodan, GreyNoise…) is only a note.
+ * verdict). A missing extra source (Shodan, CrowdSec…) is only a note.
  */
 import { detectIocKind } from "@/lib/iocKind";
 import type {
@@ -32,22 +32,32 @@ export function primaryMissing(completion: CompletionDTO | null | undefined): "p
   return entry.state === "pending" ? "pending" : "failed";
 }
 
-/** "VirusTotal bekleniyor" / "VirusTotal tamamlanamadı". */
-export function missingLabel(p: Pick<ProviderCompletionDTO, "name" | "state">): string {
+/** The provider's monthly quota may be used up: no error, and nothing to retry this month. */
+export function isMonthlyQuota(p: { reason?: string }): boolean {
+  return p.reason === "monthly_quota";
+}
+
+type MissingProvider = Pick<ProviderCompletionDTO, "name" | "state"> & { reason?: string };
+
+/** "VirusTotal bekleniyor" / "VirusTotal tamamlanamadı" / "CrowdSec aylık kotası dolmuş olabilir". */
+export function missingLabel(p: MissingProvider): string {
+  if (isMonthlyQuota(p)) return `${p.name} aylık kotası dolmuş olabilir`;
   return `${p.name} ${p.state === "pending" ? "bekleniyor" : "tamamlanamadı"}`;
 }
 
 const SHORT_NAMES: Record<string, string> = { virustotal: "VT" };
 
 /** For narrow screens: "VT bekliyor" / "VT eksik". */
-export function shortMissingLabel(p: Pick<ProviderCompletionDTO, "name" | "state">): string {
+export function shortMissingLabel(p: MissingProvider): string {
   const name = SHORT_NAMES[p.name.trim().toLowerCase()] ?? p.name;
+  if (isMonthlyQuota(p)) return `${name} aylık kota`;
   return `${name} ${p.state === "pending" ? "bekliyor" : "eksik"}`;
 }
 
 const REASONS: Record<string, string> = {
   minute_limit: "dakikalık istek sınırı doldu, sırayla tamamlanacak",
   daily_quota: "günlük kota dolmuş olabilir",
+  monthly_quota: "aylık kota dolmuş olabilir",
   temporary_error: "geçici bir hata oluştu, yeniden denenecek",
   attempts_exhausted: "deneme sınırı doldu",
   key_rejected: "API key reddedildi",
@@ -70,7 +80,7 @@ export function providerReason(p: ProviderCompletionDTO): string {
 }
 
 function providerDetail(p: ProviderCompletionDTO): string {
-  return `${missingLabel(p)}: ${providerReason(p)}`;
+  return isMonthlyQuota(p) ? missingLabel(p) : `${missingLabel(p)}: ${providerReason(p)}`;
 }
 
 export type RowCompletionView =
@@ -88,6 +98,8 @@ export type RowCompletionView =
       /** Longer text for a tooltip / screen readers. */
       detail: string;
       dailyQuota: boolean;
+      /** Nothing is missing but answers behind a monthly quota. */
+      monthlyQuotaOnly: boolean;
       retryable: boolean;
     };
 
@@ -107,6 +119,7 @@ export function rowCompletion(result: Pick<EnrichmentDTO, "completion">): RowCom
     notes: providers.map(missingLabel),
     detail: `${providers.map(providerDetail).join(" · ")}.${notRetryable}`,
     dailyQuota,
+    monthlyQuotaOnly: providers.every(isMonthlyQuota),
     retryable: c.retryable !== false,
   };
 }
@@ -118,10 +131,14 @@ export function isCompletable(result: Pick<EnrichmentDTO, "completion">): boolea
 
 export interface ListProgress {
   total: number;
-  /** Rows with nothing missing. */
+  /** Rows with nothing missing, or only an extra source behind its monthly quota. */
   done: number;
   pending: number;
   failed: number;
+  /** Rows (in any state) without an answer because of a monthly quota. */
+  monthlyQuota: number;
+  /** The part of `monthlyQuota` counted in `done`. */
+  doneWithoutQuota: number;
   dailyQuota: number;
   /** Some pending row waits for VirusTotal (its pace sets the remaining time). */
   vtPending: boolean;
@@ -130,10 +147,15 @@ export interface ListProgress {
 }
 
 export function listProgress(results: readonly EnrichmentDTO[]): ListProgress {
-  const p: ListProgress = { total: results.length, done: 0, pending: 0, failed: 0, dailyQuota: 0, vtPending: false, notRetryable: 0 };
+  const p: ListProgress = { total: results.length, done: 0, pending: 0, failed: 0, monthlyQuota: 0, doneWithoutQuota: 0, dailyQuota: 0, vtPending: false, notRetryable: 0 };
   for (const r of results) {
     const c = r.completion;
+    if (c?.providers?.some(isMonthlyQuota)) p.monthlyQuota += 1;
     if (!c || (c.providers ?? []).length === 0) p.done += 1;
+    else if (c.providers.every((x) => isMonthlyQuota(x) && !isPrimaryProvider(x.name))) {
+      p.done += 1;
+      p.doneWithoutQuota += 1;
+    }
     else if (c.state === "pending") {
       p.pending += 1;
       if (c.retryable === false) p.notRetryable += 1;

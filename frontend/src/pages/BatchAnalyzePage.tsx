@@ -71,6 +71,7 @@ export function BatchAnalyzePage() {
   const [retryError, setRetryError] = useState<string | null>(null);
 
   // Cache page tab log: every batch is one run; its retries join it.
+  const quotaRows = view ? listProgress(view.results).monthlyQuota : 0;
   const batchRun = useRef<BatchRun | null>(null);
   const recorded = useRef<unknown>(null);
   useEffect(() => {
@@ -175,6 +176,15 @@ export function BatchAnalyzePage() {
               onStop={completion.stop}
               onResume={completion.resume}
             />
+          ) : null}
+          {quotaRows > 0 ? (
+            <p
+              data-testid="batch-monthly-quota"
+              className="rounded-xl border border-slate-400/25 bg-white/[0.03] px-3 py-2 text-xs leading-relaxed text-slate-300"
+            >
+              <b className="font-semibold text-slate-100">CrowdSec aylık kotası dolmuş olabilir.</b> {quotaRows} satırda
+              CrowdSec yanıtı yok; diğer kaynakların sonuçları geçerlidir.
+            </p>
           ) : null}
           {view.results.length > 0 ? (
             <p className="text-xs text-slate-500">

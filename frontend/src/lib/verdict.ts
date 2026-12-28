@@ -47,7 +47,7 @@ export type HumanReviewCause = "conflict" | "scanner" | "other";
  * Why a person must look, so the plain-language copy states the real cause.
  * Read only from the backend's `risk.review_cause` (sent in every view; the
  * everyday view has no `reasons`, so reason text is never parsed):
- * - "conflict": a trusted source (GreyNoise RIOT, AbuseIPDB whitelist) contradicts
+ * - "conflict": a trusted source (CrowdSec, AbuseIPDB whitelist) contradicts
  *   VirusTotal. The backend sends this when both causes apply.
  * - "scanner": a known internet scanner (Censys, Shadowserver, Modat…).
  * - "other": the cause is not known (only the AI asked, or an older result

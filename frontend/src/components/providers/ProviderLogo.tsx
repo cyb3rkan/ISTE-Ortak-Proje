@@ -5,7 +5,7 @@
  * src/assets/providers/README.md for sources and the trademark note.
  */
 import abuseipdb from "@/assets/providers/abuseipdb.png";
-import greynoise from "@/assets/providers/greynoise.png";
+import crowdsec from "@/assets/providers/crowdsec.png";
 import otx from "@/assets/providers/otx.png";
 import shodan from "@/assets/providers/shodan.png";
 import virustotal from "@/assets/providers/virustotal.svg";
@@ -25,7 +25,7 @@ const LOGOS: Readonly<Record<ProviderId, LogoStyle>> = {
   abuseipdb: { src: abuseipdb, tile: "#ffffff", glow: "239 68 68" },
   shodan: { src: shodan, tile: "#000000", glow: "190 60 70" },
   otx: { src: otx, tile: "#0b0b14", glow: "132 204 22" },
-  greynoise: { src: greynoise, tile: "#111111", glow: "200 200 200" },
+  crowdsec: { src: crowdsec, tile: "#ffffff", glow: "78 74 153" },
   zerobounce: { src: zerobounce, tile: "#ffffff", glow: "250 204 21" },
 };
 

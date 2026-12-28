@@ -21,7 +21,7 @@ import { ApiKeysPage } from "@/pages/ApiKeysPage";
 
 const NAMES: Record<string, string> = {
   virustotal: "VirusTotal", abuseipdb: "AbuseIPDB", shodan: "Shodan",
-  otx: "AlienVault OTX", greynoise: "GreyNoise", zerobounce: "ZeroBounce",
+  otx: "AlienVault OTX", crowdsec: "CrowdSec", zerobounce: "ZeroBounce",
 };
 function key(provider: string, status: ProviderKey["status"], last4: string | null = null): ProviderKey {
   return {
@@ -34,7 +34,7 @@ const KEYS = [
   key("abuseipdb", "verified", "9f3c"),
   key("shodan", "rate_limited", "77de"),
   key("otx", "saved_unverified", "c0de"),
-  key("greynoise", "not_configured"),
+  key("crowdsec", "not_configured"),
   key("zerobounce", "not_configured"),
 ];
 
@@ -90,18 +90,18 @@ describe("grouped provider list", () => {
 
   it("opens with the first addable provider when nothing needs attention", async () => {
     renderPage(KEYS.map((k) => (["shodan", "otx"].includes(k.provider) ? key(k.provider, "verified", "1111") : k)));
-    expect(await screen.findByTestId("provider-key-greynoise")).toBeInTheDocument();
+    expect(await screen.findByTestId("provider-key-crowdsec")).toBeInTheDocument();
   });
 
   it("shows the chosen provider and forgets an unsaved key when switching", async () => {
     renderPage();
     await screen.findByTestId("provider-key-shodan");
-    await userEvent.click(navButton("GreyNoise"));
-    const gn = screen.getByTestId("provider-key-greynoise");
+    await userEvent.click(navButton("CrowdSec"));
+    const gn = screen.getByTestId("provider-key-crowdsec");
     await userEvent.type(within(gn).getByLabelText("API key"), "gn-0123456789abcdef");
     await userEvent.click(navButton("ZeroBounce"));
-    await userEvent.click(navButton("GreyNoise"));
-    expect(within(screen.getByTestId("provider-key-greynoise")).getByLabelText("API key")).toHaveValue("");
+    await userEvent.click(navButton("CrowdSec"));
+    expect(within(screen.getByTestId("provider-key-crowdsec")).getByLabelText("API key")).toHaveValue("");
   });
 });
 
@@ -109,25 +109,25 @@ describe("provider detail", () => {
   it("shows the logo, coefficient, what it checks and the security notes", async () => {
     renderPage();
     await screen.findByTestId("provider-key-shodan");
-    await userEvent.click(navButton("GreyNoise"));
-    const gn = screen.getByTestId("provider-key-greynoise");
+    await userEvent.click(navButton("CrowdSec"));
+    const gn = screen.getByTestId("provider-key-crowdsec");
     expect(gn.querySelector("img")).not.toBeNull();
     expect(gn).toHaveTextContent("+10 puan");
-    expect(within(gn).getByText("Bilinen iyi altyapı (RIOT)")).toBeInTheDocument();
+    expect(within(gn).getByText("Bilinen zararsız servis (false positive)")).toBeInTheDocument();
     expect(within(gn).getByTestId("api-keys-security")).toHaveTextContent("yalnızca son 4");
   });
 
   it("checks the key format while typing, without claiming it is valid", async () => {
     renderPage();
     await screen.findByTestId("provider-key-shodan");
-    await userEvent.click(navButton("GreyNoise"));
-    const gn = screen.getByTestId("provider-key-greynoise");
+    await userEvent.click(navButton("CrowdSec"));
+    const gn = screen.getByTestId("provider-key-crowdsec");
     const input = within(gn).getByLabelText("API key");
     await userEvent.type(input, "short");
     expect(within(gn).getByTestId("key-format")).toHaveTextContent("en az 8 karakter");
     await userEvent.type(input, "-key-0123456789");
     expect(within(gn).getByTestId("key-format")).toHaveTextContent("Biçim uygun");
-    expect(within(gn).getByTestId("key-format")).toHaveTextContent("GreyNoise söyleyecek");
+    expect(within(gn).getByTestId("key-format")).toHaveTextContent("CrowdSec söyleyecek");
   });
 
   it("explains a problem key with what happened and what to do", async () => {

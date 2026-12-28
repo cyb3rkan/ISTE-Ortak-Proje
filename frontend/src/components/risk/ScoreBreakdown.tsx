@@ -18,7 +18,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   abuseipdb: "AbuseIPDB",
   shodan: "Shodan",
   otx: "AlienVault OTX",
-  greynoise: "GreyNoise",
+  crowdsec: "CrowdSec",
+  greynoise: "GreyNoise", // saved reports from before CrowdSec
   zerobounce: "ZeroBounce",
 };
 

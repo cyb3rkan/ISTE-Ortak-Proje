@@ -66,7 +66,7 @@ beforeEach(() => {
       });
       return json({ encryption_configured: true, keys: [
         key("virustotal", "verified"), key("abuseipdb", "verified"), key("shodan", "not_configured"),
-        key("otx", "not_configured"), key("greynoise", "not_configured"), key("zerobounce", "not_configured"),
+        key("otx", "not_configured"), key("crowdsec", "not_configured"), key("zerobounce", "not_configured"),
       ] });
     }
     return json({ status: "ok", service: "ioc-enricher", version: "2.0.0", providers_configured: 6, ai_enabled: true });

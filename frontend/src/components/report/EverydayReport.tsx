@@ -34,7 +34,8 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
   abuseipdb: "AbuseIPDB",
   shodan: "Shodan",
   otx: "AlienVault OTX",
-  greynoise: "GreyNoise",
+  crowdsec: "CrowdSec",
+  greynoise: "GreyNoise", // saved reports from before CrowdSec
   zerobounce: "ZeroBounce",
 };
 
@@ -149,7 +150,7 @@ function dataBasis(result: EnrichmentDTO): string | null {
   // Kapsam alanı yoksa yalnızca sağlayıcı durumlarından sayılır.
   if (result.providers.length === 0) return null;
   const answered = result.providers.filter((p) => {
-    const outcome = providerStatusInfo(p).outcome;
+    const outcome = providerStatusInfo(p, result.completion).outcome;
     return outcome === "responded" || outcome === "no_record";
   }).length;
   return `${result.providers.length} provider'dan ${answered} tanesi yanıt verdi.`;
@@ -311,7 +312,7 @@ export function EverydayReport({ result, showIndicator = true }: EverydayReportP
         <EverydayRiskAssessment result={result} />
       </div>
       <div id="rapor-provider" className="scroll-mt-4">
-        <ProviderResults providers={result.providers} audience="everyday" />
+        <ProviderResults providers={result.providers} audience="everyday" completion={result.completion} />
       </div>
       {result.mitre.length > 0 ? (
         <div id="rapor-mitre" className="scroll-mt-4">

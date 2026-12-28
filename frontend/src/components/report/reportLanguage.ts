@@ -10,7 +10,9 @@
  *    `core/scoring.py::_evidence_coverage`.
  */
 
-import type { ProviderResultDTO } from "@/types/api";
+import { isMonthlyQuota } from "@/lib/completion";
+import { crowdsecFacts, levelLabel, reputationLabel } from "@/lib/crowdsec";
+import type { CompletionDTO, ProviderResultDTO } from "@/types/api";
 
 // ---------------------------------------------------------------------------
 // Küçük tip korumaları
@@ -111,7 +113,8 @@ const PROVIDER_IDS: Readonly<Record<string, string>> = {
   shodan: "shodan",
   "alienvault otx": "otx",
   otx: "otx",
-  greynoise: "greynoise",
+  crowdsec: "crowdsec",
+  greynoise: "greynoise", // saved reports from before CrowdSec
   zerobounce: "zerobounce",
 };
 
@@ -129,6 +132,8 @@ export type ProviderOutcome =
   | "no_record"
   | "unsupported"
   | "failed"
+  /** The provider's monthly quota may be used up; not an error. */
+  | "quota"
   | "unknown";
 
 export interface ProviderStatusInfo {
@@ -145,8 +150,21 @@ export interface ProviderStatusInfo {
 
 const FAILED_STATUSES = new Set(["error", "timeout", "rate_limited"]);
 
-export function providerStatusInfo(provider: ProviderResultDTO): ProviderStatusInfo {
+/** `completion` tells a used-up monthly quota apart from a per-minute limit. */
+export function providerStatusInfo(
+  provider: ProviderResultDTO,
+  completion?: CompletionDTO | null,
+): ProviderStatusInfo {
   const status = provider.status.toLowerCase();
+  if (status === "rate_limited" && completion?.providers?.some((p) => p.name === provider.name && isMonthlyQuota(p))) {
+    return {
+      outcome: "quota",
+      label: "Aylık kota dolmuş olabilir",
+      icon: "–",
+      tone: "text-slate-300",
+      participation: "Değerlendirmeye katılmadı",
+    };
+  }
   if (status === "success") {
     return {
       outcome: "responded",
@@ -256,6 +274,17 @@ export const FIELD_LABELS: Readonly<Record<string, string>> = {
   malware_families: "Malware families",
   industries: "Hedef sektörler",
   classification: "Classification",
+  // CrowdSec
+  confidence: "Güven",
+  background_noise: "Arka plan gürültüsü",
+  background_noise_score: "Arka plan gürültüsü skoru (0–10)",
+  scores_overall: "CrowdSec skorları (her biri 0–5)",
+  behaviors: "Görülen davranışlar",
+  classifications: "Sınıflandırmalar",
+  false_positives: "Bilinen zararsız servis",
+  proxy_or_vpn: "Proxy veya VPN",
+  as_name: "AS adı",
+  as_num: "ASN",
   noise: "Internet scanner noise",
   riot: "RIOT (bilinen yaygın servis)",
   name: "Ad",
@@ -311,6 +340,13 @@ export function analystProviderBrief(provider: ProviderResultDTO): string | null
     case "otx": {
       const pulses = num(s.pulse_count);
       if (pulses != null) parts.push(`${pulses} pulse`);
+      break;
+    }
+    case "crowdsec": {
+      const reputation = reputationLabel(s.reputation);
+      const noise = levelLabel(s.background_noise);
+      if (reputation) parts.push(`itibar: ${reputation}`);
+      if (noise) parts.push(`arka plan gürültüsü: ${noise}`);
       break;
     }
     case "greynoise": {
@@ -431,6 +467,10 @@ export function everydayProviderFacts(provider: ProviderResultDTO): string[] {
       }
       break;
     }
+    case "crowdsec": {
+      facts.push(...crowdsecFacts(s), dated("Last seen", s.last_seen));
+      break;
+    }
     case "greynoise": {
       const cls = str(s.classification);
       if (cls) facts.push(GREYNOISE_CLASS[cls.toLowerCase()] ?? null);
@@ -485,6 +525,8 @@ export function everydayOutcomeNote(outcome: ProviderOutcome): string {
       return "Bu provider'ın yanıtı değerlendirmede kullanıldı.";
     case "no_record":
       return "Bu provider'da IOC hakkında kayıt yok (not found). Kayıt olmaması, IOC'nin temiz olduğu anlamına gelmez.";
+    case "quota":
+      return "Bu provider'ın aylık kotası dolmuş olabilir; bu IOC için bilgi alınamadı. Diğer provider'ların sonuçları geçerlidir.";
     case "unsupported":
       return "Bu provider bu IOC type'ı incelemiyor, bu yüzden sorgulanmadı.";
     case "failed":

@@ -14,7 +14,7 @@ export const PROVIDER_WEIGHTS: Readonly<Record<ProviderId, number>> = Object.fre
   abuseipdb: 25,
   otx: 15,
   shodan: 10,
-  greynoise: 10,
+  crowdsec: 10,
   zerobounce: 5,
 });
 
@@ -28,7 +28,7 @@ export const WEIGHT_SERIES: ReadonlyArray<{ id: ProviderId; color: string }> = O
   { id: "abuseipdb", color: "#d95926" },
   { id: "otx", color: "#199e70" },
   { id: "shodan", color: "#c98500" },
-  { id: "greynoise", color: "#d55181" },
+  { id: "crowdsec", color: "#d55181" },
   { id: "zerobounce", color: "#008300" },
 ]);
 

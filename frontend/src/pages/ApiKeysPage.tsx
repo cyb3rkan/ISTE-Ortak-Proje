@@ -34,6 +34,7 @@ import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { describeError } from "@/lib/api";
 import { config } from "@/lib/config";
 import { findProvider } from "@/lib/providerCatalog";
+import { PROVIDER_GUIDES } from "@/lib/providerGuides";
 import { PROVIDER_WEIGHTS } from "@/lib/providerWeights";
 
 type Tone = "ok" | "warn" | "error" | "neutral";
@@ -44,7 +45,7 @@ const PROVIDER_DESCRIPTIONS: Readonly<Record<string, string>> = {
   abuseipdb: "IP adresleri için abuse report'ları ve abuse confidence score.",
   shodan: "İnternete açık host, port ve servis bilgileri; bilinen CVE'ler.",
   otx: "AlienVault OTX (Open Threat Exchange) threat intelligence pulse'ları.",
-  greynoise: "Internet scanner noise'unu hedefli saldırılardan ayırır; RIOT ile bilinen servisler.",
+  crowdsec: "IP itibarı, görülen saldırı davranışları ve arka plan gürültüsü; bilinen zararsız servisler.",
   zerobounce: "Email doğrulama: spamtrap, disposable adres ve domain age tespiti.",
 };
 
@@ -67,6 +68,23 @@ const STATUS_HELP: Partial<Record<ProviderKeyStatus, string>> = {
   provider_unreachable: "Provider'a şu anda ulaşılamıyor; sorun key'de olmayabilir. Daha sonra yeniden deneyin.",
   unexpected_error: "Key doğrulanamadı. Key'i yeniden kaydetmeyi deneyin.",
 };
+
+/** CrowdSec refuses an invalid key with 403, and its 429 means the monthly quota. */
+const CROWDSEC_STATUS_HELP: Partial<Record<ProviderKeyStatus, string>> = {
+  invalid: "CrowdSec key'i kabul etmedi (HTTP 403). Key'i eksiksiz kopyaladığınızdan emin olup yeniden girin.",
+  rate_limited:
+    "CrowdSec aylık kotası dolmuş olabilir (HTTP 429). Kota yenilendikten sonra “Doğrula” ile yeniden deneyin.",
+};
+
+function badgeOf(item: ProviderKey): { label: string; tone: Tone } {
+  return item.provider === "crowdsec" && item.status === "rate_limited"
+    ? { label: "Kota dolmuş olabilir", tone: "warn" }
+    : STATUS_BADGE[item.status];
+}
+
+function statusHelp(item: ProviderKey): string | undefined {
+  return (item.provider === "crowdsec" ? CROWDSEC_STATUS_HELP[item.status] : undefined) ?? STATUS_HELP[item.status];
+}
 
 const TONE_CLASSES: Readonly<Record<Tone, string>> = {
   ok: "bg-risk-low/15 text-risk-low border-risk-low/40",
@@ -154,7 +172,7 @@ function KeyNav({ keys, selected, onSelect }: KeyNavProps) {
             <ul className="space-y-0.5">
               {items.map((item) => {
                 const active = item.provider === selected;
-                const badge = STATUS_BADGE[item.status];
+                const badge = badgeOf(item);
                 const info = findProvider(item.provider);
                 return (
                   <li key={item.provider}>
@@ -230,7 +248,8 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
     return undefined;
   }, [confirmingDelete]);
   const [error, setError] = useState<string | null>(null);
-  const badge = STATUS_BADGE[item.status];
+  const badge = badgeOf(item);
+  const guide = info ? PROVIDER_GUIDES[info.id] : undefined;
   const hasKey = item.status !== "not_configured";
   const inputId = `provider-key-${item.provider}`;
   const formatProblem = value ? validateProviderKeyInput(value) : null;
@@ -279,7 +298,7 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
         checked,
         checked.status === "verified"
           ? `${item.name}: API key kaydedildi ve doğrulandı.`
-          : `${item.name}: API key kaydedildi; doğrulama sonucu — ${STATUS_BADGE[checked.status].label}.`,
+          : `${item.name}: API key kaydedildi; doğrulama sonucu — ${badgeOf(checked).label}.`,
       );
     } catch (err) {
       onChange(saved, `${item.name}: API key kaydedildi.`);
@@ -359,6 +378,33 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
             </ol>
           ) : null}
 
+          {!hasKey && guide?.quickSteps ? (
+            <div data-testid="key-quick-steps" className="mb-3 text-xs text-slate-300">
+              <p className="font-semibold text-slate-100">Ücretsiz key almak için</p>
+              <ol className="mt-1 list-decimal space-y-1 pl-5 leading-relaxed">
+                {guide.quickSteps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+              <a
+                href={guide.links[0].href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-1.5 inline-block text-indigo-300 hover:underline"
+              >
+                {guide.links[0].label} sayfasını aç<span className="sr-only"> (yeni sekmede açılır)</span>
+              </a>
+            </div>
+          ) : null}
+          {guide?.quotaWarning ? (
+            <p
+              data-testid="key-quota"
+              className="mb-2 rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100"
+            >
+              {guide.quotaWarning}
+            </p>
+          ) : null}
+
           {hasKey ? (
             <p className="text-xs text-slate-400">
               Kayıtlı key: <span className="font-mono text-slate-200">{item.last4 ? `••••${item.last4}` : "••••"}</span>
@@ -366,12 +412,12 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
               {checked ? ` · son doğrulama: ${checked}` : ""}
             </p>
           ) : null}
-          {STATUS_HELP[item.status] ? (
+          {statusHelp(item) ? (
             <p
               data-testid="key-issue"
               className="mt-2 rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100"
             >
-              {STATUS_HELP[item.status]}
+              {statusHelp(item)}
             </p>
           ) : null}
           <p className="mt-2 text-xs text-slate-400" data-testid="server-key-note">
@@ -413,7 +459,7 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
                   onClick={() =>
                     void run(
                       () => checkProviderKey(item.provider),
-                      (r) => `${item.name}: doğrulama sonucu — ${STATUS_BADGE[r.status].label}.`,
+                      (r) => `${item.name}: doğrulama sonucu — ${badgeOf(r).label}.`,
                     )
                   }
                   className="min-h-10 rounded-xl border border-surface-border px-3 text-xs text-slate-200 disabled:opacity-50"

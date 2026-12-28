@@ -45,7 +45,7 @@ describe("providersFor", () => {
   const ids = (g: Parameters<typeof providersFor>[0]) => providersFor(g).map((p) => p.id);
 
   it("matches the backend support table", () => {
-    expect(ids("ip")).toEqual(["virustotal", "abuseipdb", "shodan", "otx", "greynoise"]);
+    expect(ids("ip")).toEqual(["virustotal", "abuseipdb", "shodan", "otx", "crowdsec"]);
     expect(ids("domain")).toEqual(["virustotal", "shodan", "otx"]);
     expect(ids("url")).toEqual(["virustotal", "otx"]);
     expect(ids("hash")).toEqual(["virustotal", "otx"]);

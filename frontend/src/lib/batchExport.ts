@@ -77,7 +77,7 @@ export function batchToJson(response: BatchEnrichResponse, now: Date = new Date(
     {
       generated_at: now.toISOString(),
       summary,
-      completion: { pending: p.pending, failed: p.failed, complete: p.done, daily_quota: p.dailyQuota },
+      completion: { pending: p.pending, failed: p.failed, complete: p.done - p.doneWithoutQuota, daily_quota: p.dailyQuota, monthly_quota: p.doneWithoutQuota },
       results: response.results.map(withoutWaits),
       errors: response.errors,
     },

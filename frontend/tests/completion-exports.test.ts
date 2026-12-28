@@ -76,7 +76,7 @@ describe("JSON", () => {
     expect(out.results[0].completion.retry_after_seconds).toBeNull();
     expect(out.results[0].completion.providers[0].retry_after_seconds).toBeNull();
     expect(out.results[2].completion ?? null).toBeNull();
-    expect(out.completion).toEqual({ pending: 1, failed: 1, complete: 1, daily_quota: 0 });
+    expect(out.completion).toEqual({ pending: 1, failed: 1, complete: 1, daily_quota: 0, monthly_quota: 0 });
     // The first response's per-request completion summary would be stale here.
     expect(out.summary.completion).toBeUndefined();
     expect(out.summary.total).toBe(3);

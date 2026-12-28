@@ -26,7 +26,7 @@
         "abuseipdb": 25.0,
         "shodan": 0.0,
         "otx": 15.0,
-        "greynoise": 0.0,
+        "crowdsec": 0.0,
         "zerobounce": 0.0
       },
       "evidence_strength": "strong",
@@ -82,12 +82,11 @@
         "response_time_ms": 100.0
       },
       {
-        "name": "GreyNoise",
+        "name": "CrowdSec",
         "status": "success",
         "data_summary": {
-          "classification": "unknown",
-          "riot": false,
-          "noise": false
+          "reputation": "unknown",
+          "background_noise": null
         },
         "error": null,
         "response_time_ms": 100.0
@@ -206,7 +205,7 @@
         "abuseipdb": 0.0,
         "shodan": 0.0,
         "otx": 0.0,
-        "greynoise": 0.0,
+        "crowdsec": 0.0,
         "zerobounce": 0.0
       },
       "evidence_strength": "none",

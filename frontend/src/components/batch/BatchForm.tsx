@@ -11,6 +11,7 @@ import type { BatchLine } from "@/lib/iocExtract";
 import { IOC_GROUPS, IOC_KIND_LABEL, groupOf } from "@/lib/iocKind";
 import type { IocGroup, IocKind } from "@/lib/iocKind";
 import { estimateBatchSeconds, formatDuration } from "@/lib/completion";
+import { CROWDSEC_BATCH_NOTICE_OVER, CROWDSEC_FREE_MONTHLY_QUERIES, crowdsecQueryCount } from "@/lib/crowdsec";
 import { groupCoverage, verifiedProviderIds } from "@/lib/keyCoverage";
 import { IOC_TYPES } from "@/types/api";
 import type { BatchEnrichRequest, IocType } from "@/types/api";
@@ -70,6 +71,12 @@ export function BatchForm({
   const parsed = useMemo(() => parseBatchInput(text), [text]);
   const lines = useMemo(() => analyzeBatchLines(text), [text]);
   const estimate = vtRequestsPerMinute ? estimateBatchSeconds(parsed.iocs, vtRequestsPerMinute) : 0;
+
+  // Only a verified key is used in an analysis, so only then are queries spent.
+  const crowdsecActive = keyState ? (verifiedProviderIds(keyState)?.has("crowdsec") ?? false) : false;
+  const crowdsecQueries = crowdsecActive ? crowdsecQueryCount(parsed.iocs, iocType) : 0;
+  const showCrowdsecQuota = crowdsecQueries > CROWDSEC_BATCH_NOTICE_OVER && parsed.iocs.length <= MAX_BATCH_SIZE;
+  const submitNotes = [blocked ? blockedReasonId : null, showCrowdsecQuota ? "batch-crowdsec-quota" : null].filter(Boolean).join(" ");
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -256,6 +263,19 @@ export function BatchForm({
         <BatchPreview lines={lines} count={parsed.iocs.length} />
       </div>
 
+      {showCrowdsecQuota ? (
+        <p
+          id="batch-crowdsec-quota"
+          data-testid="batch-crowdsec-quota"
+          className="rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100"
+        >
+          Bu analiz {useCache ? "en fazla " : ""}
+          <b className="font-semibold">{crowdsecQueries} CrowdSec sorgusu</b> harcar (IP başına bir sorgu). Ücretsiz
+          anahtarın kotası ayda {CROWDSEC_FREE_MONTHLY_QUERIES} sorgudur.
+          {useCache ? " Önbellekte yanıtı olan IP'ler sorgu harcamaz." : ""}
+        </p>
+      ) : null}
+
       <div className="flex flex-wrap items-end gap-4">
         <div>
           <label
@@ -293,7 +313,7 @@ export function BatchForm({
         <button
           type="submit"
           disabled={submitting || blocked}
-          aria-describedby={blocked && blockedReasonId ? blockedReasonId : undefined}
+          aria-describedby={submitNotes || undefined}
           data-testid="batch-submit"
           className="ml-auto rounded-xl px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110 transition"
         >

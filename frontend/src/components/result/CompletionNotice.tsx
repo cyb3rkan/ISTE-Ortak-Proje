@@ -41,6 +41,7 @@ export function CompletionNotice({ completion, onComplete, completing = false, e
     providers.length === 1
       ? capitalize(providerReason(providers[0]))
       : providers.map((p) => `${p.name}: ${providerReason(p)}`).join(" · ");
+  const quotaOnly = view.monthlyQuotaOnly;
   const notRetryable = completion?.state === "pending" && !view.retryable;
 
   return (
@@ -48,14 +49,20 @@ export function CompletionNotice({ completion, onComplete, completing = false, e
       data-testid="completion-notice"
       aria-label="Eksik kaynaklar"
       className={`flex flex-col gap-3 rounded-xl border px-4 py-3 text-[13px] sm:flex-row sm:items-start ${
-        pending ? "border-indigo-400/30 bg-indigo-500/[0.07]" : "border-amber-400/35 bg-amber-500/[0.07]"
+        quotaOnly
+          ? "border-slate-400/25 bg-white/[0.03]"
+          : pending
+            ? "border-indigo-400/30 bg-indigo-500/[0.07]"
+            : "border-amber-400/35 bg-amber-500/[0.07]"
       }`}
     >
       <div className="min-w-0 flex-1 space-y-1">
-        <p className={`font-semibold ${pending ? "text-indigo-100" : "text-amber-100"}`}>{view.notes.join(" · ")}</p>
-        <p className="text-slate-300">
-          {why}.{notRetryable ? " Önbellek kapalı; sonradan tamamlanamaz." : ""}
-        </p>
+        <p className={`font-semibold ${quotaOnly ? "text-slate-100" : pending ? "text-indigo-100" : "text-amber-100"}`}>{view.notes.join(" · ")}</p>
+        {quotaOnly ? null : (
+          <p className="text-slate-300">
+            {why}.{notRetryable ? " Önbellek kapalı; sonradan tamamlanamaz." : ""}
+          </p>
+        )}
         <p className="text-slate-400">
           {view.kind === "primary"
             ? "Sonuç şimdilik yanıt veren kaynaklara dayanıyor; düşük skor güvenli olduğu anlamına gelmez."
@@ -63,7 +70,7 @@ export function CompletionNotice({ completion, onComplete, completing = false, e
         </p>
         {!pending ? (
           <p className="text-slate-400">
-            Yeniden analiz için Seçenekler’de “Cache kullan”ı kapatın; bu analiz IOC kotanızdan düşer.
+            {quotaOnly ? "Kota yenilendikten sonra yeniden" : "Yeniden"} analiz için Seçenekler’de “Cache kullan”ı kapatın; bu analiz IOC kotanızdan düşer.
           </p>
         ) : null}
         {pending && view.dailyQuota && waiting ? (

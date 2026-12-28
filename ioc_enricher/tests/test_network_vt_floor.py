@@ -234,6 +234,14 @@ def test_an_unknown_url_is_not_called_a_hash():
     assert "URL'yi daha sonra yeniden sorgulayın" in actions and "Hash'i" not in actions
 
 
+@pytest.mark.parametrize("reputation,word", [
+    ("malicious", "zararlı"), ("suspicious", "şüpheli"), ("safe", "güvenli"), ("benign", "zararsız")])
+def test_the_crowdsec_reason_is_turkish(reputation, word):
+    risk = _score(IP, IOCType.IPV4, _ok("CrowdSec", reputation=reputation))
+    assert f"CrowdSec: IP {word} olarak sınıflandırıldı." in risk.reasons
+    assert f"CrowdSec.reputation={reputation}" in risk.active_data_points  # the raw value
+
+
 # --- "no known threat" -------------------------------------------------------------
 
 @pytest.mark.parametrize("vt,expected", [

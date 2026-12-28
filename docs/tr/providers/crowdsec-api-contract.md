@@ -97,7 +97,7 @@ kayıtları geçersizdir.
   "risk": {
     "score": 10, "level": "LOW",
     "breakdown": {"virustotal": 0, "abuseipdb": 0, "shodan": 0, "otx": 0, "crowdsec": 10, "zerobounce": 0},
-    "reasons": ["CrowdSec: IP malicious olarak sınıflandırıldı."]
+    "reasons": ["CrowdSec: IP zararlı olarak sınıflandırıldı."]
   },
   "providers": [{
     "name": "CrowdSec", "status": "success", "error": null, "response_time_ms": 210.4,

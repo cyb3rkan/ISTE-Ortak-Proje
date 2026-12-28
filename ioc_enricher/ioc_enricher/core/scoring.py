@@ -267,6 +267,10 @@ def _flag(result: Optional[ProviderResult], key: str) -> bool:
 
 #: Provisional: the accuracy regression decides the final points.
 _CROWDSEC_POINTS: Dict[str, int] = {"malicious": 10, "suspicious": 3}
+# How the reason names CrowdSec's reputation; the data points keep the raw value.
+_CROWDSEC_REPUTATION_TR = {
+    "malicious": "zararlı", "suspicious": "şüpheli", "safe": "güvenli", "benign": "zararsız",
+}
 
 
 def crowdsec_vouches(data: Dict[str, Any]) -> bool:
@@ -899,12 +903,12 @@ class RiskScorer:
                 f"CrowdSec: IP bilinen zararsız bir servise ait (false positive: {', '.join(tags[:3])})."
             ], ["CrowdSec.false_positives"]
         if crowdsec_vouches(data):
-            return 0, [f"CrowdSec: IP {reputation} olarak sınıflandırıldı."], [
+            return 0, [f"CrowdSec: IP {_CROWDSEC_REPUTATION_TR[reputation]} olarak sınıflandırıldı."], [
                 f"CrowdSec.reputation={reputation}"
             ]
         points = _CROWDSEC_POINTS.get(reputation, 0)
         if points:
-            return points, [f"CrowdSec: IP {reputation} olarak sınıflandırıldı."], [
+            return points, [f"CrowdSec: IP {_CROWDSEC_REPUTATION_TR[reputation]} olarak sınıflandırıldı."], [
                 f"CrowdSec.reputation={reputation}"
             ]
         return 0, [], []

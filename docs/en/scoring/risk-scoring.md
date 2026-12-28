@@ -24,7 +24,7 @@ Only a provider result with status `success` adds points; `not_found`,
 | AbuseIPDB | 25 | `int(abuse_confidence_score × 0.25)`, +5 for a Tor exit node, capped at 25 |
 | AlienVault OTX | 15 | pulses 0 → 0, 1–2 → 5, 3–5 → 9, 6–10 → 12, more → 15 |
 | Shodan | 10 | high-risk ports (21, 22, 23, 25, 445, 1433, 1521, 3306, 3389, 5432, 5900, 6379, 11211, 27017): `min(5, 2 × count)` + CVEs: `min(5, 2 × count)`, capped at 10 |
-| GreyNoise | 10 | RIOT (known benign service) → 0 with a reason; `malicious` → 10; noise only → 3 |
+| CrowdSec | 10 | `safe` / `benign` or any `false_positives` tag → 0 with a reason; `malicious` → 10; `suspicious` → 3; otherwise 0 (provisional weights) |
 | ZeroBounce | 5 | toxic +3, spam trap +2, abuse +1, disposable +1, email domain younger than 30 days +1, capped at 5; invalid / catch-all / unknown / role-based score 0 |
 
 The sum is the provider envelope (`breakdown`). VirusTotal answers without a
@@ -67,8 +67,8 @@ The highest matching row applies. The domain rows leave IPs out on purpose:
 clean addresses such as public DNS servers collect many OTX pulses too.
 
 Exceptions: an IP with AbuseIPDB `is_tor` gets no floor and keeps its
-provider score. When GreyNoise RIOT or the AbuseIPDB whitelist vouches for
-the IP, no floor applies either; with 5 or more malicious engines the result
+provider score. When CrowdSec (`safe`, `benign` or a `false_positives` tag)
+or the AbuseIPDB whitelist vouches for the IP, no floor applies either; with 5 or more malicious engines the result
 gets `risk.requires_human_review: true` and a reason naming the conflict.
 
 Known internet scanners: when AbuseIPDB's `domain` field is `censys.com`,
@@ -119,13 +119,13 @@ change the thresholds.
 | Field | Meaning |
 |---|---|
 | `provider_coverage.queried` | Providers that returned a result other than `unsupported` |
-| `provider_coverage.responded` | `success` with something to judge (VirusTotal needs at least one engine verdict) |
+| `provider_coverage.responded` | `success` with something to judge (VirusTotal needs at least one engine verdict, CrowdSec a reputation other than `unknown`) |
 | `provider_coverage.not_found` | Answered, but had no record / no analysis |
 | `provider_coverage.failed` | `error`, `timeout` or `rate_limited`; also listed in `unavailable_providers` |
 | `evidence_status` | `insufficient_data` when nothing responded with evidence, or for a `LOW` hash VirusTotal has no verdict on; otherwise `partial` when any provider failed; otherwise `complete` |
 | `verdict` | What to show: `UNKNOWN` for `insufficient_data`, otherwise `level` |
-| `review_cause` | Why `risk.requires_human_review` is set: `conflict` (GreyNoise RIOT or the AbuseIPDB whitelist) or `scanner` (known internet scanner); `conflict` when both apply |
-| `no_known_threat` | `true` only for a `LOW` score with a VirusTotal verdict, no malicious or suspicious engine and no adverse signal from AbuseIPDB (confidence > 0% or Tor) or GreyNoise (`malicious` or noise); only then does the UI say that no threat is known |
+| `review_cause` | Why `risk.requires_human_review` is set: `conflict` (CrowdSec or the AbuseIPDB whitelist vouches for the IP) or `scanner` (known internet scanner); `conflict` when both apply |
+| `no_known_threat` | `true` only for a `LOW` score with a VirusTotal verdict, no malicious or suspicious engine and no adverse signal from AbuseIPDB (confidence > 0% or Tor) or CrowdSec (`malicious` or `suspicious`); only then does the UI say that no threat is known |
 
 For a hash VirusTotal has no record of, OTX pulses alone are not evidence: a
 pulse is a mention, not a malicious verdict.
@@ -141,7 +141,7 @@ of the level for `insufficient_data` (see [CLI Usage](../cli/usage.md)).
 
 - `detection_confidence` (0–0.95) weighs the quality of the evidence:
   VirusTotal ratio tiers, OTX pulse tiers, AbuseIPDB confidence tiers, a
-  GreyNoise `malicious` classification, and for URLs strong VirusTotal
+  CrowdSec `malicious` reputation, and for URLs strong VirusTotal
   counts, categories and (not on benign hosts) URL shape. Many answering
   providers with weak signals still give a low value.
 - `evidence_strength` is `none`, `weak`, `moderate`, `strong` or

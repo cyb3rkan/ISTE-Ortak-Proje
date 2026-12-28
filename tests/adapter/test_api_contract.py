@@ -198,7 +198,7 @@ def _result(ai: AIAnalysis | None) -> EnrichmentResult:
 
 class _NoProviders(Config):
     VIRUSTOTAL_API_KEY = ABUSEIPDB_API_KEY = SHODAN_API_KEY = ""
-    OTX_API_KEY = GREYNOISE_API_KEY = ZEROBOUNCE_API_KEY = ""
+    OTX_API_KEY = CROWDSEC_CTI_KEY = ZEROBOUNCE_API_KEY = ""
 
 
 class TestAIAnalysisSource:

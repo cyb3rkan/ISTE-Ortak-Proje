@@ -22,9 +22,9 @@ What the limits represent
     pauses that key's bucket for its ``Retry-After`` (bounded) or 60 seconds.
     VirusTotal gives the minute and the daily quota the same error, so
     ``quota_backoff()`` infers the daily one: the first request after such a
-    pause was refused for quota too.
+    pause was refused for quota too. ``exhaust()`` is for a monthly quota.
     ``PROVIDER_RATE_LIMITS`` overrides the pacing, for example
-    ``"VirusTotal=500:10;GreyNoise=30:5"``.
+    ``"VirusTotal=500:10;CrowdSec=30:5"``.
 
 Memory
     A bucket back at full capacity and not paused is indistinguishable from
@@ -69,7 +69,7 @@ _PROVIDER_LIMITS: Dict[str, Tuple[int, int]] = {
     "AbuseIPDB": (60, 10),
     "Shodan": (60, 10),
     "AlienVault OTX": (60, 10),
-    "GreyNoise": (60, 10),
+    "CrowdSec": (60, 10),       # its quota is monthly: see exhaust()
     "ZeroBounce": (60, 10),
     "_default": (30, 5),
 }
@@ -91,6 +91,9 @@ _DAY_SECONDS = 86_400.0
 _MIDNIGHT_MARGIN_SECONDS = 5.0
 #: How long a probe without an answer holds others back.
 _PROBE_SECONDS = 60.0
+#: How long a key whose monthly quota ran out is left alone before one request
+#: may test it again.
+MONTHLY_PROBE_SECONDS = 3600.0
 #: How long after its pause a quota refusal still counts as the previous one.
 _QUOTA_MEMORY_SECONDS = 7200.0
 
@@ -174,6 +177,7 @@ class _Bucket:
     sent: Deque[float] = field(default_factory=deque)  # send times in the window
     quota_strikes: int = 0          # 1: minute limit, 2+: the daily quota (inferred)
     probe_until: float = 0.0        # one request is testing the quota until then
+    exhausted_until: float = 0.0    # a monthly quota is taken to be used up until then
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     def _refill(self, now: float) -> None:
@@ -250,6 +254,15 @@ class _Bucket:
             self.paused_until = max(self.paused_until, now + seconds)
             self.tokens = min(self.tokens, 0.0)
             return self.paused_until - now
+
+    def exhaust(self, now: float, seconds: float) -> None:
+        self.pause(now, seconds)
+        with self.lock:
+            self.exhausted_until = self.paused_until
+
+    def is_exhausted(self, now: float) -> bool:
+        with self.lock:
+            return now < self.exhausted_until
 
     def paused_for(self, now: float) -> float:
         with self.lock:
@@ -422,6 +435,20 @@ class RateLimiter:
         )
         log.warning("Quota refusal from %s — pausing %.0fs", provider, paused)
         return paused
+
+    def exhaust(self, provider: str, *, credential: Optional[str] = None) -> None:
+        """
+        The monthly quota of this key may be used up: nothing is sent with it
+        for :data:`MONTHLY_PROBE_SECONDS`, and :meth:`exhausted` says why.
+        """
+        self._get_bucket(provider, credential).exhaust(self._clock(), MONTHLY_PROBE_SECONDS)
+        log.warning(
+            "Monthly quota of %s may be used up — pausing %.0fs", provider, MONTHLY_PROBE_SECONDS
+        )
+
+    def exhausted(self, provider: str, *, credential: Optional[str] = None) -> bool:
+        """True during a pause that :meth:`exhaust` started."""
+        return self._get_bucket(provider, credential).is_exhausted(self._clock())
 
     def quota_answered(self, provider: str, *, credential: Optional[str] = None) -> None:
         """A request got through: forget earlier quota refusals of this key."""

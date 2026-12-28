@@ -29,7 +29,7 @@ python -m pytest ioc_enricher/tests/test_scoring_evidence.py ioc_enricher/tests/
 | Sınıf | Denetim |
 |---|---|
 | `TestRiskLevel` | Skor → seviye eşikleri |
-| `TestRiskScorer` | Sağlayıcı başına puanlar ve üst sınırlar (VirusTotal 35, Tor bonuslu AbuseIPDB, OTX kademeleri, Shodan port/CVE, GreyNoise malicious/RIOT, ZeroBounce), başarısız sağlayıcılar 0 katar, toplam 100 ile sınırlı, gerekçeler mevcut |
+| `TestRiskScorer` | Sağlayıcı başına puanlar ve üst sınırlar (VirusTotal 35, Tor bonuslu AbuseIPDB, OTX kademeleri, Shodan port/CVE, CrowdSec malicious/safe, ZeroBounce), başarısız sağlayıcılar 0 katar, toplam 100 ile sınırlı, gerekçeler mevcut |
 | `TestHashModeFloor` | Güçlü / orta VirusTotal floor'ları, OTX desteği, tek zayıf sağlayıcıdan sıçrama yok, IP yolu etkilenmez |
 | `TestEicarRecognition` | Bilinen EICAR hash'leri işaretlenir, alarmist gerekçe yok, yalnızca hash türleri |
 | `TestDetectionConfidenceCalibration` | Zararsız IP düşük kalır, güçlü kanıt yüksek güven verir, seyrek sinyaller güveni şişirmez |

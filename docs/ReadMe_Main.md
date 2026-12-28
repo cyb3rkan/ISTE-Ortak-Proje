@@ -45,7 +45,7 @@ VirusTotal genel API'si dakikada 4 isteğe izin verir).
 | **AbuseIPDB** | IP kötüye kullanım raporları ve güven skoru, Tor bayrağı |
 | **Shodan** | IP ve alan adları için açık portlar, servisler ve CVE kimlikleri |
 | **AlienVault OTX** | IP, alan adı, URL ve hash'ler için tehdit pulse'ları |
-| **GreyNoise** | IP'lerin internet gürültüsü / zararlı sınıflandırması |
+| **CrowdSec** | IP'lerin topluluk itibarı ve saldırı davranışları |
 | **ZeroBounce** | E-posta doğrulama: toxic, spam tuzağı, kötüye kullanım ve tek kullanımlık adres tespiti, alan adı yaşı |
 
 ### 🤖 AI anlatısı (isteğe bağlı)
@@ -125,7 +125,7 @@ python -m ioc_enricher --status
 | AbuseIPDB | `ABUSEIPDB_API_KEY` | IP | [abuseipdb.com](https://www.abuseipdb.com/register) |
 | Shodan | `SHODAN_API_KEY` | IP, alan adı | [shodan.io](https://account.shodan.io/register) |
 | AlienVault OTX | `OTX_API_KEY` | IP, alan adı, URL, hash | [otx.alienvault.com](https://otx.alienvault.com/api) |
-| GreyNoise | `GREYNOISE_API_KEY` | IP | [greynoise.io](https://www.greynoise.io/) |
+| CrowdSec | `CROWDSEC_CTI_KEY` | IP | [app.crowdsec.net](https://app.crowdsec.net/) (ücretsiz: ayda 120 istek) |
 | ZeroBounce | `ZEROBOUNCE_API_KEY` | E-posta | [zerobounce.net](https://www.zerobounce.net/docs/email-validation-api-quickstart/v2-getting-started) |
 | Groq | `GROQ_API_KEY` | İsteğe bağlı AI anlatısı | [console.groq.com](https://console.groq.com/keys) |
 
@@ -144,7 +144,7 @@ VIRUSTOTAL_API_KEY=
 ABUSEIPDB_API_KEY=
 SHODAN_API_KEY=
 OTX_API_KEY=
-GREYNOISE_API_KEY=
+CROWDSEC_CTI_KEY=
 ZEROBOUNCE_API_KEY=
 
 # AI katmanı — yalnızca Groq (groq | disabled); anahtar varsa IOC verisini Groq'a gönderir
@@ -360,7 +360,7 @@ Bu proje aşağıdaki servisler sayesinde mümkün:
 - [AbuseIPDB](https://www.abuseipdb.com)
 - [Shodan](https://www.shodan.io)
 - [AlienVault OTX](https://otx.alienvault.com)
-- [GreyNoise](https://www.greynoise.io)
+- [CrowdSec](https://www.crowdsec.net)
 - [ZeroBounce](https://www.zerobounce.net)
 - [Groq](https://groq.com)
 

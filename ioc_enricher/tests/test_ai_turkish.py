@@ -138,7 +138,7 @@ class TestSystemPromptTurkishDirectives:
         prompt = analyzer_mod._SYSTEM_PROMPT
         # The allowlist of technical terms that stay in English.
         for term in ("IOC", "URL", "domain", "C2", "MITRE",
-                     "VirusTotal", "OTX", "GreyNoise", "AbuseIPDB",
+                     "VirusTotal", "OTX", "CrowdSec", "AbuseIPDB",
                      "EICAR", "payload", "detection ratio"):
             assert term in prompt, f"missing technical term in prompt: {term}"
 

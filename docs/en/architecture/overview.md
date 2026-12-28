@@ -4,7 +4,7 @@
 
 IOC Enricher enriches IPv4/IPv6 addresses, domains, URLs, MD5/SHA1/SHA256
 hashes and e-mail addresses with up to six threat-intelligence providers
-(VirusTotal, AbuseIPDB, Shodan, AlienVault OTX, GreyNoise, ZeroBounce),
+(VirusTotal, AbuseIPDB, Shodan, AlienVault OTX, CrowdSec, ZeroBounce),
 computes a deterministic 0–100 risk score with an explicit evidence status,
 maps signals to MITRE ATT&CK and can add an optional AI narrative (Groq).
 
@@ -41,7 +41,7 @@ Design rules visible in the code:
    sanitize_ioc + IOCValidator ─┤
    Cache (hit → rebuilt result) ┤
    ProviderAggregator ──────────┼──► VirusTotal · AbuseIPDB · Shodan
-     (worker pool, deadline)    │    AlienVault OTX · GreyNoise · ZeroBounce
+     (worker pool, deadline)    │    AlienVault OTX · CrowdSec · ZeroBounce
    RiskScorer ──────────────────┤
    MITREMapper ─────────────────┤
    AIAnalyzer (optional) ───────┼──► Groq (HTTPS)

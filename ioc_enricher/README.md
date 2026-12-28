@@ -13,7 +13,7 @@ threat-intelligence providers. The web API and frontend are described in the
 
 | Feature | Description |
 |---------|-------------|
-| **Multi-provider TI** | VirusTotal, AbuseIPDB, Shodan, AlienVault OTX, GreyNoise, ZeroBounce — queried concurrently, only those with a configured key |
+| **Multi-provider TI** | VirusTotal, AbuseIPDB, Shodan, AlienVault OTX, CrowdSec, ZeroBounce — queried concurrently, only those with a configured key |
 | **Deterministic scoring** | 0–100 score with per-provider breakdown, reasons and an evidence status (`complete` / `partial` / `insufficient_data`) |
 | **MITRE ATT&CK mapping** | Heuristic tactic/technique mapping from provider signals |
 | **AI narrative layer** | Optional Groq narrative on top of the deterministic result; it never changes the score |
@@ -67,7 +67,7 @@ IOC input
 | **AbuseIPDB** | IPv4, IPv6 | Abuse reports, Tor flag |
 | **Shodan** | IP, Domain | Open ports, CVE ids |
 | **AlienVault OTX** | IP, Domain, URL, Hash | Threat pulses |
-| **GreyNoise** | IPv4, IPv6 | Noise / malicious classification |
+| **CrowdSec** | IPv4, IPv6 | Reputation, attack behaviours |
 | **ZeroBounce** | Email | Validation status, toxic / spam-trap / abuse / disposable, domain age |
 
 ---
@@ -103,7 +103,7 @@ VIRUSTOTAL_API_KEY=
 ABUSEIPDB_API_KEY=
 SHODAN_API_KEY=
 OTX_API_KEY=
-GREYNOISE_API_KEY=
+CROWDSEC_CTI_KEY=
 ZEROBOUNCE_API_KEY=
 
 # Optional AI narrative layer: active only with a GROQ_API_KEY, and it sends
@@ -130,7 +130,7 @@ settings). Every variable and its default is read in
 directory.
 
 API keys are issued by the providers (VirusTotal, AbuseIPDB, Shodan,
-AlienVault OTX, GreyNoise, ZeroBounce); check each provider's own site for
+AlienVault OTX, CrowdSec, ZeroBounce); check each provider's own site for
 sign-up, terms and quotas.
 
 ---
@@ -217,7 +217,7 @@ Maximum points per provider:
 | AbuseIPDB | 25 | Abuse confidence score |
 | AlienVault OTX | 15 | Threat pulse count |
 | Shodan | 10 | High-risk ports + CVE count |
-| GreyNoise | 10 | Malicious classification |
+| CrowdSec | 10 | Malicious reputation |
 | ZeroBounce | 5 | Toxic / spam-trap / abuse / disposable, new domain |
 
 | Score | Risk level |

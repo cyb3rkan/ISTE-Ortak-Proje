@@ -18,7 +18,7 @@ saved through the API have their own store and retention (section 6).
   set (the Docker stack uses `/app/data`).
 - One file per IOC, named `<sha256(IOC)>.json` (64 hex characters): the IOC
   value never appears in a file name.
-- Content: `{"schema": 2, "cached_at": <epoch seconds>, "value": <result>}`.
+- Content: `{"schema": 3, "cached_at": <epoch seconds>, "value": <result>}`.
 - Writes are atomic (temporary file + rename in the same directory). On POSIX
   the directory is owner-only (`0700`) and files `0600`.
 - Debug log lines name entries by a keyed fingerprint, never by the IOC.

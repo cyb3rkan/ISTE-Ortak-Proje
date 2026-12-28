@@ -29,7 +29,7 @@ python -m pytest ioc_enricher/tests/test_scoring_evidence.py ioc_enricher/tests/
 | Class | Checks |
 |---|---|
 | `TestRiskLevel` | Score → level thresholds |
-| `TestRiskScorer` | Per-provider points and caps (VirusTotal 35, AbuseIPDB with Tor bonus, OTX tiers, Shodan ports/CVEs, GreyNoise malicious/RIOT, ZeroBounce), failed providers add 0, total capped at 100, reasons present |
+| `TestRiskScorer` | Per-provider points and caps (VirusTotal 35, AbuseIPDB with Tor bonus, OTX tiers, Shodan ports/CVEs, CrowdSec malicious/safe, ZeroBounce), failed providers add 0, total capped at 100, reasons present |
 | `TestHashModeFloor` | Strong / moderate VirusTotal floors, OTX corroboration, no spike from a weak single provider, IP path unaffected |
 | `TestEicarRecognition` | Known EICAR hashes tagged, no alarmist reasons, hash types only |
 | `TestDetectionConfidenceCalibration` | Benign IP stays low, strong evidence gives high confidence, sparse signals do not inflate it |

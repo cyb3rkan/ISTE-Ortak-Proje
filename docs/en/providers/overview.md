@@ -56,7 +56,7 @@ Details: [Rate Limiter, Timeouts and Circuit Breaker](../features/rate-limiter.m
 | [AbuseIPDB](abuseipdb.md) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 25 |
 | [Shodan](shodan.md) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 10 |
 | [AlienVault OTX](otx.md) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | 15 |
-| [GreyNoise](greynoise.md) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 10 |
+| [CrowdSec](crowdsec.md) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 10 |
 | [ZeroBounce](zerobounce.md) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | 5 |
 
 ---
@@ -69,7 +69,7 @@ Details: [Rate Limiter, Timeouts and Circuit Breaker](../features/rate-limiter.m
 | AbuseIPDB | `ABUSEIPDB_API_KEY` | `Key` header | 60/min, burst 10 |
 | Shodan | `SHODAN_API_KEY` | `key` query parameter | 60/min, burst 10 |
 | AlienVault OTX | `OTX_API_KEY` | `X-OTX-API-KEY` header | 60/min, burst 10 |
-| GreyNoise | `GREYNOISE_API_KEY` | `key` header | 60/min, burst 10 |
+| CrowdSec | `CROWDSEC_CTI_KEY` | `x-api-key` header | 60/min, burst 10 |
 | ZeroBounce | `ZEROBOUNCE_API_KEY` | `api_key` POST form field | 60/min, burst 10 |
 
 Pacing is this process's request budget, not the provider's quota: plans,

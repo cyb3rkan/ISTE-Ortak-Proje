@@ -60,10 +60,13 @@ _OTX = {
     "industries": ["Finance"],
 }
 
-_GREYNOISE = {
-    "noise": True, "riot": False, "classification": "malicious",
-    "actor": "unknown", "category": "isp", "tor": False, "vpn": True,
-    "organization": "Example Org", "asn": "AS64500", "country_code": "NL",
+_CROWDSEC = {
+    "reputation": "malicious", "confidence": "high", "background_noise": "low",
+    "background_noise_score": 2, "scores_overall": {"threat": 4, "total": 3},
+    "behaviors": [{"name": "http:scan", "label": "HTTP Scan"}], "false_positives": [],
+    "classifications": [{"name": "proxy:vpn", "label": "VPN"}], "proxy_or_vpn": True,
+    "first_seen": "2026-09-01T00:00:00+00:00", "last_seen": "2026-12-20T00:00:00+00:00",
+    "as_name": "Example Hosting", "as_num": 64500, "country": "NL",
 }
 
 #: The fields this change adds, per provider.
@@ -72,12 +75,12 @@ _NEW_KEYS = {
     "AbuseIPDB": {"is_tor", "country_name", "hostnames", "recent_reports"},
     "Shodan": {"services", "vulns", "city", "domains"},
     "AlienVault OTX": {"pulse_references", "country_name"},
-    "GreyNoise": {"actor", "category", "tor", "vpn", "organization", "asn", "country_code"},
+    "CrowdSec": set(_CROWDSEC),
 }
 
 _DATA = {
     "VirusTotal": _VT, "AbuseIPDB": _ABUSE, "Shodan": _SHODAN,
-    "AlienVault OTX": _OTX, "GreyNoise": _GREYNOISE,
+    "AlienVault OTX": _OTX, "CrowdSec": _CROWDSEC,
 }
 
 
@@ -96,10 +99,10 @@ def test_virustotal_file_and_registrar_values() -> None:
     assert (out["md5"], out["sha1"], out["sha256"]) == ("d" * 32, "e" * 40, "f" * 64)
 
 
-def test_greynoise_values() -> None:
-    out = safe_provider_summary("GreyNoise", _GREYNOISE)
-    assert {k: out[k] for k in _NEW_KEYS["GreyNoise"]} == {
-        k: _GREYNOISE[k] for k in _NEW_KEYS["GreyNoise"]
+def test_crowdsec_values() -> None:
+    out = safe_provider_summary("CrowdSec", _CROWDSEC)
+    assert {k: out[k] for k in _NEW_KEYS["CrowdSec"]} == {
+        k: _CROWDSEC[k] for k in _NEW_KEYS["CrowdSec"]
     }
 
 
@@ -232,12 +235,18 @@ def test_no_new_field_is_an_everyday_field() -> None:
     # OTX ``tags`` / ``industries`` / ``malware_families`` were allow-listed
     # but never produced; all three are SOC detail, not plain-report facts.
     new = set().union(*_NEW_KEYS.values()) | {"tags", "industries", "malware_families"}
+    # CrowdSec is new as a whole; its plain-report fields are checked below.
+    new -= {"last_seen"}
     assert not new & EVERYDAY_SUMMARY_KEYS
 
 
 def test_everyday_view_drops_the_new_fields() -> None:
     shaped = shape_for_audience(_dto(), "everyday")
     for provider in shaped.providers:
+        if provider.name == "CrowdSec":
+            assert set(provider.data_summary) == {
+                "reputation", "background_noise", "false_positives", "last_seen"}
+            continue
         assert set(provider.data_summary) <= EVERYDAY_SUMMARY_KEYS, provider.name
         assert not (_NEW_KEYS[provider.name] & set(provider.data_summary)), provider.name
     dumped = json.dumps(shaped.model_dump(mode="json"))

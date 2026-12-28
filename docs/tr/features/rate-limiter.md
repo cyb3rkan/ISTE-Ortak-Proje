@@ -36,7 +36,7 @@ uygulanır. Çağıran token'ını bucket kilidi altında ayırır, sırasını 
 | AbuseIPDB | 60 | 10 |
 | Shodan | 60 | 10 |
 | AlienVault OTX | 60 | 10 |
-| GreyNoise | 60 | 10 |
+| CrowdSec | 60 | 10 |
 | ZeroBounce | 60 | 10 |
 | diğer adlar | 30 | 5 |
 
@@ -47,7 +47,8 @@ Günlük veya haftalık kotalar modellenmez: biri bittiğinde sağlayıcı HTTP 
 döner (bkz. bölüm 4). VirusTotal dakikalık ve günlük kotayı aynı hatayla
 (`QuotaExceededError`) bildirir; duraklamadan sonraki ilk istek de bu hatayı
 alırsa günlük kotanın dolduğu varsayılır ve key saatte bir ile 00:00 UTC'den
-hemen sonra tek istekle denenir.
+hemen sonra tek istekle denenir. CrowdSec aylık sayar: HTTP 429 yanıtı key'i
+bir saat duraklatır ve yanıt beklenmek yerine bırakılır (`monthly_quota`).
 
 ### Hız ayarlarını değiştirmek
 

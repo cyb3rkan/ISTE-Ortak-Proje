@@ -4,7 +4,7 @@
 
 IOC Enricher; IPv4/IPv6 adreslerini, alan adlarını, URL'leri, MD5/SHA1/SHA256
 hash'lerini ve e-posta adreslerini en fazla altı tehdit istihbaratı
-sağlayıcısıyla (VirusTotal, AbuseIPDB, Shodan, AlienVault OTX, GreyNoise,
+sağlayıcısıyla (VirusTotal, AbuseIPDB, Shodan, AlienVault OTX, CrowdSec,
 ZeroBounce) zenginleştirir, açık bir kanıt durumuyla deterministik 0–100 risk
 skoru hesaplar, sinyalleri MITRE ATT&CK'e eşler ve isteğe bağlı bir AI
 anlatısı (Groq) ekleyebilir.
@@ -41,7 +41,7 @@ Kodda görülen tasarım kuralları:
    sanitize_ioc + IOCValidator ─┤
    Cache (isabet → yeniden kurulan sonuç)
    ProviderAggregator ──────────┼──► VirusTotal · AbuseIPDB · Shodan
-     (worker havuzu, süre)      │    AlienVault OTX · GreyNoise · ZeroBounce
+     (worker havuzu, süre)      │    AlienVault OTX · CrowdSec · ZeroBounce
    RiskScorer ──────────────────┤
    MITREMapper ─────────────────┤
    AIAnalyzer (isteğe bağlı) ───┼──► Groq (HTTPS)

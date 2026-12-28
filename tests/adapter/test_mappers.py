@@ -204,7 +204,7 @@ class TestRiskBreakdown:
             abuseipdb = "not-a-number"  # must be dropped
             shodan = True  # bool excluded
             otx = 0
-            greynoise = 0
+            crowdsec = 0
             zerobounce = 0
 
         object.__setattr__(result.risk_score, "breakdown", _FakeBreakdown())

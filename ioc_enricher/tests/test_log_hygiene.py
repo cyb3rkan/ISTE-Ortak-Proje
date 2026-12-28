@@ -257,7 +257,7 @@ class _NoProviders(Config):
     ABUSEIPDB_API_KEY = ""
     SHODAN_API_KEY = ""
     OTX_API_KEY = ""
-    GREYNOISE_API_KEY = ""
+    CROWDSEC_CTI_KEY = ""
     ZEROBOUNCE_API_KEY = ""
 
 

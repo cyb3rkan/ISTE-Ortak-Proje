@@ -59,7 +59,7 @@ _KEY_REJECTED = frozenset({"invalid", "permission_denied"})
 
 router = APIRouter(tags=["provider-keys"], prefix="/me/provider-keys")
 
-ProviderId = Literal["virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"]
+ProviderId = Literal["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"]
 KeyStatus = Literal[
     "not_configured", "saved_unverified", "verified", "invalid", "permission_denied",
     "rate_limited", "provider_unreachable", "unexpected_error",

@@ -333,7 +333,7 @@ yoksa (veya yalnızca `X-API-Key` varsa) 401. Kullanıcı auth'u kapalıysa 404.
   "last4": "cdef" | null, "updated_at": "2026-10-31T10:00:00Z" | null,
   "checked_at": "2026-10-31T10:05:00Z" | null, "server_key_configured": true }
 ```
-`provider` ∈ `virustotal, abuseipdb, shodan, otx, greynoise, zerobounce`.
+`provider` ∈ `virustotal, abuseipdb, shodan, otx, crowdsec, zerobounce`.
 Ham key **hiçbir yanıtta dönmez**; `last4` yalnızca 16+ karakterli key'lerde dolu.
 
 | Uç nokta | İstek | Yanıt |

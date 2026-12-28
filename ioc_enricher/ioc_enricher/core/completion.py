@@ -4,7 +4,8 @@ Which provider answers of a result are still missing, and when to ask again.
 A provider that was rate limited, timed out or failed temporarily is *pending*:
 the same request, sent again later, asks only that provider. After
 :data:`MAX_ATTEMPTS` temporary failures, or on a permanent error (rejected key,
-bad request), it is *failed* and never asked again for this cached result.
+bad request), it is *failed* and never asked again for this cached result. So
+is one whose *monthly* quota may be used up: waiting would not bring it back.
 Requests held back by a rate limit are not attempts.
 """
 from __future__ import annotations
@@ -40,6 +41,8 @@ def missing_state(result: ProviderResult) -> Optional[Tuple[str, str]]:
     if is_answer(result) or result.status == ProviderStatus.UNSUPPORTED:
         return None
     if result.status == ProviderStatus.RATE_LIMITED:
+        if result.failure == "monthly_quota":
+            return FAILED, "monthly_quota"
         return PENDING, "minute_limit"
     temporary = result.failure in ("temporary", "not_sent") or (
         result.status == ProviderStatus.TIMEOUT and result.failure is None

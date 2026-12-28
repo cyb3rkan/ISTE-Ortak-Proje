@@ -11,7 +11,7 @@ A technique is only emitted when a provider signal *specifically* supports
 it, and every entry carries a ``basis``:
 
 * ``observed``   — the provider directly observed the behaviour
-                   (GreyNoise sensors seeing the IP scan the internet).
+                   (CrowdSec engines seeing the IP scan them).
 * ``reported``   — threat-intel reports / categories attribute the
                    behaviour (VT "command and control" category, AbuseIPDB
                    brute-force reports, OTX pulse titled "… C2 …").
@@ -30,6 +30,7 @@ import re
 from dataclasses import replace
 from typing import Any, Dict, Iterable, List
 
+from ..core.scoring import crowdsec_vouches
 from ..models.ioc import IOCType
 from ..models.result import MITREEntry, ProviderResult
 from ..utils.logger import get_logger
@@ -188,12 +189,17 @@ class MITREMapper:
             _add(_EXPL_PUBLIC_APPS, "contextual",
                  f"Shodan: {len(vulns)} exposed CVE(s) ({', '.join(map(str, vulns[:3]))}).")
 
-        # --- GreyNoise signals ---
-        gn = self._data(provider_results, "GreyNoise")
-        if gn and gn.get("noise") and not gn.get("riot"):
-            _add(_SCANNING_ENTRY, "observed",
-                 "GreyNoise: sensors observed internet-wide scanning "
-                 f"(classification={gn.get('classification', 'unknown')}).")
+        # --- CrowdSec signals (not for an IP CrowdSec itself vouches for) ---
+        crowdsec = self._data(provider_results, "CrowdSec")
+        if crowdsec and not crowdsec_vouches(crowdsec):
+            scans = [
+                b["name"] for b in crowdsec.get("behaviors") or []
+                if isinstance(b, dict) and str(b.get("name")).endswith(":scan")
+            ]
+            if scans:
+                _add(_SCANNING_ENTRY, "observed",
+                     f"CrowdSec: scanning observed ({', '.join(scans[:3])}; "
+                     f"reputation={crowdsec.get('reputation', 'unknown')}).")
 
         # --- OTX signals (only C2-specific pulse titles/tags count) ---
         otx = self._data(provider_results, "AlienVault OTX")

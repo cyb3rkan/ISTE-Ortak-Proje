@@ -134,7 +134,7 @@ def test_list_starts_empty_for_every_provider(env):
     body = resp.json()
     assert body["encryption_configured"] is True
     keys = _by_provider(resp)
-    assert set(keys) == {"virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"}
+    assert set(keys) == {"virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"}
     assert all(k["status"] == "not_configured" and k["last4"] is None for k in keys.values())
     assert keys["virustotal"]["name"] == "VirusTotal"
     assert isinstance(keys["virustotal"]["server_key_configured"], bool)

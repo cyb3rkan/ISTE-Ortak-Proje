@@ -321,11 +321,11 @@ class TestConflictingSourcesAreExplained:
     def test_detections_against_benign_infrastructure_keep_both_sides(self) -> None:
         results = {
             "VirusTotal": _ok("VirusTotal", {"malicious_count": 30, "total_engines": 90}),
-            "GreyNoise": _ok("GreyNoise", {"classification": "benign", "riot": True, "noise": False}),
+            "CrowdSec": _ok("CrowdSec", {"reputation": "safe"}),
         }
         risk = _score(results, "203.0.113.30", IOCType.IPV4)
         assert any("30/90" in r for r in risk.reasons)
-        assert any("RIOT" in r for r in risk.reasons)
+        assert any("CrowdSec" in r and "güvenilir" in r for r in risk.reasons)
 
     def test_clean_virustotal_alone_is_not_called_a_conflict(self) -> None:
         risk = _score({"VirusTotal": _ok("VirusTotal", _VT_CLEAN)}, "203.0.113.20", IOCType.IPV4)
@@ -337,7 +337,7 @@ class TestConflictingSourcesAreExplained:
 # ---------------------------------------------------------------------------
 
 _ENVELOPE = {"virustotal": 35, "abuseipdb": 25, "otx": 15, "shodan": 10,
-             "greynoise": 10, "zerobounce": 5}
+             "crowdsec": 10, "zerobounce": 5}
 
 _CONSISTENCY_CASES = [
     pytest.param({}, f"{_IP_URL}/index.html", IOCType.URL, id="pattern-only"),
@@ -359,7 +359,7 @@ _CONSISTENCY_CASES = [
         "VirusTotal": _ok("VirusTotal", _VT_CLEAN),
         "AbuseIPDB": _ok("AbuseIPDB", {"abuse_confidence_score": 100, "is_tor": True}),
         "Shodan": _ok("Shodan", {"ports": [22, 23, 3389, 445], "vulns": ["CVE-1", "CVE-2", "CVE-3"]}),
-        "GreyNoise": _ok("GreyNoise", {"classification": "malicious", "noise": True}),
+        "CrowdSec": _ok("CrowdSec", {"reputation": "malicious"}),
     }, "203.0.113.40", IOCType.IPV4, id="conflicting-ip"),
     pytest.param({
         "ZeroBounce": _ok("ZeroBounce", {

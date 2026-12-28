@@ -53,7 +53,7 @@ in the root [`SECURITY.md`](../../../SECURITY.md).
 | VirusTotal | `x-apikey` header |
 | AbuseIPDB | `Key` header |
 | AlienVault OTX | `X-OTX-API-KEY` header |
-| GreyNoise | `key` header |
+| CrowdSec | `x-api-key` header |
 | ZeroBounce | `api_key` POST form field (never in the URL) |
 | Shodan | `key` **URL query parameter** (the Shodan API requires it) |
 | Groq | `Authorization: Bearer` header |

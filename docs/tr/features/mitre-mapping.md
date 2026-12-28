@@ -21,7 +21,7 @@ Testler: `ioc_enricher/tests/test_aggregator_mitre.py`.
 
 | `basis` | Anlamı | Örnek |
 |---|---|---|
-| `observed` | Sağlayıcı davranışı doğrudan gözlemledi | GreyNoise sensörleri IP'nin tarama yaptığını gördü |
+| `observed` | Sağlayıcı davranışı doğrudan gözlemledi | CrowdSec motorları IP'nin tarama yaptığını gördü |
 | `reported` | Tehdit istihbaratı raporları veya kategoriler davranışı atfediyor | AbuseIPDB kaba kuvvet raporları, VirusTotal C2 kategorisi |
 | `contextual` | Davranışı *mümkün kılabilecek* altyapı veya açıklık | Tor çıkış düğümü, açıktaki CVE'ler, sızmış kimlik bilgileri |
 
@@ -40,7 +40,7 @@ Testler: `ioc_enricher/tests/test_aggregator_mitre.py`.
 | Rapor kategorisi 18 (Brute-Force) veya 22 (SSH) | AbuseIPDB | T1110 Brute Force | Credential Access | reported |
 | Rapor kategorisi 21 (Web App Attack) | AbuseIPDB | T1190 Exploit Public-Facing Application | Initial Access | reported |
 | Hosttaki CVE kimlikleri | Shodan | T1190 Exploit Public-Facing Application | Initial Access | contextual |
-| Gürültü (tarama) ve RIOT değil | GreyNoise | T1595 Active Scanning | Reconnaissance | observed |
+| `…:scan` davranışı ve güvenilir sayılmayan IP | CrowdSec | T1595 Active Scanning | Reconnaissance | observed |
 | C2 terimi içeren pulse adı | AlienVault OTX | T1071 Application Layer Protocol | Command and Control | reported |
 | Toxic adres (kötüye kullanım/spam, bot hesabı) | ZeroBounce | T1566 Phishing | Initial Access | contextual |
 

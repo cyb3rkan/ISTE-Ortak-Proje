@@ -16,7 +16,7 @@ from typing import Callable, Dict
 from ....models.result import ProviderStatus
 from ....providers import (
     AbuseIPDBProvider,
-    GreyNoiseProvider,
+    CrowdSecProvider,
     OTXProvider,
     ShodanProvider,
     VirusTotalProvider,
@@ -32,7 +32,7 @@ _PROBES: Dict[str, tuple] = {
     "abuseipdb": (AbuseIPDBProvider, "lookup_ip", "8.8.8.8"),
     "shodan": (ShodanProvider, "lookup_ip", "8.8.8.8"),
     "otx": (OTXProvider, "lookup_ip", "8.8.8.8"),
-    "greynoise": (GreyNoiseProvider, "lookup_ip", "8.8.8.8"),
+    "crowdsec": (CrowdSecProvider, "lookup_ip", "8.8.8.8"),
     "zerobounce": (ZeroBounceProvider, "lookup_email", "valid@example.com"),
 }
 
@@ -42,7 +42,7 @@ PROVIDER_NAMES: Dict[str, str] = {
     "abuseipdb": "AbuseIPDB",
     "shodan": "Shodan",
     "otx": "AlienVault OTX",
-    "greynoise": "GreyNoise",
+    "crowdsec": "CrowdSec",
     "zerobounce": "ZeroBounce",
 }
 
@@ -52,7 +52,7 @@ SERVER_KEY_ATTRS: Dict[str, str] = {
     "abuseipdb": "ABUSEIPDB_API_KEY",
     "shodan": "SHODAN_API_KEY",
     "otx": "OTX_API_KEY",
-    "greynoise": "GREYNOISE_API_KEY",
+    "crowdsec": "CROWDSEC_CTI_KEY",
     "zerobounce": "ZEROBOUNCE_API_KEY",
 }
 
@@ -84,7 +84,8 @@ def check_provider_key(provider: str, api_key: str) -> str:
         return "provider_unreachable"
     error = result.error or ""
     if _HTTP_403.search(error):
-        return "permission_denied"
+        # CrowdSec refuses an invalid key with 403, not 401.
+        return "invalid" if provider == "crowdsec" else "permission_denied"
     if _HTTP_401.search(error) or _REJECTED.search(error):
         return "invalid"
     if result.status == ProviderStatus.ERROR:

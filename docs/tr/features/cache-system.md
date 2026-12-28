@@ -19,7 +19,7 @@ Burada anlatılan davranışı `ioc_enricher/tests/test_cache_lifecycle.py` ve
   yığını `/app/data` kullanır).
 - IOC başına bir dosya, adı `<sha256(IOC)>.json` (64 hex karakter): IOC
   değeri hiçbir zaman dosya adında yer almaz.
-- İçerik: `{"schema": 2, "cached_at": <epoch saniye>, "value": <sonuç>}`.
+- İçerik: `{"schema": 3, "cached_at": <epoch saniye>, "value": <sonuç>}`.
 - Yazmalar atomiktir (aynı dizinde geçici dosya + yeniden adlandırma). POSIX'te
   dizin yalnızca sahibine açıktır (`0700`), dosyalar `0600`.
 - Debug log satırları kayıtları IOC ile değil, anahtarlı bir parmak iziyle

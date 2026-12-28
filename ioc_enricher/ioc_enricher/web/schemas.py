@@ -208,13 +208,13 @@ class RiskDTO(BaseModel):
     unavailable_providers: Optional[List[str]] = None
     # What to show: ``level``, or "UNKNOWN" for insufficient_data.
     verdict: Optional[str] = None
-    # VirusTotal detections contradict GreyNoise RIOT / the AbuseIPDB
+    # VirusTotal detections contradict CrowdSec (safe / benign / false positive) or the AbuseIPDB
     # whitelist, or the IP belongs to a known internet scanner.
     requires_human_review: Optional[bool] = None
     # Which of the two: "conflict" | "scanner". Absent without a review.
     review_cause: Optional[str] = None
     # LOW, VirusTotal answered with 0 malicious and 0 suspicious, and neither AbuseIPDB nor
-    # GreyNoise reports anything adverse. Only then may a client
+    # CrowdSec reports anything adverse. Only then may a client
     # say that no threat is known.
     no_known_threat: Optional[bool] = None
 
@@ -285,8 +285,9 @@ class ProviderCompletionDTO(BaseModel):
     name: str
     state: Literal["pending", "failed"]
     # "daily_quota" is inferred: VirusTotal reports every quota the same way.
+    # "monthly_quota" (CrowdSec, always "failed"): the month's quota may be used up.
     reason: Literal[
-        "minute_limit", "daily_quota", "temporary_error",
+        "minute_limit", "daily_quota", "monthly_quota", "temporary_error",
         "attempts_exhausted", "key_rejected", "provider_error",
     ]
     retry_after_seconds: Optional[int] = None

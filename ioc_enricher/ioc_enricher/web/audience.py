@@ -36,9 +36,16 @@ AUDIENCE_RANK = {EVERYDAY: 0, ANALYST: 1, ADMIN: 2}
 #: including OTX ``malware_families``, which only the SOC views carry.
 EVERYDAY_SUMMARY_KEYS = frozenset({
     "abuse_confidence_score", "total_reports", "last_reported_at", "is_whitelisted",
-    "classification", "noise", "riot", "last_seen",
+    "last_seen",
+    # Reports saved while GreyNoise was a provider.
+    "classification", "noise", "riot",
     "pulse_count", "last_analysis_date", "ports",
 })
+
+#: The same, for names another provider uses with a different meaning.
+_EVERYDAY_PROVIDER_KEYS = {
+    "CrowdSec": frozenset({"reputation", "background_noise", "false_positives"}),
+}
 
 #: Risk fields the plain report uses; the rest (calibration, floors,
 #: adjustments, raw signals) is analyst detail.
@@ -89,8 +96,9 @@ def _make_everyday(dto: EnrichmentDTO) -> None:
         if name not in _EVERYDAY_RISK_FIELDS:
             setattr(risk, name, [] if name == "reasons" else None)
     for provider in dto.providers:
+        allowed = EVERYDAY_SUMMARY_KEYS | _EVERYDAY_PROVIDER_KEYS.get(provider.name, frozenset())
         provider.data_summary = {
-            k: v for k, v in provider.data_summary.items() if k in EVERYDAY_SUMMARY_KEYS
+            k: v for k, v in provider.data_summary.items() if k in allowed
         }
         provider.response_time_ms = None
         provider.error = None
@@ -173,6 +181,7 @@ _STATUS_TR = {
 
 
 _MISSING_TR = {"pending": "bekleniyor", "failed": "tamamlanamadı"}
+_REASON_TR = {"monthly_quota": " (aylık kota dolmuş olabilir)"}
 
 
 def _md(text: Any) -> str:
@@ -197,7 +206,7 @@ def everyday_markdown(dto: EnrichmentDTO) -> str:
         level = _LEVEL_TR.get(str(risk.level).upper(), _md(risk.level))
     cause = _REVIEW_CAUSE_TR.get(risk.review_cause or "", "")
     missing = [
-        f"- **Not:** {_md(p.name)} {_MISSING_TR[p.state]}; bu sonuç kesin değildir."
+        f"- **Not:** {_md(p.name)} {_MISSING_TR[p.state]}{_REASON_TR.get(p.reason, '')}; bu sonuç kesin değildir."
         for p in (dto.completion.providers if dto.completion else [])
     ]
     lines: List[str] = [

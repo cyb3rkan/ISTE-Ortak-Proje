@@ -146,7 +146,7 @@ class Config:
     ABUSEIPDB_API_KEY: str = os.getenv("ABUSEIPDB_API_KEY", "")
     SHODAN_API_KEY: str = os.getenv("SHODAN_API_KEY", "")
     OTX_API_KEY: str = os.getenv("OTX_API_KEY", "")
-    GREYNOISE_API_KEY: str = os.getenv("GREYNOISE_API_KEY", "")
+    CROWDSEC_CTI_KEY: str = os.getenv("CROWDSEC_CTI_KEY", "")
     ZEROBOUNCE_API_KEY: str = os.getenv("ZEROBOUNCE_API_KEY", "")
 
     # ------------------------------------------------------------------
@@ -206,7 +206,7 @@ class Config:
     # of pinning a worker.
     RATE_LIMIT_MAX_WAIT_SECONDS: float = _env_float("RATE_LIMIT_MAX_WAIT_SECONDS", 20.0, 0.0, 300.0)
     # Per-minute pacing overrides, "Name=requests_per_minute[:burst];...",
-    # e.g. "VirusTotal=500:10;GreyNoise=30:5". Empty keeps the built-in
+    # e.g. "VirusTotal=500:10;CrowdSec=30:5". Empty keeps the built-in
     # defaults (see utils/rate_limiter.py).
     PROVIDER_RATE_LIMITS: str = os.getenv("PROVIDER_RATE_LIMITS", "")
 
@@ -340,7 +340,7 @@ class Config:
             "AbuseIPDB": bool(cls.ABUSEIPDB_API_KEY),
             "Shodan": bool(cls.SHODAN_API_KEY),
             "AlienVault OTX": bool(cls.OTX_API_KEY),
-            "GreyNoise": bool(cls.GREYNOISE_API_KEY),
+            "CrowdSec": bool(cls.CROWDSEC_CTI_KEY),
             "ZeroBounce": bool(cls.ZEROBOUNCE_API_KEY),
             "Groq (AI layer)": cls.ai_enabled(),
         }
@@ -359,7 +359,7 @@ class Config:
             cls.ABUSEIPDB_API_KEY,
             cls.SHODAN_API_KEY,
             cls.OTX_API_KEY,
-            cls.GREYNOISE_API_KEY,
+            cls.CROWDSEC_CTI_KEY,
             cls.ZEROBOUNCE_API_KEY,
         ]):
             warnings.append(

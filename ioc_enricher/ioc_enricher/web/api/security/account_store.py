@@ -10,7 +10,8 @@ Schema and migrations
 ---------------------
 The schema version is ``PRAGMA user_version``. Opening the store applies any
 pending migration from :data:`_MIGRATIONS` inside one ``BEGIN IMMEDIATE``
-transaction; migrations only ever add — nothing is dropped or rewritten. A
+transaction; migrations only add, except v10, which removed the keys of a
+dropped provider. A
 file whose version is *newer* than this code knows is refused (fail closed)
 rather than downgraded.
 
@@ -77,7 +78,7 @@ UNVERIFIED_ACCOUNT_TTL_SECONDS = 86_400
 _DAY_SECONDS = 86_400
 
 #: Providers a user may store an API key for (``RiskDTO.breakdown`` ids).
-PROVIDER_IDS = ("virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce")
+PROVIDER_IDS = ("virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce")
 #: States of a stored key. Only a real provider check produces "verified".
 PROVIDER_KEY_STATUSES = (
     "saved_unverified", "verified", "invalid", "permission_denied",
@@ -206,6 +207,33 @@ _MIGRATIONS = (
     """
     ALTER TABLE admin_audit ADD COLUMN target_username TEXT;
     ALTER TABLE users ADD COLUMN last_login_at INTEGER;
+    """,
+    # v10: CrowdSec replaces GreyNoise. SQLite cannot change a CHECK in place,
+    # so the table is rebuilt; stored GreyNoise keys are deleted, every other
+    # key is copied unchanged.
+    """
+    CREATE TABLE provider_keys_v10 (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL CHECK (provider IN
+            ('virustotal', 'abuseipdb', 'shodan', 'otx', 'crowdsec', 'zerobounce')),
+        nonce BLOB NOT NULL,
+        ciphertext BLOB NOT NULL,
+        last4 TEXT,
+        status TEXT NOT NULL DEFAULT 'saved_unverified',
+        checked_at INTEGER,
+        updated_at INTEGER NOT NULL,
+        fingerprint TEXT,
+        PRIMARY KEY (user_id, provider)
+    );
+    INSERT INTO provider_keys_v10
+        (user_id, provider, nonce, ciphertext, last4, status, checked_at, updated_at, fingerprint)
+        SELECT user_id, provider, nonce, ciphertext, last4, status, checked_at, updated_at,
+               fingerprint
+        FROM provider_keys WHERE provider != 'greynoise';
+    DROP TABLE provider_keys;
+    ALTER TABLE provider_keys_v10 RENAME TO provider_keys;
+    CREATE UNIQUE INDEX idx_provider_keys_fingerprint
+        ON provider_keys (provider, fingerprint) WHERE fingerprint IS NOT NULL;
     """,
 )
 

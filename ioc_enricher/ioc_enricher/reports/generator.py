@@ -277,7 +277,7 @@ class ReportGenerator:
             row("  AbuseIPDB", str(rs.breakdown.abuseipdb)),
             row("  OTX", str(rs.breakdown.otx)),
             row("  Shodan", str(rs.breakdown.shodan)),
-            row("  GreyNoise", str(rs.breakdown.greynoise)),
+            row("  CrowdSec", str(rs.breakdown.crowdsec)),
             row("  ZeroBounce", str(rs.breakdown.zerobounce)),
             sep,
         ]
@@ -394,7 +394,7 @@ class ReportGenerator:
             f"| AbuseIPDB | {bd.abuseipdb} |",
             f"| AlienVault OTX | {bd.otx} |",
             f"| Shodan | {bd.shodan} |",
-            f"| GreyNoise | {bd.greynoise} |",
+            f"| CrowdSec | {bd.crowdsec} |",
             f"| ZeroBounce | {bd.zerobounce} |",
         ]
         # Non-provider deterministic components, so the table sums to Total.

@@ -127,7 +127,7 @@ def test_tor_exit_nodes_keep_their_score(malicious):
 
 
 @pytest.mark.parametrize("trusted", [
-    _ok("GreyNoise", classification="benign", riot=True, noise=False),
+    _ok("CrowdSec", reputation="safe", false_positives=[]),
     _ok("AbuseIPDB", abuse_confidence_score=0, total_reports=3, is_whitelisted=True),
 ])
 def test_trusted_infrastructure_is_sent_to_a_human_instead(trusted):
@@ -281,7 +281,7 @@ def test_the_review_flag_is_shown_with_and_without_ai(with_ai):
 def test_the_batch_line_asks_for_a_review():
     import importlib
     cli = importlib.import_module("ioc_enricher.cli.main")
-    result = _result(_vt(12), _ok("GreyNoise", riot=True), value=IP, kind=IOCType.IPV4)
+    result = _result(_vt(12), _ok("CrowdSec", reputation="benign"), value=IP, kind=IOCType.IPV4)
     result.ai_analysis = None
     assert "human review required" in cli._evidence_note(result)
     clean = _result(_vt(0), value=IP, kind=IOCType.IPV4)
@@ -296,10 +296,10 @@ def test_the_batch_line_asks_for_a_review():
     (_abuse(confidence=1), 0, False),
     (_abuse(confidence=0), 0, True),
     (_abuse(confidence=0, is_tor=True), 5, False),
-    (_ok("GreyNoise", classification="malicious", noise=True), 10, False),
-    (_ok("GreyNoise", classification="unknown", noise=True), 3, False),
-    (_ok("GreyNoise", classification="benign", noise=False), 0, True),
-    (_ok("GreyNoise", classification="benign", riot=True, noise=False), 0, True),
+    (_ok("CrowdSec", reputation="malicious"), 10, False),
+    (_ok("CrowdSec", reputation="suspicious"), 3, False),
+    (_ok("CrowdSec", reputation="known"), 0, True),
+    (_ok("CrowdSec", reputation="safe", false_positives=[]), 0, True),
     (_ok("AlienVault OTX", pulse_count=50), 15, True),  # mentions, not a verdict
 ])
 def test_an_adverse_signal_hides_no_known_threat_but_keeps_the_score(other, score, expected):
@@ -312,9 +312,9 @@ def test_an_adverse_signal_hides_no_known_threat_but_keeps_the_score(other, scor
 
 @pytest.mark.parametrize("results,cause", [
     ((_vt(12), _abuse("censys.com")), "scanner"),
-    ((_vt(12), _ok("GreyNoise", riot=True)), "conflict"),
+    ((_vt(12), _ok("CrowdSec", reputation="benign")), "conflict"),
     ((_vt(12), _abuse(confidence=0, is_whitelisted=True)), "conflict"),
-    ((_vt(12), _abuse("censys.com"), _ok("GreyNoise", riot=True)), "conflict"),  # both
+    ((_vt(12), _abuse("censys.com"), _ok("CrowdSec", reputation="benign")), "conflict"),  # both
     ((_vt(12), _abuse("evil.example")), None),
     ((_vt(4), _abuse("censys.com")), None),
 ])

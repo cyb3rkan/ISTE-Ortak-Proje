@@ -57,7 +57,7 @@ Ayrıntılar: [Rate Limiter, Zaman Aşımları ve Circuit Breaker](../features/r
 | [AbuseIPDB](abuseipdb.md) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 25 |
 | [Shodan](shodan.md) | ✅ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | 10 |
 | [AlienVault OTX](otx.md) | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ❌ | 15 |
-| [GreyNoise](greynoise.md) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 10 |
+| [CrowdSec](crowdsec.md) | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | 10 |
 | [ZeroBounce](zerobounce.md) | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | 5 |
 
 ---
@@ -70,7 +70,7 @@ Ayrıntılar: [Rate Limiter, Zaman Aşımları ve Circuit Breaker](../features/r
 | AbuseIPDB | `ABUSEIPDB_API_KEY` | `Key` başlığı | 60/dk, burst 10 |
 | Shodan | `SHODAN_API_KEY` | `key` query parametresi | 60/dk, burst 10 |
 | AlienVault OTX | `OTX_API_KEY` | `X-OTX-API-KEY` başlığı | 60/dk, burst 10 |
-| GreyNoise | `GREYNOISE_API_KEY` | `key` başlığı | 60/dk, burst 10 |
+| CrowdSec | `CROWDSEC_CTI_KEY` | `x-api-key` başlığı | 60/dk, burst 10 |
 | ZeroBounce | `ZEROBOUNCE_API_KEY` | `api_key` POST form alanı | 60/dk, burst 10 |
 
 Hız ayarı bu sürecin istek bütçesidir, sağlayıcının kotası değildir: planlar,

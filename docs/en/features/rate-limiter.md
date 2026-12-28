@@ -37,7 +37,7 @@ reserves its token under the bucket lock and then waits for its turn
 | AbuseIPDB | 60 | 10 |
 | Shodan | 60 | 10 |
 | AlienVault OTX | 60 | 10 |
-| GreyNoise | 60 | 10 |
+| CrowdSec | 60 | 10 |
 | ZeroBounce | 60 | 10 |
 | any other name | 30 | 5 |
 
@@ -48,7 +48,9 @@ weekly quotas are not modelled: when one runs out the provider answers HTTP 429
 (see section 4). VirusTotal reports the minute and the daily quota with the same
 error (`QuotaExceededError`); when the first request after a pause gets it too,
 the daily quota is taken to be used up, and the key is probed with one request
-every hour and right after 00:00 UTC.
+every hour and right after 00:00 UTC. CrowdSec counts requests per month: its
+HTTP 429 pauses the key for an hour and the answer is given up
+(`monthly_quota`) instead of being awaited.
 
 ### Overriding the pacing
 

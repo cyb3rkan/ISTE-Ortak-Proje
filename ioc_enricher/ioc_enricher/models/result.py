@@ -141,7 +141,7 @@ class ScoreBreakdown:
     abuseipdb: int = 0
     shodan: int = 0
     otx: int = 0
-    greynoise: int = 0
+    crowdsec: int = 0
     zerobounce: int = 0
 
     def total(self) -> int:
@@ -151,7 +151,7 @@ class ScoreBreakdown:
             + self.abuseipdb
             + self.shodan
             + self.otx
-            + self.greynoise
+            + self.crowdsec
             + self.zerobounce,
         )
 
@@ -228,13 +228,13 @@ class RiskScore:
     # Providers that were queried but failed (error / timeout / rate limit).
     unavailable_providers: List[str] = field(default_factory=list)
     # True when VirusTotal detections contradict a source that vouches for the
-    # IP (GreyNoise RIOT, AbuseIPDB whitelist): a person has to decide.
+    # IP (CrowdSec safe / benign / false positive, AbuseIPDB whitelist): a person has to decide.
     requires_human_review: Optional[bool] = None
     # Why: "conflict" (a source vouches for the IP) or "scanner" (a known
     # internet scanner). ``None`` when the score asks for no review.
     review_cause: Optional[str] = None
     # True only for a LOW score that VirusTotal's engines confirmed (it
-    # answered, 0 malicious, 0 suspicious) and that AbuseIPDB / GreyNoise do not contradict.
+    # answered, 0 malicious, 0 suspicious) and that AbuseIPDB / CrowdSec do not contradict.
     # ``None`` for results from before this field.
     no_known_threat: Optional[bool] = None
 
@@ -441,7 +441,7 @@ class EnrichmentResult:
                     "abuseipdb": self.risk_score.breakdown.abuseipdb,
                     "shodan": self.risk_score.breakdown.shodan,
                     "otx": self.risk_score.breakdown.otx,
-                    "greynoise": self.risk_score.breakdown.greynoise,
+                    "crowdsec": self.risk_score.breakdown.crowdsec,
                     "zerobounce": self.risk_score.breakdown.zerobounce,
                 },
             },

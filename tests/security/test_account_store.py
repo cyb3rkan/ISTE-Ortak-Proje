@@ -377,8 +377,8 @@ def test_v2_database_gains_provider_keys_without_data_loss(tmp_path):
     assert user is not None and store.list_provider_keys(user.id) == []
     conn = sqlite3.connect(path)
     try:
-        # v9: audit target names and the last sign-in (admin panel).
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 9
+        # v10: CrowdSec replaces GreyNoise.
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 10
         assert conn.execute(
             "SELECT 1 FROM sqlite_master WHERE name = 'username_reservations'"
         ).fetchone()
@@ -546,3 +546,57 @@ def test_reserved_username_is_not_an_account(store):
         store.create_user(username="probe", email="ayse@example.com", password_hash="h")
     assert store.get_by_username("probe") is None
     assert [u.username for u in store.list_users()] == ["ayse"]
+
+
+def test_v10_removes_greynoise_keys_and_nothing_else(tmp_path, monkeypatch):
+    from ioc_enricher.web.api.security import account_store as store_module
+
+    path = tmp_path / "accounts.db"
+    with monkeypatch.context() as old:  # a file exactly as the v9 release left it
+        old.setattr(store_module, "SCHEMA_VERSION", 9)
+        AccountStore(path)._connect(create=True).close()
+    conn = sqlite3.connect(path)
+    conn.executescript("""
+        INSERT INTO users (id, username, email, password_hash, role, created_at, updated_at)
+            VALUES (1, 'ada', 'ada@example.com', 'h1', 'admin', 1, 2),
+                   (2, 'bob', 'bob@example.com', 'h2', 'user', 3, 4);
+        INSERT INTO admin_audit (at, actor, actor_account_id, target_id, action, detail, target_username)
+            VALUES (10, 'bob', 2, 2, 'provider-key-duplicate', 'greynoise', 'bob');
+        INSERT INTO provider_keys (user_id, provider, nonce, ciphertext, last4, status,
+                                   checked_at, updated_at, fingerprint)
+            VALUES (1, 'greynoise', x'01', x'02', 'aaaa', 'verified', 5, 6, 'f1'),
+                   (1, 'virustotal', x'03', x'04', 'bbbb', 'verified', 7, 8, 'f2'),
+                   (2, 'greynoise', x'05', x'06', NULL, 'invalid', NULL, 9, NULL),
+                   (2, 'otx', x'07', x'08', NULL, 'saved_unverified', NULL, 10, NULL);
+    """)
+
+    def dump(table, where="1"):
+        return conn.execute(f"SELECT * FROM {table} WHERE {where} ORDER BY 1, 2").fetchall()
+
+    others = "provider != 'greynoise'"
+    before = dump("users"), dump("admin_audit"), dump("provider_keys", others)
+    conn.close()
+
+    store = AccountStore(path)
+    assert [k.provider for k in store.list_provider_keys(1)] == ["virustotal"]
+    assert [k.provider for k in store.list_provider_keys(2)] == ["otx"]
+    conn = sqlite3.connect(path)
+    try:
+        assert (dump("users"), dump("admin_audit"), dump("provider_keys")) == before
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        with pytest.raises(sqlite3.IntegrityError):  # the new CHECK list
+            conn.execute("INSERT INTO provider_keys (user_id, provider, nonce, ciphertext, updated_at) "
+                         "VALUES (1, 'greynoise', x'01', x'02', 1)")
+    finally:
+        conn.close()
+
+    # The new provider, the one-account-per-key rule and the cascade all work.
+    store.save_provider_key(1, "crowdsec", b"n", b"c", last4=None, fingerprint="f9")
+    with pytest.raises(store_module.ProviderKeyInUse):
+        store.save_provider_key(2, "crowdsec", b"n", b"c", last4=None, fingerprint="f9")
+    with pytest.raises(store_module.ProviderKeyInUse):
+        store.save_provider_key(2, "virustotal", b"n", b"c", last4=None, fingerprint="f2")
+    store.delete_user(2)
+    assert store.list_provider_keys(2) == []

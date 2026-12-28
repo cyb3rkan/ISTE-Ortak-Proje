@@ -123,11 +123,11 @@ class TestMITREMapper:
         ids = [e.technique_id for e in entries]
         assert "T1071" in ids  # C2
 
-    def test_greynoise_noise_maps_scanning(self):
+    def test_crowdsec_scan_behavior_maps_scanning(self):
         results = {
-            "GreyNoise": _success("GreyNoise", {
-                "noise": True, "riot": False, "classification": "malicious"
-            })
+            "CrowdSec": _success("CrowdSec", {
+            "reputation": "malicious", "behaviors": [{"name": "http:scan", "label": "HTTP Scan"}],
+        })
         }
         entries = self.mapper.map(IOCType.IPV4, results)
         ids = [e.technique_id for e in entries]

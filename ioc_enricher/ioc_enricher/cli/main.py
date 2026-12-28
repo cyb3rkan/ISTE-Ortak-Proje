@@ -40,7 +40,7 @@ _BANNER = r"""
 ║          IOC ENRICHER AGENT  v{ver:<10}                          ║
 ║          Threat Intelligence Enrichment & Risk Scoring               ║
 ║                                                                      ║
-║  Providers: VirusTotal · AbuseIPDB · Shodan · OTX · GreyNoise        ║
+║  Providers: VirusTotal · AbuseIPDB · Shodan · OTX · CrowdSec         ║
 ║             ZeroBounce (+ optional AI layer: Groq)                  ║
 ╚══════════════════════════════════════════════════════════════════════╝
 """

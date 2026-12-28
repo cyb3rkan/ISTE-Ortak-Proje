@@ -67,7 +67,7 @@ E2E_ANALYST_USERNAME = "e2e-analyst"
 E2E_ANALYST_EMAIL = "e2e-analyst@example.test"
 # Strict own-key mode: only an account with a verified provider key can
 # analyse. These placeholders are never sent anywhere (the enricher is fake).
-E2E_ANALYST_PROVIDERS = ("virustotal", "abuseipdb", "otx", "greynoise", "shodan")
+E2E_ANALYST_PROVIDERS = ("virustotal", "abuseipdb", "otx", "crowdsec", "shodan")
 # A stored administrator with MFA enabled (the admin panel requires it). The
 # TOTP key is the password's bytes, so the spec can compute codes.
 E2E_PANEL_ADMIN = "e2e-panel-admin"
@@ -167,9 +167,7 @@ _SCORED_FIXTURES = {
             "malicious_count": 13, "suspicious_count": 4, "total_engines": 92,
         }),
         "AlienVault OTX": _ok("AlienVault OTX", {"pulse_count": 50}),
-        "GreyNoise": _ok("GreyNoise", {
-            "classification": "unknown", "noise": False, "riot": False,
-        }),
+        "CrowdSec": _ok("CrowdSec", {"reputation": "unknown"}),
         "Shodan": ProviderResult(
             "Shodan", ProviderStatus.ERROR, error="HTTP 403", response_time=0.05
         ),

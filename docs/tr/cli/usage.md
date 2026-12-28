@@ -199,7 +199,7 @@ $ python -m ioc_enricher --no-banner --status
 📡 Provider Status
 ─────────────────────────────────────────────
   ✅  VirusTotal                Active
-  ❌  GreyNoise                 No API key
+  ❌  CrowdSec                  No API key
   …
   ❌  Groq (AI layer)           No API key
 ```

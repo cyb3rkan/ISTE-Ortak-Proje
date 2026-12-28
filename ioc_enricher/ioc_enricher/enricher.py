@@ -32,7 +32,7 @@ from .providers import (
     AbuseIPDBProvider,
     ShodanProvider,
     OTXProvider,
-    GreyNoiseProvider,
+    CrowdSecProvider,
     ZeroBounceProvider,
 )
 from .reports.generator import ReportGenerator
@@ -46,14 +46,14 @@ log = get_logger(__name__)
 
 
 _PROVIDER_IDS = frozenset(
-    {"virustotal", "abuseipdb", "shodan", "otx", "greynoise", "zerobounce"}
+    {"virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"}
 )
 
 
 #: Display names for user-facing messages, by provider id.
 _PROVIDER_NAMES = {
     "virustotal": "VirusTotal", "abuseipdb": "AbuseIPDB", "shodan": "Shodan",
-    "otx": "AlienVault OTX", "greynoise": "GreyNoise", "zerobounce": "ZeroBounce",
+    "otx": "AlienVault OTX", "crowdsec": "CrowdSec", "zerobounce": "ZeroBounce",
 }
 
 
@@ -610,7 +610,7 @@ class IOCEnricher:
             ("abuseipdb", cfg.ABUSEIPDB_API_KEY, AbuseIPDBProvider),
             ("shodan", cfg.SHODAN_API_KEY, ShodanProvider),
             ("otx", cfg.OTX_API_KEY, OTXProvider),
-            ("greynoise", cfg.GREYNOISE_API_KEY, GreyNoiseProvider),
+            ("crowdsec", cfg.CROWDSEC_CTI_KEY, CrowdSecProvider),
             ("zerobounce", cfg.ZEROBOUNCE_API_KEY, ZeroBounceProvider),
         ]
 

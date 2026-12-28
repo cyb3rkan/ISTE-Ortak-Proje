@@ -11,7 +11,7 @@ call is answered by a local fake: no network, no real key, no live data.
   verdict, from an error and from a provider that is not configured.
 * Counts and flags reach the scorer only with their documented types.
 * VirusTotal's detection ratio counts only engines that returned a verdict.
-* Endpoints match the current references (GreyNoise v3 IP Lookup and
+* Endpoints match the current references (CrowdSec v3 IP Lookup and
   Community API, OTX IPv6 indicator section).
 """
 from __future__ import annotations
@@ -29,7 +29,7 @@ from ioc_enricher.mitre.mapper import MITREMapper
 from ioc_enricher.models import IOCType, ProviderStatus
 from ioc_enricher.providers import (
     AbuseIPDBProvider,
-    GreyNoiseProvider,
+    CrowdSecProvider,
     OTXProvider,
     ShodanProvider,
     VirusTotalProvider,
@@ -55,6 +55,9 @@ class _NoWait:
         return 60.0
 
     def quota_answered(self, provider, *, credential=None) -> None:
+        pass
+
+    def exhaust(self, provider, *, credential=None) -> None:
         pass
 
 
@@ -105,7 +108,7 @@ _NO_EVIDENCE = {"queried": 1, "responded": 0, "failed": 0, "not_found": 1}
 _LOOKUPS = [
     pytest.param(VirusTotalProvider, "lookup_ip", _IP, id="virustotal"),
     pytest.param(AbuseIPDBProvider, "lookup_ip", _IP, id="abuseipdb"),
-    pytest.param(GreyNoiseProvider, "lookup_ip", _IP, id="greynoise"),
+    pytest.param(CrowdSecProvider, "lookup_ip", _IP, id="crowdsec"),
     pytest.param(OTXProvider, "lookup_ip", _IP, id="otx"),
     pytest.param(ShodanProvider, "lookup_ip", _IP, id="shodan"),
     pytest.param(ZeroBounceProvider, "lookup_email", "user@example.com", id="zerobounce"),
@@ -501,191 +504,6 @@ class TestAbuseIPDBContract:
 
 
 # ---------------------------------------------------------------------------
-# GreyNoise
-# ---------------------------------------------------------------------------
-
-_GN_IP_URL = "https://api.greynoise.io/v3/ip/"
-_GN_COMMUNITY_URL = "https://api.greynoise.io/v3/community/"
-
-_GN_SCANNER = {
-    "classification": "malicious", "actor": "unknown",
-    "first_seen": "2026-09-01", "last_seen": "2026-10-20",
-    "tags": [{"id": "0000", "slug": "mirai", "name": "Mirai", "category": "worm",
-              "intention": "malicious"}],
-    "metadata": {"source_country_code": "NL", "organization": "Example Hosting",
-                 "asn": "AS64500", "category": "hosting"},
-    "tor": False, "vpn": True,
-}
-
-_GN_NOT_OBSERVED = {
-    "ip": _IP, "noise": False, "riot": False,
-    "message": "IP not observed scanning the internet or contained in RIOT data set.",
-}
-
-
-def _gn_lookup(scanner=None, business=None):
-    """IP Lookup (GET /v3/ip/{ip}) body in the documented IPResponseV3 shape."""
-    return {
-        "ip": _IP,
-        "business_service_intelligence": (
-            {"found": False, "trust_level": "", "name": "", "category": ""}
-            if business is None else {"found": True, **business}
-        ),
-        "internet_scanner_intelligence": (
-            {"found": False, "classification": ""}
-            if scanner is None else {"found": True, **scanner}
-        ),
-        "request_metadata": {"restricted_fields": []},
-    }
-
-
-def _gn_community(**overrides):
-    """Community API (GET /v3/community/{ip}) 200 body."""
-    body = {
-        "ip": _IP, "noise": True, "riot": False, "classification": "unknown",
-        "name": "unknown", "link": f"https://viz.greynoise.io/ip/{_IP}",
-        "last_seen": "2026-10-20", "message": "Success",
-    }
-    body.update(overrides)
-    return body
-
-
-class TestGreyNoiseContract:
-
-    def test_queries_the_documented_ip_lookup_endpoint(self):
-        provider = _provider(GreyNoiseProvider)
-        mock = _serve(provider, _json(200, _gn_lookup(scanner=_GN_SCANNER)))
-        provider.lookup_ip(_IP)
-        assert _urls(mock) == [_GN_IP_URL + _IP]
-        assert provider._session.headers["key"] == _KEY
-
-    def test_scanner_record_is_read_from_the_v3_schema(self):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(200, _gn_lookup(scanner=_GN_SCANNER)))
-        result = provider.lookup_ip(_IP)
-        assert result.status == ProviderStatus.SUCCESS
-        data = result.data
-        assert (data["noise"], data["riot"], data["classification"]) == (True, False, "malicious")
-        assert data["tags"] == ["Mirai"]
-        assert (data["country_code"], data["organization"], data["asn"], data["category"]) == (
-            "NL", "Example Hosting", "AS64500", "hosting")
-        assert (data["tor"], data["vpn"]) == (False, True)
-        assert data["data_source"] == "ip_lookup"
-        assert _score("GreyNoise", result).breakdown.greynoise == 10
-
-    def test_business_service_record_is_riot(self):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(200, _gn_lookup(
-            business={"trust_level": "1", "name": "Example DNS", "category": "public_dns"}
-        )))
-        data = provider.lookup_ip(_IP).data
-        assert (data["noise"], data["riot"], data["name"]) == (False, True, "Example DNS")
-
-    @pytest.mark.parametrize("make_response", [
-        pytest.param(lambda: _json(404, _GN_NOT_OBSERVED), id="http-404"),
-        pytest.param(lambda: _json(200, _gn_lookup()), id="found-false-in-both"),
-    ])
-    def test_no_record_is_not_found(self, make_response):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, make_response())
-        result = provider.lookup_ip(_IP)
-        assert result.status == ProviderStatus.NOT_FOUND
-        assert result.data is None
-        assert "no record" in result.error
-
-    def test_not_observed_is_no_evidence_for_the_scorer(self):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(404, _GN_NOT_OBSERVED))
-        risk = _score("GreyNoise", provider.lookup_ip(_IP))
-        assert risk.provider_coverage == _NO_EVIDENCE
-        assert risk.evidence_status == "insufficient_data"
-
-    def test_key_without_ip_lookup_uses_the_community_api(self):
-        # 403 = no IP Lookup access for this key/plan. (401 = key rejected:
-        # no fallback, see test_provider_limits.py.)
-        provider = _provider(GreyNoiseProvider)
-        mock = _serve(provider, _json(403, {"message": "Forbidden"}),
-                      _json(200, _gn_community()))
-        result = provider.lookup_ip(_IP)
-        assert _urls(mock) == [_GN_IP_URL + _IP, _GN_COMMUNITY_URL + _IP]
-        assert result.status == ProviderStatus.SUCCESS
-        assert result.data["data_source"] == "community"
-
-    def test_community_not_observed_is_not_found(self):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(403, {"message": "Forbidden"}), _json(404, _GN_NOT_OBSERVED))
-        result = provider.lookup_ip(_IP)
-        assert result.status == ProviderStatus.NOT_FOUND
-        assert "no record" in result.error
-
-    def test_community_fallback_is_ipv4_only(self):
-        provider = _provider(GreyNoiseProvider)
-        mock = _serve(provider, _json(403, {"message": "Forbidden"}),
-                      _json(400, {"message": "Request is not a valid routable IPv4 address"}))
-        result = provider.lookup_ip(_IP6)
-        assert _urls(mock) == [_GN_IP_URL + _IP6]
-        assert (result.status, result.error) == (ProviderStatus.ERROR, "HTTP 403")
-
-    def test_scanning_alone_is_not_malicious(self):
-        # GreyNoise: an IP seen scanning without malicious tags is "unknown".
-        provider = _provider(GreyNoiseProvider)
-        body = _gn_community()
-        del body["classification"]
-        _serve(provider, _json(200, body))
-        result = provider.lookup_ip(_IP)
-        assert result.data["classification"] == "unknown"
-        assert _score("GreyNoise", result).breakdown.greynoise == 3
-
-    @pytest.mark.parametrize("raw, expected", [
-        ("MALICIOUS ", "malicious"), ("suspicious", "suspicious"), ("benign", "benign"),
-        (None, "unknown"), (5, "unknown"), ("bogus", "unknown"),
-    ])
-    def test_classification_is_normalised(self, raw, expected):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(200, _gn_lookup(scanner=dict(_GN_SCANNER, classification=raw))))
-        result = provider.lookup_ip(_IP)
-        assert result.data["classification"] == expected
-        _score("GreyNoise", result)  # the scorer reads it without crashing
-
-    def test_dataset_left_out_of_the_answer_was_not_found(self):
-        # e.g. a plan whose IP Lookup answer leaves Business Service Intelligence out
-        provider = _provider(GreyNoiseProvider)
-        body = _gn_lookup(scanner=_GN_SCANNER)
-        del body["business_service_intelligence"]
-        _serve(provider, _json(200, body))
-        data = provider.lookup_ip(_IP).data
-        assert (data["noise"], data["riot"]) == (True, False)
-
-    def test_community_answer_without_noise_or_riot_is_no_record(self):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(200, _gn_community(noise=False, riot=False)))
-        result = provider.lookup_ip(_IP)
-        assert result.status == ProviderStatus.NOT_FOUND
-        assert "no record" in result.error
-
-    def test_unparseable_ip_gets_no_community_fallback(self):
-        provider = _provider(GreyNoiseProvider)
-        mock = _serve(provider, _json(403, {"message": "Forbidden"}),
-                      _json(200, _gn_community()))
-        result = provider.lookup_ip("not-an-ip")
-        assert len(_urls(mock)) == 1
-        assert result.error == "HTTP 403"
-
-    @pytest.mark.parametrize("body", [
-        pytest.param({"ip": _IP, "internet_scanner_intelligence": {"found": "yes"},
-                      "business_service_intelligence": {"found": False}}, id="v3-flag-text"),
-        pytest.param({"ip": _IP, "internet_scanner_intelligence": {"found": True},
-                      "business_service_intelligence": "x"}, id="v3-dataset-not-object"),
-        pytest.param(_gn_community(noise="true"), id="community-flag-text"),
-        pytest.param({"ip": _IP, "message": "Success"}, id="no-dataset"),
-    ])
-    def test_untyped_flags_are_an_invalid_response(self, body):
-        provider = _provider(GreyNoiseProvider)
-        _serve(provider, _json(200, body))
-        assert _is_invalid(provider.lookup_ip(_IP), "GreyNoise")
-
-
-# ---------------------------------------------------------------------------
 # AlienVault OTX
 # ---------------------------------------------------------------------------
 
@@ -1043,7 +861,7 @@ class _OnlyVirusTotal(Config):
     ABUSEIPDB_API_KEY = ""
     SHODAN_API_KEY = ""
     OTX_API_KEY = ""
-    GREYNOISE_API_KEY = ""
+    CROWDSEC_CTI_KEY = ""
     ZEROBOUNCE_API_KEY = ""
 
 

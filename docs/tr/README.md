@@ -26,7 +26,7 @@
 - [AbuseIPDB](providers/abuseipdb.md) — IP kötüye kullanım güven puanlama (maks. 25 puan)
 - [Shodan](providers/shodan.md) — cihaz parmak izi + CVE'ler (maks. 10 puan)
 - [AlienVault OTX](providers/otx.md) — tehdit istihbaratı darbeleri (maks. 15 puan)
-- [GreyNoise](providers/greynoise.md) — internet gürültüsü sınıflandırması (maks. 10 puan)
+- [CrowdSec](providers/crowdsec.md) — topluluk IP itibarı (maks. 10 puan)
 - [ZeroBounce](providers/zerobounce.md) — e-posta doğrulama puanlaması (maks. 5 puan)
 
 ### CLI
@@ -71,7 +71,7 @@ birlikte okuyun: `partial` veya `insufficient_data` kanıtlı bir `LOW`,
 | AbuseIPDB | 25 | Kötüye kullanım güven puanı |
 | OTX | 15 | Tehdit darbesi sayısı |
 | Shodan | 10 | CVE'ler + yüksek riskli portlar |
-| GreyNoise | 10 | Zararlı sınıflandırma |
+| CrowdSec | 10 | Zararlı itibar |
 | ZeroBounce | 5 | Toxic / spam tuzağı / kötüye kullanım sinyalleri |
 
 ---

@@ -10,7 +10,7 @@ from ioc_enricher.providers.virustotal import VirusTotalProvider
 from ioc_enricher.providers.abuseipdb import AbuseIPDBProvider
 from ioc_enricher.providers.shodan import ShodanProvider
 from ioc_enricher.providers.otx import OTXProvider
-from ioc_enricher.providers.greynoise import GreyNoiseProvider
+from ioc_enricher.providers.crowdsec import CrowdSecProvider
 from ioc_enricher.providers.zerobounce import ZeroBounceProvider
 from ioc_enricher.models import IOCType, ProviderStatus
 from ioc_enricher.utils.rate_limiter import RateLimiter
@@ -66,8 +66,8 @@ class TestProviderCapabilities:
         assert p.supports(IOCType.EMAIL)
         assert not p.supports(IOCType.IPV4)
 
-    def test_greynoise_supports_ip_only(self):
-        p = GreyNoiseProvider("key")
+    def test_crowdsec_supports_ip_only(self):
+        p = CrowdSecProvider("key")
         assert p.supports(IOCType.IPV4)
         assert not p.supports(IOCType.DOMAIN)
 
@@ -189,64 +189,6 @@ class TestAbuseIPDBProvider:
         p = AbuseIPDBProvider("key")
         result = p.lookup_domain("example.com")
         assert result.status == ProviderStatus.UNSUPPORTED
-
-
-# ---------------------------------------------------------------------------
-# GreyNoise parsing
-# ---------------------------------------------------------------------------
-
-class TestGreyNoiseProvider:
-
-    GN_MALICIOUS = {
-        "ip": "1.2.3.4",
-        "noise": True,
-        "riot": False,
-        "classification": "malicious",
-        "name": "MALICIOUS-ACTOR",
-        "last_seen": "2024-01-15",
-        "metadata": {
-            "country_code": "RU",
-            "organization": "Evil Corp",
-            "asn": "AS12345",
-            "tor": False,
-            "vpn": True,
-        },
-        "tags": ["scanner", "brute-forcer"],
-    }
-
-    GN_RIOT = {
-        "ip": "8.8.8.8",
-        "noise": False,
-        "riot": True,
-        "name": "Google LLC",
-        "link": "https://www.greynoise.io/viz/riot",
-    }
-
-    def test_malicious_classification(self):
-        p = GreyNoiseProvider("key")
-        _patch_request(p, self.GN_MALICIOUS)
-        result = p.lookup_ip("1.2.3.4")
-        assert result.is_success()
-        assert result.data["classification"] == "malicious"
-        assert result.data["noise"] is True
-        assert result.data["riot"] is False
-
-    def test_riot_classification(self):
-        p = GreyNoiseProvider("key")
-        _patch_request(p, self.GN_RIOT)
-        result = p.lookup_ip("8.8.8.8")
-        assert result.is_success()
-        assert result.data["riot"] is True
-
-    def test_not_found_is_no_record_not_success(self):
-        # GreyNoise documents 404 as "unable to find a record": no evidence,
-        # so NOT_FOUND rather than a successful "unknown" verdict.
-        p = GreyNoiseProvider("key")
-        _patch_request(p, {"message": "Not found"}, status_code=404)
-        result = p.lookup_ip("1.2.3.4")
-        assert result.status == ProviderStatus.NOT_FOUND
-        assert result.data is None
-        assert "no record" in result.error
 
 
 # ---------------------------------------------------------------------------

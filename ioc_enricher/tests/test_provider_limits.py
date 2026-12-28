@@ -22,7 +22,7 @@ from urllib3.util.retry import RequestHistory
 from ioc_enricher.core.aggregator import ProviderAggregator
 from ioc_enricher.enricher import IOCEnricher
 from ioc_enricher.models import IOCType, ProviderResult, ProviderStatus
-from ioc_enricher.providers import GreyNoiseProvider, VirusTotalProvider
+from ioc_enricher.providers import VirusTotalProvider
 from ioc_enricher.providers import base
 from ioc_enricher.utils import rate_limiter
 from ioc_enricher.utils.cache import Cache
@@ -510,70 +510,6 @@ class TestRequestDeadline:
 
 
 # ---------------------------------------------------------------------------
-# GreyNoise fallback budget
-# ---------------------------------------------------------------------------
-
-_GN_COMMUNITY = {"ip": _IP, "noise": True, "riot": False, "classification": "unknown",
-                 "name": "unknown", "last_seen": "2026-10-20", "message": "Success"}
-
-
-def _greynoise(clock: _Clock, *responses):
-    tokens = _Tokens()
-    provider = GreyNoiseProvider(api_key=_KEY, timeout=5, rate_limiter=tokens)
-    provider._clock = clock
-    provider._session.request = MagicMock(side_effect=list(responses))
-    return provider, tokens
-
-
-def _paths(provider) -> list:
-    return [c.args[1].split("api.greynoise.io")[1] for c in provider._session.request.call_args_list]
-
-
-class TestGreyNoiseFallbackBudget:
-
-    def test_plan_denial_falls_back_once_then_goes_straight_to_community(self):
-        clock = _Clock()
-        provider, tokens = _greynoise(
-            clock, _resp(403, {"message": "Forbidden"}), _resp(200, _GN_COMMUNITY),
-            _resp(200, _GN_COMMUNITY), _resp(200, _GN_COMMUNITY))
-        assert provider.lookup_ip(_IP).status == ProviderStatus.SUCCESS
-        assert provider.lookup_ip(_IP).status == ProviderStatus.SUCCESS
-        assert _paths(provider) == [f"/v3/ip/{_IP}", f"/v3/community/{_IP}", f"/v3/community/{_IP}"]
-        assert tokens.taken == 3        # every HTTP request takes its own token
-
-    def test_rejected_key_gets_no_fallback(self):
-        clock = _Clock()
-        provider, tokens = _greynoise(clock, _resp(401, {"message": "Unauthorized"}),
-                                      _resp(200, _GN_COMMUNITY))
-        result = provider.lookup_ip(_IP)
-        assert (result.status, result.error) == (ProviderStatus.ERROR, "HTTP 401")
-        assert _paths(provider) == [f"/v3/ip/{_IP}"]
-        assert tokens.taken == 1
-
-    def test_ip_lookup_is_tried_again_after_the_denial_expires(self):
-        clock = _Clock()
-        provider, _ = _greynoise(
-            clock, _resp(403, {}), _resp(200, _GN_COMMUNITY),
-            _resp(200, {"ip": _IP, "internet_scanner_intelligence": {"found": True, "classification": "benign"},
-                        "business_service_intelligence": {"found": False}}))
-        provider.lookup_ip(_IP)
-        clock.now += provider.IP_LOOKUP_RETRY_SECONDS
-        provider.lookup_ip(_IP)
-        assert _paths(provider)[-1] == f"/v3/ip/{_IP}"
-
-    def test_ipv6_with_denied_ip_lookup_sends_nothing(self):
-        clock = _Clock()
-        provider, tokens = _greynoise(clock, _resp(403, {}), _resp(200, _GN_COMMUNITY),
-                                      _resp(403, {}), _resp(403, {}))
-        provider.lookup_ip(_IP)
-        sent_before = provider._session.request.call_count
-        result = provider.lookup_ip(_IP6)
-        assert result.status == ProviderStatus.ERROR
-        assert "IPv4" in result.error
-        assert provider._session.request.call_count == sent_before
-
-
-# ---------------------------------------------------------------------------
 # Aggregator: deadline, partial results, bounded workers
 # ---------------------------------------------------------------------------
 
@@ -716,7 +652,7 @@ class _QuickDeadline(Config):
     ABUSEIPDB_API_KEY = ""
     SHODAN_API_KEY = ""
     OTX_API_KEY = ""
-    GREYNOISE_API_KEY = ""
+    CROWDSEC_CTI_KEY = ""
     ZEROBOUNCE_API_KEY = ""
     IOC_DEADLINE_SECONDS = 0.25
 

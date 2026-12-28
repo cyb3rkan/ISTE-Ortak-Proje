@@ -51,7 +51,7 @@ class _Cfg:
     ABUSEIPDB_API_KEY = ""
     SHODAN_API_KEY = "server-shodan"
     OTX_API_KEY = ""
-    GREYNOISE_API_KEY = ""
+    CROWDSEC_CTI_KEY = ""
     ZEROBOUNCE_API_KEY = ""
     REQUEST_TIMEOUT = 5
     MAX_CONCURRENT_REQUESTS = 2
@@ -64,7 +64,7 @@ def enricher(tmp_path, monkeypatch):
     for attr, name in [
         ("VirusTotalProvider", "VirusTotal"), ("AbuseIPDBProvider", "AbuseIPDB"),
         ("ShodanProvider", "Shodan"), ("OTXProvider", "AlienVault OTX"),
-        ("GreyNoiseProvider", "GreyNoise"), ("ZeroBounceProvider", "ZeroBounce"),
+        ("CrowdSecProvider", "CrowdSec"), ("ZeroBounceProvider", "ZeroBounce"),
     ]:
         monkeypatch.setattr(enricher_mod, attr, _fake(name))
     cache = Cache(cache_dir=tmp_path / "cache", ttl_hours=1)

@@ -172,13 +172,16 @@ _AI_PROVIDER_FIELDS: Dict[str, Dict[str, tuple]] = {
         ),
         "quoted": ("pulse_references.name",),
     },
-    "GreyNoise": {
+    "CrowdSec": {
         "facts": (
-            "noise", "riot", "classification", "category", "tor", "vpn",
-            "first_seen", "last_seen", "tags", "country_code", "asn",
-            "data_source",
+            "reputation", "confidence", "background_noise",
+            "background_noise_score", "scores_overall", "proxy_or_vpn",
+            "first_seen", "last_seen", "as_num", "country",
         ),
-        "quoted": ("name", "actor", "organization"),
+        "quoted": (
+            "as_name", "behaviors.name", "false_positives.name",
+            "classifications.name",
+        ),
     },
     "ZeroBounce": {
         "facts": (
@@ -551,7 +554,7 @@ LANGUAGE — Türkçe çıktı zorunlu:
     enrichment, false positive, true positive, provider, risk score,
     detection ratio, detection confidence, AI confidence, MITRE ATT&CK,
     tactic, technique, EICAR, VirusTotal, AbuseIPDB, AlienVault OTX, OTX,
-    GreyNoise, Shodan, ZeroBounce, RIOT, Tor, ASN, CVE, sinkhole, SOC,
+    CrowdSec, Shodan, ZeroBounce, background noise, Tor, ASN, CVE, sinkhole, SOC,
     block, allowlist, blocklist, proxy, DNS, process tree, engine
     (VirusTotal "motor" DEĞİL), malicious, suspicious, benign, harmless,
     pulse, abuse confidence score, reputation, classification, scanner,

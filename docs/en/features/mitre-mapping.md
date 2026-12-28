@@ -21,7 +21,7 @@ Tests: `ioc_enricher/tests/test_aggregator_mitre.py`.
 
 | `basis` | Meaning | Example |
 |---|---|---|
-| `observed` | The provider directly observed the behaviour | GreyNoise sensors saw the IP scanning |
+| `observed` | The provider directly observed the behaviour | CrowdSec engines saw the IP scanning |
 | `reported` | Threat-intel reports or categories attribute it | AbuseIPDB brute-force reports, a VirusTotal C2 category |
 | `contextual` | Infrastructure or exposure that *may* enable it | Tor exit node, exposed CVEs, leaked credentials |
 
@@ -40,7 +40,7 @@ Tests: `ioc_enricher/tests/test_aggregator_mitre.py`.
 | Report category 18 (Brute-Force) or 22 (SSH) | AbuseIPDB | T1110 Brute Force | Credential Access | reported |
 | Report category 21 (Web App Attack) | AbuseIPDB | T1190 Exploit Public-Facing Application | Initial Access | reported |
 | CVE ids on the host | Shodan | T1190 Exploit Public-Facing Application | Initial Access | contextual |
-| Noise (scanning) and not RIOT | GreyNoise | T1595 Active Scanning | Reconnaissance | observed |
+| A `…:scan` behaviour, IP not vouched for | CrowdSec | T1595 Active Scanning | Reconnaissance | observed |
 | Pulse name with a C2 term | AlienVault OTX | T1071 Application Layer Protocol | Command and Control | reported |
 | Toxic address (abuse/spam, bot-created) | ZeroBounce | T1566 Phishing | Initial Access | contextual |
 

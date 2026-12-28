@@ -232,7 +232,7 @@ jobs:
         run: |
           set -e
           echo "Scanning frontend/src for banned patterns..."
-          if grep -RqsE 'GROQ_API_KEY|VITE_GROQ_API_KEY|VIRUSTOTAL_API_KEY|VITE_VIRUSTOTAL_API_KEY|ABUSEIPDB_API_KEY|SHODAN_API_KEY|OTX_API_KEY|GREYNOISE_API_KEY|ZEROBOUNCE_API_KEY|X-API-Key|X-Admin-API-Key|gsk_[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}' frontend/src; then
+          if grep -RqsE 'GROQ_API_KEY|VITE_GROQ_API_KEY|VIRUSTOTAL_API_KEY|VITE_VIRUSTOTAL_API_KEY|ABUSEIPDB_API_KEY|SHODAN_API_KEY|OTX_API_KEY|CROWDSEC_CTI_KEY|ZEROBOUNCE_API_KEY|X-API-Key|X-Admin-API-Key|gsk_[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9_-]{20,}' frontend/src; then
             echo "FAIL: forbidden frontend credential or header pattern found"
             exit 1
           fi

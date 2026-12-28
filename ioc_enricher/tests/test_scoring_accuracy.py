@@ -7,7 +7,7 @@ Fixtures mirror two live observations (no real provider calls):
   reputation -346) + 17 OTX pulses. Previously 35/100 MEDIUM with only
   "OTX +15" visible: the URL-mode OTX bump (+20) re-counted the same pulses.
 * Case B — ``185.220.101.1``: AbuseIPDB 100% / 409 reports / Tor exit,
-  VT 13/92 malicious + 4 suspicious, 50 OTX pulses, GreyNoise unknown,
+  VT 13/92 malicious + 4 suspicious, 50 OTX pulses, CrowdSec unknown,
   Shodan HTTP 403. 44/100 MEDIUM is intentional (see test docstrings).
 """
 from __future__ import annotations
@@ -54,9 +54,7 @@ def case_b() -> dict:
             "malicious_count": 13, "suspicious_count": 4, "total_engines": 92,
         }),
         "AlienVault OTX": _ok("AlienVault OTX", {"pulse_count": 50}),
-        "GreyNoise": _ok("GreyNoise", {
-            "classification": "unknown", "noise": False, "riot": False,
-        }),
+        "CrowdSec": _ok("CrowdSec", {"reputation": "unknown"}),
         "Shodan": _err("Shodan", "HTTP 403"),
     }
 
@@ -144,7 +142,8 @@ class TestCaseBTorExit:
         risk = self._score()
         assert risk.evidence_status == "partial"
         assert risk.provider_coverage == {
-            "queried": 5, "responded": 4, "failed": 1, "not_found": 0,
+            "queried": 5, "responded": 3, "failed": 1,
+            "not_found": 1,  # CrowdSec "unknown" is no verdict
         }
 
     def test_mitre_does_not_claim_c2_and_qualifies_tor(self):
@@ -294,9 +293,9 @@ class TestMitreEvidence:
         assert by_id["T1110"].basis == "reported"
         assert by_id["T1595"].basis == "reported"
 
-    def test_greynoise_scanning_is_observed(self):
-        results = {"GreyNoise": _ok("GreyNoise", {
-            "noise": True, "riot": False, "classification": "malicious",
+    def test_crowdsec_scanning_is_observed(self):
+        results = {"CrowdSec": _ok("CrowdSec", {
+            "reputation": "malicious", "behaviors": [{"name": "http:scan", "label": "HTTP Scan"}],
         })}
         entries = MITREMapper().map(IOCType.IPV4, results)
         assert [(e.technique_id, e.basis) for e in entries] == [("T1595", "observed")]

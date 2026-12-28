@@ -149,6 +149,13 @@ _PROVIDER_SAFE_FIELDS: Dict[str, frozenset[str]] = {
         "malware_families", "industries",
         "country_name", "pulse_references",
     }),
+    "CrowdSec": frozenset({
+        "reputation", "confidence", "background_noise", "background_noise_score",
+        "scores_overall", "first_seen", "last_seen", "behaviors",
+        "false_positives", "classifications", "proxy_or_vpn", "as_name",
+        "as_num", "country",
+    }),
+    # No longer queried; reports saved with it are filtered on every read.
     "GreyNoise": frozenset({
         "classification", "noise", "riot", "name", "tags",
         "first_seen", "last_seen",
@@ -183,6 +190,8 @@ _RECORD_FIELDS: Dict[str, Dict[str, tuple[str, ...]]] = {
     "Shodan": {"services": ("port", "transport", "product", "version")},
     "AlienVault OTX": _OTX_RECORDS,
     "OTX": _OTX_RECORDS,
+    "CrowdSec": {key: ("name", "label") for key in (
+        "behaviors", "false_positives", "classifications")},
 }
 
 # Upper bound on the items of a list field. A capped list keeps only plain
@@ -357,7 +366,7 @@ _BREAKDOWN_FIELDS: tuple[str, ...] = (
     "abuseipdb",
     "shodan",
     "otx",
-    "greynoise",
+    "crowdsec",
     "zerobounce",
 )
 

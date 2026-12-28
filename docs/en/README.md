@@ -26,7 +26,7 @@
 - [AbuseIPDB](providers/abuseipdb.md) — IP abuse confidence scoring (max 25 pts)
 - [Shodan](providers/shodan.md) — device fingerprinting + CVEs (max 10 pts)
 - [AlienVault OTX](providers/otx.md) — threat intelligence pulses (max 15 pts)
-- [GreyNoise](providers/greynoise.md) — internet noise classification (max 10 pts)
+- [CrowdSec](providers/crowdsec.md) — community IP reputation (max 10 pts)
 - [ZeroBounce](providers/zerobounce.md) — email validation scoring (max 5 pts)
 
 ### CLI
@@ -71,7 +71,7 @@ change them. Read a level together with `evidence_status`: `LOW` with
 | AbuseIPDB | 25 | Abuse confidence score |
 | OTX | 15 | Threat pulse count |
 | Shodan | 10 | CVEs + high-risk ports |
-| GreyNoise | 10 | Malicious classification |
+| CrowdSec | 10 | Malicious reputation |
 | ZeroBounce | 5 | Toxic / spam-trap / abuse signals |
 
 ---

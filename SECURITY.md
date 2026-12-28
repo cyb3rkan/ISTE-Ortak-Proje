@@ -377,7 +377,7 @@ evidence are the only basis of the risk result.
   report comments, Shodan service banners, page titles, OTX pulse names).
   Only allow-listed structured facts are sent as `provider_data`. A few
   free-text fields (page title, AS owner and registrar, ISP and organisation,
-  OTX pulse and GreyNoise names) are sent separately as
+  OTX pulse names, CrowdSec network and tag names) are sent separately as
   `untrusted_provider_text` — at most 120 characters each, control
   characters removed, secret-shaped values masked — and the system prompt
   declares them quoted evidence that cannot override its rules. Service

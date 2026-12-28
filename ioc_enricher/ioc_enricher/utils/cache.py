@@ -42,7 +42,7 @@ from .logger import get_logger, ioc_ref
 log = get_logger(__name__)
 
 #: Bump when the meaning of cached values changes: older entries become misses.
-CACHE_SCHEMA_VERSION = 2
+CACHE_SCHEMA_VERSION = 3
 #: ``set()`` prunes the cache directory at most this often.
 PRUNE_INTERVAL_SECONDS = 600.0
 

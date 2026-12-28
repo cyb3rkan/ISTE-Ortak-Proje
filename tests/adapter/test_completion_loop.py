@@ -24,7 +24,7 @@ _ARGS = dict(credentials={"virustotal": "fake-user-key"}, cache_namespace="user-
 
 class _Cfg:
     VIRUSTOTAL_API_KEY = ABUSEIPDB_API_KEY = SHODAN_API_KEY = ""
-    OTX_API_KEY = GREYNOISE_API_KEY = ZEROBOUNCE_API_KEY = ""
+    OTX_API_KEY = CROWDSEC_CTI_KEY = ZEROBOUNCE_API_KEY = ""
     REQUEST_TIMEOUT = 5
     MAX_CONCURRENT_REQUESTS = 4
     IOC_DEADLINE_SECONDS = 0

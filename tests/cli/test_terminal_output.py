@@ -47,7 +47,7 @@ def _result(ioc: str = "203.0.113.7", ioc_type: IOCType = IOCType.IPV4) -> Enric
         provider_results={
             "Shodan": ProviderResult("Shodan", ProviderStatus.SUCCESS,
                                      data={"isp": hostile, "asn": "AS64500"}, response_time=0.1),
-            "GreyNoise": ProviderResult("GreyNoise", ProviderStatus.ERROR,
+            "CrowdSec": ProviderResult("CrowdSec", ProviderStatus.ERROR,
                                         error=f"HTTP 500 {CLEAR_SCREEN}", response_time=0.2),
         },
         risk_score=RiskScore(score=40, level=RiskLevel.MEDIUM, breakdown=ScoreBreakdown(shodan=40),
@@ -186,7 +186,7 @@ def _evidence_result(status, coverage, unavailable=(), score=0, level=RiskLevel.
 
 _NO_EVIDENCE = dict(status="insufficient_data",
                     coverage={"queried": 0, "responded": 0, "failed": 0, "not_found": 0})
-_PARTIAL = dict(status="partial", unavailable=["GreyNoise"], score=25, level=RiskLevel.MEDIUM,
+_PARTIAL = dict(status="partial", unavailable=["CrowdSec"], score=25, level=RiskLevel.MEDIUM,
                 coverage={"queried": 2, "responded": 1, "failed": 1, "not_found": 0})
 _COMPLETE = dict(status="complete", score=10,
                  coverage={"queried": 2, "responded": 2, "failed": 0, "not_found": 0})
@@ -197,7 +197,7 @@ def no_providers(monkeypatch):
     """No provider or AI key, whatever the developer's shell has: nothing is sent."""
     for cls in _config_classes():
         for attr in ("VIRUSTOTAL_API_KEY", "ABUSEIPDB_API_KEY", "SHODAN_API_KEY",
-                     "OTX_API_KEY", "GREYNOISE_API_KEY", "ZEROBOUNCE_API_KEY", "GROQ_API_KEY"):
+                     "OTX_API_KEY", "CROWDSEC_CTI_KEY", "ZEROBOUNCE_API_KEY", "GROQ_API_KEY"):
             monkeypatch.setattr(cls, attr, "", raising=False)
         monkeypatch.setattr(cls, "AI_PROVIDER", "disabled", raising=False)
 
@@ -214,7 +214,7 @@ class TestEvidenceIsShown:
     def test_terminal_names_unavailable_providers_on_partial_coverage(self):
         out = ReportGenerator().to_terminal(_evidence_result(**_PARTIAL), colour=False)
         assert "Evidence: partial — 1/2 providers returned data" in out
-        assert "unavailable: GreyNoise" in out
+        assert "unavailable: CrowdSec" in out
 
     def test_terminal_reports_complete_coverage(self):
         out = ReportGenerator().to_terminal(_evidence_result(**_COMPLETE), colour=False)
@@ -229,7 +229,7 @@ class TestEvidenceIsShown:
 
     def test_table_names_unavailable_providers_and_flags_missing_evidence(self):
         partial = ReportGenerator().to_table(_evidence_result(**_PARTIAL))
-        assert re.search(r"\| Unavailable Providers\s+\| GreyNoise", partial)
+        assert re.search(r"\| Unavailable Providers\s+\| CrowdSec", partial)
         empty = ReportGenerator().to_table(_evidence_result(**_NO_EVIDENCE))
         assert "not a clean verdict" in empty
 
@@ -238,7 +238,7 @@ class TestEvidenceIsShown:
         md_partial = ReportGenerator().to_markdown(_evidence_result(**_PARTIAL))
         assert "**Insufficient data:**" in md_empty
         assert "does not mean the IOC is safe" in md_empty
-        assert "**Partial coverage:**" in md_partial and "GreyNoise" in md_partial
+        assert "**Partial coverage:**" in md_partial and "CrowdSec" in md_partial
         for md in (md_empty, md_partial):
             assert "Yetersiz" not in md and "Kısmi" not in md
 
@@ -251,7 +251,7 @@ class TestEvidenceIsShown:
         data = json.loads(getattr(ReportGenerator(), render)(_evidence_result(**_PARTIAL)))
         risk = data["risk_assessment"]
         assert risk["evidence_status"] == "partial"
-        assert risk["unavailable_providers"] == ["GreyNoise"]
+        assert risk["unavailable_providers"] == ["CrowdSec"]
         assert risk["provider_coverage"]["responded"] == 1
 
     def test_cli_single_ioc_without_providers_says_insufficient_data(

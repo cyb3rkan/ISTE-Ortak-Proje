@@ -543,7 +543,7 @@ API, for example, allows 4 requests per minute).
 | **AbuseIPDB** | IP abuse reports and confidence, Tor flag |
 | **Shodan** | Open ports, services and CVE ids for IPs and domains |
 | **AlienVault OTX** | Threat pulses for IPs, domains, URLs and hashes |
-| **GreyNoise** | Internet-noise / malicious classification of IPs |
+| **CrowdSec** | Community reputation and attack behaviours of IPs |
 | **ZeroBounce** | E-mail validation: toxic, spam-trap, abuse and disposable verdicts, domain age |
 
 ### 🤖 AI Narrative (optional)
@@ -631,7 +631,7 @@ This tool uses API keys from the following services:
 | AbuseIPDB | `ABUSEIPDB_API_KEY` | IP | [Get Key](https://www.abuseipdb.com/register) |
 | Shodan | `SHODAN_API_KEY` | IP, domain | [Get Key](https://account.shodan.io/register) |
 | AlienVault OTX | `OTX_API_KEY` | IP, domain, URL, hash | [Get Key](https://otx.alienvault.com/api) |
-| GreyNoise | `GREYNOISE_API_KEY` | IP | [Get Key](https://www.greynoise.io/) |
+| CrowdSec | `CROWDSEC_CTI_KEY` | IP | [Get Key](https://app.crowdsec.net/) (free: 120 requests/month) |
 | ZeroBounce | `ZEROBOUNCE_API_KEY` | E-mail | [Get Key](https://www.zerobounce.net/docs/email-validation-api-quickstart/v2-getting-started) |
 | Groq | `GROQ_API_KEY` | Optional AI narrative | [Get Key](https://console.groq.com/keys) |
 
@@ -654,7 +654,7 @@ VIRUSTOTAL_API_KEY=
 ABUSEIPDB_API_KEY=
 SHODAN_API_KEY=
 OTX_API_KEY=
-GREYNOISE_API_KEY=
+CROWDSEC_CTI_KEY=
 ZEROBOUNCE_API_KEY=
 
 # AI layer — Groq only (groq | disabled); sends IOC data to Groq when a key is set
@@ -930,7 +930,7 @@ and [SECURITY.md](SECURITY.md).
 | AI-powered analysis (Groq) | ✅ Complete |
 | Batch processing | ✅ Complete |
 | Multi-format reporting | ✅ Complete |
-| GreyNoise integration | ✅ Complete |
+| CrowdSec integration | ✅ Complete |
 | REST API (FastAPI) | ✅ Complete |
 | React/Vite web dashboard | ✅ Complete |
 | Browser user auth (JWT + refresh cookie + CSRF) | ✅ Complete |
@@ -1000,7 +1000,7 @@ This tool is **for educational and authorized security testing purposes only**. 
 | AbuseIPDB | IP reputation data |
 | Shodan | Infrastructure intelligence |
 | AlienVault OTX | Threat pulse data |
-| GreyNoise | Internet-noise classification |
+| CrowdSec | Community IP reputation |
 | ZeroBounce | E-mail validation |
 | Groq | AI analysis capabilities |
 

@@ -52,7 +52,7 @@ Güvenlik açığı bildirimi ve web API'nin kimlik doğrulama modeli kök dizin
 | VirusTotal | `x-apikey` başlığı |
 | AbuseIPDB | `Key` başlığı |
 | AlienVault OTX | `X-OTX-API-KEY` başlığı |
-| GreyNoise | `key` başlığı |
+| CrowdSec | `x-api-key` başlığı |
 | ZeroBounce | `api_key` POST form alanı (URL'de asla yer almaz) |
 | Shodan | `key` **URL query parametresi** (Shodan API bunu gerektirir) |
 | Groq | `Authorization: Bearer` başlığı |

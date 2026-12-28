@@ -139,27 +139,19 @@ class TestRiskScorer:
         risk = self.scorer.score(results)
         assert risk.breakdown.shodan > 0
 
-    def test_greynoise_malicious(self):
+    def test_crowdsec_malicious(self):
         results = {
-            "GreyNoise": _make_result("GreyNoise", {
-                "classification": "malicious",
-                "noise": True,
-                "riot": False,
-            })
+            "CrowdSec": _make_result("CrowdSec", {"reputation": "malicious"})
         }
         risk = self.scorer.score(results)
-        assert risk.breakdown.greynoise == 10
+        assert risk.breakdown.crowdsec == 10
 
-    def test_greynoise_riot_zero(self):
+    def test_crowdsec_safe_zero(self):
         results = {
-            "GreyNoise": _make_result("GreyNoise", {
-                "classification": "benign",
-                "noise": False,
-                "riot": True,
-            })
+            "CrowdSec": _make_result("CrowdSec", {"reputation": "safe"})
         }
         risk = self.scorer.score(results)
-        assert risk.breakdown.greynoise == 0
+        assert risk.breakdown.crowdsec == 0
 
     def test_zerobounce_toxic(self):
         results = {
@@ -194,9 +186,7 @@ class TestRiskScorer:
                 "ports": list(range(1, 50)),
                 "vulns": ["CVE-" + str(i) for i in range(20)],
             }),
-            "GreyNoise": _make_result("GreyNoise", {
-                "classification": "malicious", "noise": True, "riot": False
-            }),
+            "CrowdSec": _make_result("CrowdSec", {"reputation": "malicious"}),
             "ZeroBounce": _make_result("ZeroBounce", {
                 "status": "spamtrap", "sub_status": "toxic", "domain_age_days": 1,
             }),
@@ -403,13 +393,9 @@ class TestDetectionConfidenceCalibration:
         self.scorer = RiskScorer()
 
     def test_benign_ip_stays_low_risk(self):
-        """8.8.8.8-style: GreyNoise RIOT + clean providers → LOW risk."""
+        """8.8.8.8-style: CrowdSec safe + clean providers → LOW risk."""
         results = {
-            "GreyNoise": _make_result("GreyNoise", {
-                "classification": "benign",
-                "noise": False,
-                "riot": True,
-            }),
+            "CrowdSec": _make_result("CrowdSec", {"reputation": "safe"}),
             "AbuseIPDB": _make_result("AbuseIPDB", {
                 "abuse_confidence_score": 0,
                 "total_reports": 0,
@@ -717,11 +703,7 @@ class TestUrlBenignRegression:
 
     def test_benign_ip_unaffected_by_url_changes(self):
         results = {
-            "GreyNoise": _make_result("GreyNoise", {
-                "classification": "benign",
-                "noise": False,
-                "riot": True,
-            }),
+            "CrowdSec": _make_result("CrowdSec", {"reputation": "safe"}),
             "AbuseIPDB": _make_result("AbuseIPDB", {
                 "abuse_confidence_score": 0,
                 "total_reports": 0,

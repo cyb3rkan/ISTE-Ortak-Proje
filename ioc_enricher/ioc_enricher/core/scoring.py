@@ -13,7 +13,7 @@ VirusTotal       35     malicious engine ratio
 AbuseIPDB        25     abuse confidence score
 OTX              15     pulse count
 Shodan           10     exposed critical ports + CVE count
-GreyNoise        10     malicious classification
+CrowdSec         10     malicious reputation
 ZeroBounce        5     toxic / spam-trap / abuse / disposable, new domain
 
 Total cap        100
@@ -173,7 +173,7 @@ _BENIGN_URL_HOSTS: frozenset[str] = frozenset({
 # — used to name the sources a clean VirusTotal verdict disagrees with.
 _OTHER_PROVIDER_POINTS: Tuple[Tuple[str, str], ...] = (
     ("abuseipdb", "AbuseIPDB"), ("otx", "AlienVault OTX"), ("shodan", "Shodan"),
-    ("greynoise", "GreyNoise"), ("zerobounce", "ZeroBounce"),
+    ("crowdsec", "CrowdSec"), ("zerobounce", "ZeroBounce"),
 )
 
 # An email domain younger than this (ZeroBounce ``domain_age_days``) is a
@@ -186,7 +186,8 @@ def _has_verdict(name: str, result: ProviderResult) -> bool:
     True for a successful answer that carries evidence either way.
 
     VirusTotal can answer for an object no engine has analysed yet
-    (``total_engines == 0``); that is no verdict, not a clean one.
+    (``total_engines == 0``), and CrowdSec with the reputation "unknown";
+    that is no verdict, not a clean one.
     """
     if not isinstance(result.data, dict) or not result.data:
         return False
@@ -195,6 +196,8 @@ def _has_verdict(name: str, result: ProviderResult) -> bool:
             return int(result.data.get("total_engines") or 0) > 0
         except (TypeError, ValueError):
             return False
+    if (result.provider or name) == "CrowdSec":
+        return result.data.get("reputation") != "unknown"
     return True
 
 
@@ -262,6 +265,34 @@ def _flag(result: Optional[ProviderResult], key: str) -> bool:
     )
 
 
+#: Provisional: the accuracy regression decides the final points.
+_CROWDSEC_POINTS: Dict[str, int] = {"malicious": 10, "suspicious": 3}
+
+
+def crowdsec_vouches(data: Dict[str, Any]) -> bool:
+    """
+    True when CrowdSec calls the IP harmless: reputation safe / benign, or a
+    ``false_positives`` tag (CDN, search engine, public DNS ...), which it
+    says must not be treated as malicious whatever the reputation is.
+    """
+    return data.get("reputation") in ("safe", "benign") or bool(data.get("false_positives"))
+
+
+def _crowdsec_vouches(result: Optional[ProviderResult]) -> bool:
+    return bool(
+        result and result.is_success() and isinstance(result.data, dict)
+        and crowdsec_vouches(result.data)
+    )
+
+
+def _crowdsec_malicious(result: Optional[ProviderResult]) -> bool:
+    """Independent of the points, whose weight is still to be set."""
+    return bool(
+        result and result.is_success() and isinstance(result.data, dict)
+        and result.data.get("reputation") == "malicious" and not crowdsec_vouches(result.data)
+    )
+
+
 class RiskScorer:
     """
     Compute a deterministic risk score from enrichment provider data.
@@ -313,8 +344,8 @@ class RiskScorer:
         breakdown.shodan, shodan_reasons, shodan_points = self._score_shodan(
             provider_results.get("Shodan")
         )
-        breakdown.greynoise, gn_reasons, gn_points = self._score_greynoise(
-            provider_results.get("GreyNoise")
+        breakdown.crowdsec, cs_reasons, cs_points = self._score_crowdsec(
+            provider_results.get("CrowdSec")
         )
         breakdown.zerobounce, zb_reasons, zb_points = self._score_zerobounce(
             provider_results.get("ZeroBounce")
@@ -329,8 +360,8 @@ class RiskScorer:
         if vt_note:
             vt_reasons = [vt_note] + vt_reasons
 
-        reasons = vt_reasons + abuse_reasons + otx_reasons + shodan_reasons + gn_reasons + zb_reasons
-        active_data_points = vt_points + abuse_points + otx_points + shodan_points + gn_points + zb_points
+        reasons = vt_reasons + abuse_reasons + otx_reasons + shodan_reasons + cs_reasons + zb_reasons
+        active_data_points = vt_points + abuse_points + otx_points + shodan_points + cs_points + zb_points
 
         total = breakdown.total()
         # Every non-provider point is itemised here so that
@@ -349,7 +380,7 @@ class RiskScorer:
         )
         otx_pulses = self._extract_otx_pulses(provider_results.get("AlienVault OTX"))
         abuse_conf = self._extract_abuse_confidence(provider_results.get("AbuseIPDB"))
-        gn_malicious = self._extract_greynoise_malicious(provider_results.get("GreyNoise"))
+        crowdsec_malicious = _crowdsec_malicious(provider_results.get("CrowdSec"))
 
         # URL signal extraction (always runs when value is a URL — the floor
         # logic itself guards against benign-host inflation).
@@ -424,10 +455,11 @@ class RiskScorer:
                 is_domain=ioc_type == IOCType.DOMAIN,
             )
             trusted_by = [
-                label for name, key, label in (
-                    ("GreyNoise", "riot", "GreyNoise RIOT"),
-                    ("AbuseIPDB", "is_whitelisted", "AbuseIPDB whitelist"),
-                ) if _flag(provider_results.get(name), key)
+                label for label, vouches in (
+                    ("CrowdSec", _crowdsec_vouches(provider_results.get("CrowdSec"))),
+                    ("AbuseIPDB whitelist",
+                     _flag(provider_results.get("AbuseIPDB"), "is_whitelisted")),
+                ) if vouches
             ]
             scanner = _known_scanner(provider_results.get("AbuseIPDB"))
             if network_floor is not None and scanner:
@@ -510,7 +542,7 @@ class RiskScorer:
             vt_malicious=vt_malicious,
             otx_pulses=otx_pulses,
             abuse_conf=abuse_conf,
-            gn_malicious=gn_malicious,
+            crowdsec_malicious=crowdsec_malicious,
         )
 
         # Quality-weighted detection_confidence (replaces simple respond-count).
@@ -520,7 +552,7 @@ class RiskScorer:
             vt_malicious=vt_malicious,
             otx_pulses=otx_pulses,
             abuse_conf=abuse_conf,
-            gn_malicious=gn_malicious,
+            crowdsec_malicious=crowdsec_malicious,
             provider_results=provider_results,
             is_url=is_url,
             url_sig=url_sig,
@@ -542,11 +574,11 @@ class RiskScorer:
         vt_judged = bool(vt_total)
         if is_hash and not vt_judged and level == RiskLevel.LOW:
             evidence_status = "insufficient_data"
-        # "Suspicious" engines, AbuseIPDB reports or a GreyNoise finding can be too weak to raise the
+        # "Suspicious" engines, AbuseIPDB reports or a CrowdSec finding can be too weak to raise the
         # level, but then nobody may be told that no threat is known.
         adverse_signal = (
             bool(vt_suspicious)
-            or abuse_conf > 0 or breakdown.abuseipdb > 0 or breakdown.greynoise > 0
+            or abuse_conf > 0 or breakdown.abuseipdb > 0 or breakdown.crowdsec > 0
         )
         no_known_threat = (
             level == RiskLevel.LOW and vt_judged and not vt_malicious
@@ -576,11 +608,11 @@ class RiskScorer:
             )
 
         log.debug(
-            "Risk score: %d (%s) — VT:%d ABUSE:%d OTX:%d SHODAN:%d GN:%d ZB:%d "
+            "Risk score: %d (%s) — VT:%d ABUSE:%d OTX:%d SHODAN:%d CS:%d ZB:%d "
             "det_conf:%.2f strength:%s test_file:%s",
             total, level.value,
             breakdown.virustotal, breakdown.abuseipdb, breakdown.otx,
-            breakdown.shodan, breakdown.greynoise, breakdown.zerobounce,
+            breakdown.shodan, breakdown.crowdsec, breakdown.zerobounce,
             detection_confidence, evidence_strength, bool(is_known_test),
         )
 
@@ -849,26 +881,32 @@ class RiskScorer:
 
         return min(10, points), reasons, active
 
-    def _score_greynoise(
+    def _score_crowdsec(
         self, result: ProviderResult | None
     ) -> tuple[int, list[str], list[str]]:
-        """GreyNoise: up to 10 points based on classification."""
+        """CrowdSec: up to 10 points from the reputation."""
         if not result or not result.is_success() or not result.data:
             return 0, [], []
 
         data = result.data
-        classification = data.get("classification", "unknown").lower()
-        noise = data.get("noise", False)
-        riot = data.get("riot", False)
-
-        if riot:
-            return 0, ["GreyNoise: IP, bilinen benign internet altyapısına ait (RIOT)."], ["GreyNoise.riot=True"]
-
-        if classification == "malicious":
-            return 10, ["GreyNoise: IP malicious olarak sınıflandırıldı."], ["GreyNoise.classification=malicious"]
-        if noise:
-            return 3, ["GreyNoise: IP, internet background noise (scanner) olarak gözlemlendi."], ["GreyNoise.noise=True"]
-
+        reputation = data.get("reputation")
+        tags = [
+            str(item.get("label") or item.get("name"))
+            for item in data.get("false_positives") or [] if isinstance(item, dict)
+        ]
+        if tags:
+            return 0, [
+                f"CrowdSec: IP bilinen zararsız bir servise ait (false positive: {', '.join(tags[:3])})."
+            ], ["CrowdSec.false_positives"]
+        if crowdsec_vouches(data):
+            return 0, [f"CrowdSec: IP {reputation} olarak sınıflandırıldı."], [
+                f"CrowdSec.reputation={reputation}"
+            ]
+        points = _CROWDSEC_POINTS.get(reputation, 0)
+        if points:
+            return points, [f"CrowdSec: IP {reputation} olarak sınıflandırıldı."], [
+                f"CrowdSec.reputation={reputation}"
+            ]
         return 0, [], []
 
     def _score_zerobounce(
@@ -956,11 +994,6 @@ class RiskScorer:
             return int(result.data.get("abuse_confidence_score", 0) or 0)
         except (TypeError, ValueError):
             return 0
-
-    def _extract_greynoise_malicious(self, result: ProviderResult | None) -> bool:
-        if not result or not result.is_success() or not result.data:
-            return False
-        return str(result.data.get("classification", "")).lower() == "malicious"
 
     # ------------------------------------------------------------------
     # URL signal extraction (pattern + provider categories)
@@ -1530,7 +1563,7 @@ class RiskScorer:
         vt_malicious: Optional[int],
         otx_pulses: int,
         abuse_conf: int,
-        gn_malicious: bool,
+        crowdsec_malicious: bool,
     ) -> str:
         """Map raw provider signal facts onto a qualitative bucket.
 
@@ -1540,13 +1573,13 @@ class RiskScorer:
         activity; on their own they stay "weak".
         """
         otx_corroborated = (
-            (vt_malicious or 0) > 0 or abuse_conf > 0 or gn_malicious
+            (vt_malicious or 0) > 0 or abuse_conf > 0 or crowdsec_malicious
         )
         if not otx_corroborated and otx_pulses > 0:
             otx_pulses = 1  # still counts as a (weak) mention below
         very_strong = (
             (vt_ratio is not None and vt_ratio >= 0.80 and (vt_total or 0) >= 20)
-            and (otx_pulses >= 10 or gn_malicious or abuse_conf >= 75)
+            and (otx_pulses >= 10 or crowdsec_malicious or abuse_conf >= 75)
         )
         if very_strong:
             return "very_strong"
@@ -1563,7 +1596,7 @@ class RiskScorer:
             (vt_ratio is not None and vt_ratio >= 0.20 and (vt_malicious or 0) >= 5)
             or (abuse_conf >= 50)
             or (otx_pulses >= 5)
-            or gn_malicious
+            or crowdsec_malicious
         )
         if moderate:
             return "moderate"
@@ -1580,7 +1613,7 @@ class RiskScorer:
         vt_malicious: Optional[int] = None,
         otx_pulses: int,
         abuse_conf: int,
-        gn_malicious: bool,
+        crowdsec_malicious: bool,
         provider_results: Dict[str, ProviderResult],
         is_url: bool = False,
         url_sig: Optional[Dict[str, Any]] = None,
@@ -1622,7 +1655,7 @@ class RiskScorer:
         elif abuse_conf >= 25:
             score += 0.08
 
-        if gn_malicious:
+        if crowdsec_malicious:
             score += 0.20
 
         # URL-specific calibration. Provider-grounded URL evidence lifts

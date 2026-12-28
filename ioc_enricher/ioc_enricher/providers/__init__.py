@@ -2,9 +2,9 @@
 from .base import BaseProvider
 from .virustotal import VirusTotalProvider
 from .abuseipdb import AbuseIPDBProvider
+from .crowdsec import CrowdSecProvider
 from .shodan import ShodanProvider
 from .otx import OTXProvider
-from .greynoise import GreyNoiseProvider
 from .zerobounce import ZeroBounceProvider
 
 __all__ = [
@@ -13,6 +13,6 @@ __all__ = [
     "AbuseIPDBProvider",
     "ShodanProvider",
     "OTXProvider",
-    "GreyNoiseProvider",
+    "CrowdSecProvider",
     "ZeroBounceProvider",
 ]

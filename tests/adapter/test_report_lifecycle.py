@@ -51,7 +51,7 @@ def _result(ioc: str = _IOC) -> EnrichmentResult:
                 "ports": [22],
                 "services": [{"port": 22, "banner": "BANNER-SECRET api_key=SECRET123"}],
             }),
-            "GreyNoise": ProviderResult("GreyNoise", ProviderStatus.ERROR,
+            "CrowdSec": ProviderResult("CrowdSec", ProviderStatus.ERROR,
                                         error="Network error: api_key=SECRET1234567890ABCD"),
         },
         risk_score=RiskScore(score=21, level=RiskLevel.MEDIUM,
@@ -99,7 +99,7 @@ class TestReportContent:
             assert raw not in stored
         content = json.loads(stored)["content"]
         assert content["ioc"] == _IOC
-        assert {p["name"] for p in content["providers"]} == {"AbuseIPDB", "Shodan", "GreyNoise"}
+        assert {p["name"] for p in content["providers"]} == {"AbuseIPDB", "Shodan", "CrowdSec"}
 
     def test_markdown_report_holds_no_raw_provider_text(self, tmp_path):
         rid = _save(_service(tmp_path), "markdown")
@@ -165,6 +165,24 @@ class TestReadBackValidation:
         report = _service(tmp_path).get_report(rid)
         assert "PRIVATE-COMMENT-TEXT" not in json.dumps(report)
         assert "ioc" not in report["metadata"]
+
+    @pytest.mark.parametrize("audience", ["everyday", "analyst", "admin"])
+    def test_a_report_saved_with_greynoise_still_opens(self, tmp_path, audience):
+        from ioc_enricher.web.audience import report_for_audience
+
+        content = to_enrichment_dto(_result()).model_dump(mode="json")
+        content["risk"]["breakdown"] = {"virustotal": 5.0, "greynoise": 10.0, "zerobounce": 0.0}
+        content["providers"] = [{
+            "name": "GreyNoise", "status": "success", "error": None, "response_time_ms": 12.0,
+            "data_summary": {"classification": "malicious", "noise": True, "riot": False,
+                             "last_seen": "2026-10-20"},
+        }]
+        rid = self._write(tmp_path, self._envelope(content))
+        report = report_for_audience(_service(tmp_path).get_report(rid), audience)
+        assert report["content"]["risk"]["breakdown"]["greynoise"] == 10.0
+        (provider,) = report["content"]["providers"]
+        assert provider["name"] == "GreyNoise"
+        assert provider["data_summary"] == content["providers"][0]["data_summary"]
 
     def test_unparseable_content_is_not_served(self, tmp_path):
         rid = self._write(tmp_path, self._envelope({"hello": "world"}))

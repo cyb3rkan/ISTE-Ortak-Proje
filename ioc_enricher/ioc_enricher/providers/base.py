@@ -135,6 +135,9 @@ class BaseProvider(ABC):
     HTTP_RETRIES: int = 2
     #: ``error.code`` of a 429 body that names a used-up quota, if any.
     QUOTA_ERROR_CODE: Optional[str] = None
+    #: The provider counts requests per month: HTTP 429 means that quota may be
+    #: used up, so the answer is given up instead of being awaited.
+    MONTHLY_QUOTA: bool = False
     #: After HTTP 401 (API key rejected) the provider is not queried again
     #: for this long: every IOC would get the same answer.
     AUTH_RETRY_SECONDS: float = 300.0
@@ -290,6 +293,10 @@ class BaseProvider(ABC):
             self.name, max_wait=None if deadline is None else deadline - now,
             credential=self._limit_credential,
         ):
+            if self.MONTHLY_QUOTA and self._limiter.exhausted(
+                self.name, credential=self._limit_credential
+            ):
+                return self._monthly_quota_used_up()
             return ProviderResult(
                 provider=self.name,
                 status=ProviderStatus.RATE_LIMITED,
@@ -322,6 +329,10 @@ class BaseProvider(ABC):
                 verify=True,
             )
             elapsed = time.monotonic() - start
+
+            if resp.status_code == 429 and self.MONTHLY_QUOTA:
+                self._limiter.exhaust(self.name, credential=self._limit_credential)
+                return self._monthly_quota_used_up(elapsed)
 
             if resp.status_code == 429:
                 # A rate limit, not an outage: the limiter pauses the provider
@@ -464,6 +475,15 @@ class BaseProvider(ABC):
             status=ProviderStatus.TIMEOUT,
             error="Enrichment deadline reached before the request was sent.",
             failure="not_sent",
+        )
+
+    def _monthly_quota_used_up(self, elapsed: float = 0.0) -> ProviderResult:
+        return ProviderResult(
+            provider=self.name,
+            status=ProviderStatus.RATE_LIMITED,
+            error=f"The monthly {self.name} quota of this API key may be used up (HTTP 429).",
+            response_time=elapsed,
+            failure="monthly_quota",
         )
 
     def _names_quota(self, resp: Any) -> bool:

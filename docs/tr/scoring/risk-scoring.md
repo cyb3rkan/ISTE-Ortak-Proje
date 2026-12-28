@@ -24,7 +24,7 @@ Yalnızca `success` durumlu bir sağlayıcı sonucu puan ekler; `not_found`,
 | AbuseIPDB | 25 | `int(abuse_confidence_score × 0.25)`, Tor çıkış düğümü için +5, en fazla 25 |
 | AlienVault OTX | 15 | pulse 0 → 0, 1–2 → 5, 3–5 → 9, 6–10 → 12, daha fazla → 15 |
 | Shodan | 10 | yüksek riskli portlar (21, 22, 23, 25, 445, 1433, 1521, 3306, 3389, 5432, 5900, 6379, 11211, 27017): `min(5, 2 × sayı)` + CVE'ler: `min(5, 2 × sayı)`, en fazla 10 |
-| GreyNoise | 10 | RIOT (bilinen zararsız servis) → gerekçeyle 0; `malicious` → 10; yalnızca gürültü → 3 |
+| CrowdSec | 10 | `safe` / `benign` veya dolu `false_positives` → gerekçeyle 0; `malicious` → 10; `suspicious` → 3; diğerleri 0 (geçici katsayılar) |
 | ZeroBounce | 5 | toxic +3, spam tuzağı +2, kötüye kullanım (abuse) +1, tek kullanımlık adres +1, 30 günden yeni e-posta alan adı +1, en fazla 5; invalid / catch-all / unknown / role-based 0 puan |
 
 Toplam, sağlayıcı zarfıdır (`breakdown`). Tespit içermeyen VirusTotal
@@ -66,8 +66,8 @@ bırakır: genel DNS sunucuları gibi temiz adresler de çok sayıda OTX pulse'�
 toplar.
 
 İstisnalar: AbuseIPDB `is_tor` olan IP'lerde floor uygulanmaz, skor sağlayıcı
-puanlarında kalır. GreyNoise RIOT veya AbuseIPDB whitelist IP'yi güvenilir
-sayıyorsa floor yine uygulanmaz; 5 veya daha fazla motor zararlı diyorsa
+puanlarında kalır. CrowdSec (`safe`, `benign` veya dolu
+`false_positives`) ya da AbuseIPDB whitelist IP'yi güvenilir sayıyorsa floor yine uygulanmaz; 5 veya daha fazla motor zararlı diyorsa
 `risk.requires_human_review: true` olur ve çelişki gerekçelere yazılır.
 
 Bilinen internet tarayıcıları: AbuseIPDB'nin `domain` alanı `censys.com`,
@@ -119,13 +119,13 @@ eşikleri değiştirir.
 | Alan | Anlamı |
 |---|---|
 | `provider_coverage.queried` | `unsupported` dışında sonuç döndüren sağlayıcılar |
-| `provider_coverage.responded` | Değerlendirilecek bir şeyle `success` (VirusTotal için en az bir motor hükmü gerekir) |
+| `provider_coverage.responded` | Değerlendirilecek bir şeyle `success` (VirusTotal için en az bir motor hükmü, CrowdSec için `unknown` dışında bir itibar gerekir) |
 | `provider_coverage.not_found` | Yanıt verdi ama kayıt / analiz yoktu |
 | `provider_coverage.failed` | `error`, `timeout` veya `rate_limited`; ayrıca `unavailable_providers` içinde listelenir |
 | `evidence_status` | Kanıtla yanıt veren yoksa veya VirusTotal'ın hüküm vermediği bir hash `LOW` seviyesindeyse `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
 | `verdict` | Gösterilecek sonuç: `insufficient_data` ise `UNKNOWN`, değilse `level` |
-| `review_cause` | `risk.requires_human_review` nedeni: `conflict` (GreyNoise RIOT veya AbuseIPDB whitelist) ya da `scanner` (bilinen internet tarayıcısı); ikisi de varsa `conflict` |
-| `no_known_threat` | Yalnızca `LOW` skorda, VirusTotal hüküm verdiyse, zararlı veya şüpheli diyen motor yoksa ve AbuseIPDB (güven > %0 veya Tor) ya da GreyNoise (`malicious` veya gürültü) olumsuz sinyal vermiyorsa `true`; arayüz "bilinen bir tehdit yok" ifadesini yalnızca o zaman kullanır |
+| `review_cause` | `risk.requires_human_review` nedeni: `conflict` (CrowdSec veya AbuseIPDB whitelist IP'yi güvenilir sayıyor) ya da `scanner` (bilinen internet tarayıcısı); ikisi de varsa `conflict` |
+| `no_known_threat` | Yalnızca `LOW` skorda, VirusTotal hüküm verdiyse, zararlı veya şüpheli diyen motor yoksa ve AbuseIPDB (güven > %0 veya Tor) ya da CrowdSec (`malicious` veya `suspicious`) olumsuz sinyal vermiyorsa `true`; arayüz "bilinen bir tehdit yok" ifadesini yalnızca o zaman kullanır |
 
 VirusTotal'da kaydı olmayan bir hash'te OTX pulse'ları tek başına kanıt
 sayılmaz: pulse bir bahistir, zararlı hükmü değildir.
@@ -140,8 +140,8 @@ bunu açıkça gösterir; `insufficient_data` için seviye yerine `UNKNOWN` yaza
 ## 6. Güven ve kanıt gücü
 
 - `detection_confidence` (0–0,95) kanıtın kalitesini tartar: VirusTotal oran
-  kademeleri, OTX pulse kademeleri, AbuseIPDB güven kademeleri, GreyNoise
-  `malicious` sınıflandırması ve URL'ler için güçlü VirusTotal sayıları,
+  kademeleri, OTX pulse kademeleri, AbuseIPDB güven kademeleri, CrowdSec
+  `malicious` itibarı ve URL'ler için güçlü VirusTotal sayıları,
   kategoriler ve (zararsız hostlarda değil) URL biçimi. Zayıf sinyalli çok
   sayıda yanıt veren sağlayıcı yine de düşük değer verir.
 - `evidence_strength`; `none`, `weak`, `moderate`, `strong` veya

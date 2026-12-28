@@ -216,8 +216,19 @@ KNOWN_SCANNER_DOMAINS = ("censys.com", "shadowserver.org", "modat.io")
 _NETWORK_TYPES = frozenset({IOCType.IPV4, IOCType.IPV6, IOCType.DOMAIN})
 
 
-def _network_vt_floor(malicious: int, abuse_conf: int, otx_pulses: int) -> Optional[int]:
-    """Score floor of an IP / domain by VirusTotal's malicious count, or ``None``."""
+def _network_vt_floor(
+    malicious: int, abuse_conf: int, otx_pulses: int, *, is_domain: bool = False
+) -> Optional[int]:
+    """
+    Score floor of an IP / domain by VirusTotal's malicious count, or ``None``.
+
+    OTX pulses corroborate a domain from fewer engines on. Not an IP: clean
+    addresses collect many pulses too.
+    """
+    if is_domain and malicious >= 10 and otx_pulses >= 10:
+        return 85
+    if is_domain and 5 <= malicious < 10 and otx_pulses >= 5:
+        return 60
     if malicious >= 20 and (abuse_conf >= 90 or otx_pulses >= 10):
         return 85
     if malicious >= 10:
@@ -408,7 +419,10 @@ class RiskScorer:
         network_floor: Optional[int] = None
         review_cause: Optional[str] = None
         if ioc_type in _NETWORK_TYPES and not _flag(provider_results.get("AbuseIPDB"), "is_tor"):
-            network_floor = _network_vt_floor(vt_malicious or 0, abuse_conf, otx_pulses)
+            network_floor = _network_vt_floor(
+                vt_malicious or 0, abuse_conf, otx_pulses,
+                is_domain=ioc_type == IOCType.DOMAIN,
+            )
             trusted_by = [
                 label for name, key, label in (
                     ("GreyNoise", "riot", "GreyNoise RIOT"),
@@ -438,8 +452,12 @@ class RiskScorer:
                 points=network_floor - total,
             ))
             total = network_floor
+            # Name OTX when the floor would be lower without it.
+            without_otx = _network_vt_floor(vt_malicious or 0, abuse_conf, 0)
+            otx_part = f" ve {otx_pulses} OTX pulse" if network_floor != without_otx else ""
             reasons.append(
-                f"IP/domain floor: {vt_malicious} VT engine malicious → skor tabanı {network_floor}."
+                f"IP/domain floor: {vt_malicious} VT engine malicious{otx_part} "
+                f"→ skor tabanı {network_floor}."
             )
 
         # URL-mode calibration. Pattern-only escalation is bounded; the high
@@ -1403,12 +1421,9 @@ class RiskScorer:
         if vt_mal >= 20:
             floor = max(floor, 70)
             applied_signals.append("vt_detection_floor_70")
-        elif vt_tot >= 40 and (vt_mal / vt_tot) >= 0.20:
+        elif vt_mal >= 10 or (vt_tot >= 40 and (vt_mal / vt_tot) >= 0.20):
             floor = max(floor, 60)
             applied_signals.append("vt_detection_floor_60")
-        elif vt_tot >= 40 and vt_mal >= 10:
-            floor = max(floor, 45)
-            applied_signals.append("vt_detection_floor_45")
         elif vt_tot > 0 and (vt_mal / vt_tot) >= 0.10 and vt_mal >= 8:
             floor = max(floor, 45)
             applied_signals.append("vt_detection_floor_45")

@@ -68,6 +68,9 @@ ulaşmaz.
 | 6–10 | 12 |
 | 10'dan fazla | 15 |
 
+Domain'lerde pulse'lar VirusTotal floor'unu yükseltir (IP'lerde asla): 5–9
+motor ve ≥ 5 pulse 60'a, ≥ 10 motor ve ≥ 10 pulse 85'e.
+
 Güçlü VirusTotal kanıtı olan hash'lerde ≥ 10 / ≥ 25 pulse, skor floor'unu
 85 / 90'a yükseltir ve tespit güvenini artırır. C2 terimleri (C2, C&C,
 command and control, botnet, Cobalt Strike, beacon) içeren pulse adları

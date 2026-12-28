@@ -167,7 +167,10 @@ class TestAllowlistKeepsProviderEvidence:
     @pytest.mark.parametrize("malicious, total, floor_token, expected", [
         pytest.param(25, 90, "vt_detection_floor_70", 70, id="20-plus-detections"),
         pytest.param(12, 50, "vt_detection_floor_60", 60, id="ratio-above-20-percent"),
-        pytest.param(10, 90, "vt_detection_floor_45", 45, id="ten-detections"),
+        pytest.param(19, 96, "vt_detection_floor_60", 60, id="nineteen-detections"),
+        pytest.param(10, 90, "vt_detection_floor_60", 60, id="ten-detections"),
+        pytest.param(10, 30, "vt_detection_floor_60", 60, id="ten-detections-of-few-engines"),
+        pytest.param(9, 90, "vt_detection_floor_45", 45, id="nine-detections-at-10-percent"),
         pytest.param(8, 30, "vt_detection_floor_45", 45, id="ratio-above-10-percent"),
     ])
     def test_every_virustotal_floor_applies_on_an_allowlisted_host(
@@ -177,6 +180,15 @@ class TestAllowlistKeepsProviderEvidence:
         risk = _score(results, "https://www.google.com/url?q=landing", IOCType.URL)
         assert risk.score == expected
         assert {"benign_host_allowlist", floor_token} <= set(risk.applied_floors)
+
+    @pytest.mark.parametrize("malicious, level", [
+        (4, RiskLevel.LOW), (5, RiskLevel.LOW), (9, RiskLevel.LOW), (10, RiskLevel.HIGH)])
+    def test_ten_engines_make_a_url_high(self, malicious, level) -> None:
+        results = {"VirusTotal": _ok("VirusTotal", {"malicious_count": malicious, "total_engines": 95})}
+        risk = _score(results, "https://bad.example.org/page", IOCType.URL)
+        assert risk.level == level
+        assert ("vt_detection_floor_60" in risk.applied_floors) is (malicious >= 10)
+        assert _reconciles(risk)
 
     def test_clean_allowlisted_host_stays_zero(self) -> None:
         risk = _score({"VirusTotal": _ok("VirusTotal", _VT_CLEAN)},

@@ -68,11 +68,38 @@ def test_abuseipdb_as_second_source(malicious, confidence, score):
     assert _reconciles(risk)
 
 
-@pytest.mark.parametrize("malicious,pulses,score", [(19, 10, 60), (20, 9, 60), (20, 10, 85)])
-def test_otx_as_second_source(malicious, pulses, score):
-    risk = _score(DOMAIN, IOCType.DOMAIN, _vt(malicious), _ok("AlienVault OTX", pulse_count=pulses))
-    assert risk.score == score
+# OTX pulses corroborate a domain from 5 / 10 engines on. Clean IPs collect many
+# pulses too, so for an IP they count only from 20 engines on.
+@pytest.mark.parametrize("malicious,pulses,ip_score,domain_score", [
+    (4, 4, 10, 10), (4, 5, 10, 10), (4, 10, 13, 13),
+    (5, 4, 35, 35), (5, 5, 35, 60), (9, 4, 35, 35), (9, 5, 35, 60),
+    (9, 9, 35, 60), (9, 10, 35, 60),
+    (10, 0, 60, 60), (10, 4, 60, 60), (10, 5, 60, 60), (10, 9, 60, 60), (10, 10, 60, 85),
+    (19, 9, 60, 60), (19, 10, 60, 85), (20, 9, 60, 60), (20, 10, 85, 85),
+])
+@pytest.mark.parametrize("value,kind", [
+    (IP, IOCType.IPV4), ("2001:db8::5", IOCType.IPV6), (DOMAIN, IOCType.DOMAIN)])
+def test_otx_as_second_source(value, kind, malicious, pulses, ip_score, domain_score):
+    risk = _score(value, kind, _vt(malicious), _ok("AlienVault OTX", pulse_count=pulses))
+    assert risk.score == (domain_score if kind is IOCType.DOMAIN else ip_score)
     assert _reconciles(risk)
+
+
+@pytest.mark.parametrize("malicious,pulses,level", [
+    (9, 5, RiskLevel.HIGH), (10, 10, RiskLevel.CRITICAL)])
+def test_a_domain_lifted_with_otx_says_so(malicious, pulses, level):
+    risk = _score(DOMAIN, IOCType.DOMAIN, _vt(malicious), _ok("AlienVault OTX", pulse_count=pulses))
+    assert risk.level == level and risk.applied_floors == ["network_vt_floor"]
+    assert risk.evidence_strength == ("strong" if level == RiskLevel.CRITICAL else "moderate")
+    assert any("OTX" in r and "taban" in r for r in risk.reasons)
+
+
+@pytest.mark.parametrize("status", [
+    ProviderStatus.ERROR, ProviderStatus.TIMEOUT, ProviderStatus.RATE_LIMITED, ProviderStatus.NOT_FOUND])
+def test_a_silent_otx_lifts_no_domain(status):
+    silent = ProviderResult("AlienVault OTX", status, {"pulse_count": 50}, error="x")
+    assert _score(DOMAIN, IOCType.DOMAIN, _vt(9), silent).score == 35
+    assert _score(DOMAIN, IOCType.DOMAIN, _vt(10), silent).score == 60
 
 
 def test_a_floor_never_lowers_a_higher_score():

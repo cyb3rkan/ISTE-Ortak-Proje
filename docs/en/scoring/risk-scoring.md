@@ -57,9 +57,14 @@ higher:
 | Evidence | Score floor |
 |---|---|
 | 5–9 engines | 35 (`MEDIUM`) |
+| domain only: 5–9 engines and OTX ≥ 5 pulses | 60 (`HIGH`) |
 | ≥ 10 engines | 60 (`HIGH`) |
 | ≥ 10 engines and AbuseIPDB ≥ 90% | 70 (`HIGH`) |
+| domain only: ≥ 10 engines and OTX ≥ 10 pulses | 85 (`CRITICAL`) |
 | ≥ 20 engines and (AbuseIPDB ≥ 90% or OTX ≥ 10 pulses) | 85 (`CRITICAL`) |
+
+The highest matching row applies. The domain rows leave IPs out on purpose:
+clean addresses such as public DNS servers collect many OTX pulses too.
 
 Exceptions: an IP with AbuseIPDB `is_tor` gets no floor and keeps its
 provider score. When GreyNoise RIOT or the AbuseIPDB whitelist vouches for
@@ -84,6 +89,14 @@ extension, plain HTTP) adds at most 20 points; the only shape-only floor is
 the triad IP host + non-standard port + executable extension → 45. Higher URL
 floors need provider evidence (VirusTotal detections or a malicious
 category). A benign-host allow-list switches off the shape rules only.
+
+VirusTotal detections alone set these URL floors — first match:
+
+| VirusTotal evidence | Score floor |
+|---|---|
+| ≥ 20 malicious | 70 (`HIGH`) |
+| ≥ 10 malicious, or ratio ≥ 0.20 with ≥ 40 engines | 60 (`HIGH`) |
+| ≥ 8 malicious and ratio ≥ 0.10 | 45 (`MEDIUM`) |
 
 ---
 

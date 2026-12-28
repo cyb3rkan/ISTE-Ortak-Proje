@@ -55,9 +55,15 @@ zarfının üzerindeki bir nihai skoru açıklar.
 | Kanıt | Skor floor'u |
 |---|---|
 | 5–9 motor | 35 (`MEDIUM`) |
+| yalnızca domain: 5–9 motor ve OTX ≥ 5 pulse | 60 (`HIGH`) |
 | ≥ 10 motor | 60 (`HIGH`) |
 | ≥ 10 motor ve AbuseIPDB ≥ %90 | 70 (`HIGH`) |
+| yalnızca domain: ≥ 10 motor ve OTX ≥ 10 pulse | 85 (`CRITICAL`) |
 | ≥ 20 motor ve (AbuseIPDB ≥ %90 veya OTX ≥ 10 pulse) | 85 (`CRITICAL`) |
+
+Eşleşen en yüksek satır geçerlidir. Domain satırları IP'leri bilerek dışarıda
+bırakır: genel DNS sunucuları gibi temiz adresler de çok sayıda OTX pulse'ı
+toplar.
 
 İstisnalar: AbuseIPDB `is_tor` olan IP'lerde floor uygulanmaz, skor sağlayıcı
 puanlarında kalır. GreyNoise RIOT veya AbuseIPDB whitelist IP'yi güvenilir
@@ -83,6 +89,14 @@ uzantı, düz HTTP) en fazla 20 puan ekler; yalnızca biçime dayalı tek floor
 yüksek URL floor'ları sağlayıcı kanıtı gerektirir (VirusTotal tespitleri
 veya zararlı kategori). Zararsız host allowlist'i yalnızca biçim kurallarını
 kapatır.
+
+VirusTotal tespitleri tek başına şu URL floor'larını koyar — eşleşen ilk satır:
+
+| VirusTotal kanıtı | Skor floor'u |
+|---|---|
+| ≥ 20 zararlı | 70 (`HIGH`) |
+| ≥ 10 zararlı veya en az 40 motorda oran ≥ 0,20 | 60 (`HIGH`) |
+| ≥ 8 zararlı ve oran ≥ 0,10 | 45 (`MEDIUM`) |
 
 ---
 

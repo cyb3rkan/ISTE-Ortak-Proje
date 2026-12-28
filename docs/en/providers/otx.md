@@ -67,6 +67,9 @@ WHOIS text never reaches the model.
 | 6–10 | 12 |
 | more than 10 | 15 |
 
+For domains, pulses raise the VirusTotal floor (never for IPs): 5–9 engines
+with ≥ 5 pulses to 60, ≥ 10 engines with ≥ 10 pulses to 85.
+
 For hashes with strong VirusTotal evidence, ≥ 10 / ≥ 25 pulses raise the
 score floor to 85 / 90 and add detection confidence. Pulse names that
 mention C2 terms (C2, C&C, command and control, botnet, Cobalt Strike,

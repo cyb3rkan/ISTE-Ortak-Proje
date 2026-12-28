@@ -19,6 +19,7 @@
 
 ### Risk Scoring
 - [Risk Scoring Model](scoring/risk-scoring.md) — 0–100 deterministic scoring, provider weights, thresholds
+- [Accuracy measurement](scoring/accuracy.md) — method, results and limits of the two blind tests
 
 ### Providers
 - [Provider Overview](providers/overview.md) — capability matrix, BaseProvider architecture

@@ -19,6 +19,7 @@
 
 ### Risk Puanlama
 - [Risk Puanlama Modeli](scoring/risk-scoring.md) — 0–100 deterministik puanlama, sağlayıcı ağırlıkları, eşikler
+- [Doğruluk ölçümü](scoring/accuracy.md) — iki kör testin yöntemi, sonuçları ve sınırlamaları
 
 ### Sağlayıcılar
 - [Sağlayıcı Genel Bakış](providers/overview.md) — yetenek matrisi, BaseProvider mimarisi

@@ -1,6 +1,6 @@
 """
 VirusTotal count floors for IP / domain IOCs, the low-ratio hash floor and the
-"unknown hash" verdict.
+"unknown hash / URL" verdict.
 
 A live check with 45 researched indicators showed listed C2 addresses staying
 at 21-47 points: hashes and URLs had evidence floors, IPs and domains none.
@@ -190,6 +190,48 @@ def test_unknown_is_the_same_in_every_output():
         assert "UNKNOWN" in out
         assert "no provider returned usable data" not in out  # OTX did answer
     assert "hiçbir provider" not in result.ai_analysis.summary
+
+
+# A URL VirusTotal has not judged is in the same position as such a hash.
+URL = "https://www.example.org/page"
+
+
+@pytest.mark.parametrize("vt", [_MISSING, _vt(0, total=0)], ids=["no-record", "no-engine"])
+@pytest.mark.parametrize("pulses", [0, 2])
+def test_a_url_virustotal_has_not_judged_is_unknown(vt, pulses):
+    risk = _score(URL, IOCType.URL, vt, _ok("AlienVault OTX", pulse_count=pulses))
+    assert risk.evidence_status == "insufficient_data"
+    assert risk.verdict == "UNKNOWN" and risk.level == RiskLevel.LOW
+    assert risk.no_known_threat is False
+
+
+def test_a_url_virustotal_calls_clean_stays_low():
+    risk = _score(URL, IOCType.URL, _vt(0, total=93), _ok("AlienVault OTX", pulse_count=0))
+    assert (risk.score, risk.verdict, risk.evidence_status) == (0, "LOW", "complete")
+    assert risk.no_known_threat is True
+
+
+def test_a_url_above_low_is_not_unknown_without_engines():
+    risk = _score(URL, IOCType.URL, _vt(0, total=0, categories=["phishing"]),
+                  _ok("AlienVault OTX", pulse_count=50))
+    assert risk.level != RiskLevel.LOW
+    assert risk.verdict == risk.level.value and risk.evidence_status == "complete"
+
+
+@pytest.mark.parametrize("value,kind", [(IP, IOCType.IPV4), (DOMAIN, IOCType.DOMAIN)])
+def test_an_ip_or_domain_without_a_virustotal_record_stays_low(value, kind):
+    risk = _score(value, kind, _MISSING, _ok("AlienVault OTX", pulse_count=0))
+    assert (risk.verdict, risk.evidence_status) == ("LOW", "complete")
+
+
+def test_an_unknown_url_is_not_called_a_hash():
+    result = _result(_MISSING, _ok("AlienVault OTX", pulse_count=1), value=URL, kind=IOCType.URL)
+    reporter = ReportGenerator()
+    for out in (reporter.to_terminal(result), reporter.to_markdown(result)):
+        assert "UNKNOWN" in out and "this hash" not in out
+    assert "VirusTotal" in result.ai_analysis.summary and "bu hash" not in result.ai_analysis.summary
+    actions = " ".join(map(str, result.ai_analysis.recommendations))
+    assert "URL'yi daha sonra yeniden sorgulayın" in actions and "Hash'i" not in actions
 
 
 # --- "no known threat" -------------------------------------------------------------

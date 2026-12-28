@@ -122,12 +122,12 @@ eşikleri değiştirir.
 | `provider_coverage.responded` | Değerlendirilecek bir şeyle `success` (VirusTotal için en az bir motor hükmü, CrowdSec için `unknown` dışında bir itibar gerekir) |
 | `provider_coverage.not_found` | Yanıt verdi ama kayıt / analiz yoktu |
 | `provider_coverage.failed` | `error`, `timeout` veya `rate_limited`; ayrıca `unavailable_providers` içinde listelenir |
-| `evidence_status` | Kanıtla yanıt veren yoksa veya VirusTotal'ın hüküm vermediği bir hash `LOW` seviyesindeyse `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
+| `evidence_status` | Kanıtla yanıt veren yoksa veya VirusTotal'ın hüküm vermediği bir hash veya URL `LOW` seviyesindeyse `insufficient_data`; aksi hâlde herhangi bir sağlayıcı başarısızsa `partial`; değilse `complete` |
 | `verdict` | Gösterilecek sonuç: `insufficient_data` ise `UNKNOWN`, değilse `level` |
 | `review_cause` | `risk.requires_human_review` nedeni: `conflict` (CrowdSec veya AbuseIPDB whitelist IP'yi güvenilir sayıyor) ya da `scanner` (bilinen internet tarayıcısı); ikisi de varsa `conflict` |
 | `no_known_threat` | Yalnızca `LOW` skorda, VirusTotal hüküm verdiyse, zararlı veya şüpheli diyen motor yoksa ve AbuseIPDB (güven > %0 veya Tor) ya da CrowdSec (`malicious` veya `suspicious`) olumsuz sinyal vermiyorsa `true`; arayüz "bilinen bir tehdit yok" ifadesini yalnızca o zaman kullanır |
 
-VirusTotal'da kaydı olmayan bir hash'te OTX pulse'ları tek başına kanıt
+VirusTotal'da kaydı olmayan veya hiçbir motorun değerlendirmediği bir hash ya da URL'de OTX pulse'ları tek başına kanıt
 sayılmaz: pulse bir bahistir, zararlı hükmü değildir.
 
 Seviyeyi `evidence_status` ile birlikte okuyun: `partial` veya

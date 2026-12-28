@@ -194,7 +194,7 @@ def _evidence_text(rs) -> str | None:
     queried, responded, not_found, unavailable = _coverage(rs)
     if status == "insufficient_data":
         if responded:
-            what = "VirusTotal has no verdict for this hash"
+            what = "VirusTotal has no verdict for this IOC"
         else:
             what = "no provider was queried" if not queried else "no provider returned usable data"
         return f"insufficient data — {what}; this score is not a clean verdict."
@@ -408,7 +408,7 @@ class ReportGenerator:
         if evidence_status == "insufficient_data":
             lines += [
                 "> ⚠️ **Insufficient data:** "
-                + ("VirusTotal has no verdict for this hash. " if _coverage(rs)[1]
+                + ("VirusTotal has no verdict for this IOC. " if _coverage(rs)[1]
                    else "no provider returned usable data. ") +
                 "A low score does not mean the IOC is safe.",
                 "",

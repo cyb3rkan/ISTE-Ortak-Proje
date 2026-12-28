@@ -791,11 +791,14 @@ def _fallback_recommendations(
         if dict(getattr(risk_score, "provider_coverage", {}) or {}).get("responded", 0):
             first = Recommendation(
                 action=(
+                    "URL'yi daha sonra yeniden sorgulayın; açmanız gerekiyorsa "
+                    "yalnızca izole bir sandbox ortamında açın."
+                    if ioc_type == IOCType.URL else
                     "Hash'i daha sonra yeniden sorgulayın; dosya elinizdeyse "
                     "izole bir sandbox ortamında inceleyin."
                 ),
                 priority="medium",
-                rationale="VirusTotal bu hash için hüküm vermedi.",
+                rationale="VirusTotal bu IOC için hüküm vermedi.",
             )
         else:
             first = Recommendation(
@@ -901,7 +904,7 @@ def _insufficient_text(risk_score: RiskScore) -> str:
     coverage = dict(getattr(risk_score, "provider_coverage", {}) or {})
     if coverage.get("responded", 0):
         return (
-            "VirusTotal bu hash için sonuç vermedi; diğer kaynaklar karar "
+            "VirusTotal bu IOC için sonuç vermedi; diğer kaynaklar karar "
             "vermeye yetmiyor"
         )
     return "hiçbir provider kullanılabilir sonuç döndürmedi"

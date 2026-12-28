@@ -569,10 +569,10 @@ class RiskScorer:
                 evidence_strength = "moderate"
             detection_confidence = round(min(0.95, detection_confidence + 0.35), 2)
 
-        # A hash no VirusTotal engine has judged is unknown, not low risk: the
-        # only other hash source (OTX) reports mentions, not verdicts.
+        # A hash or URL no VirusTotal engine has judged is unknown, not low risk:
+        # the only other source for them (OTX) reports mentions, not verdicts.
         vt_judged = bool(vt_total)
-        if is_hash and not vt_judged and level == RiskLevel.LOW:
+        if (is_hash or is_url) and not vt_judged and level == RiskLevel.LOW:
             evidence_status = "insufficient_data"
         # "Suspicious" engines, AbuseIPDB reports or a CrowdSec finding can be too weak to raise the
         # level, but then nobody may be told that no threat is known.

@@ -71,7 +71,7 @@ export const PROVIDER_GUIDES: Readonly<Partial<Record<ProviderId, ProviderGuide>
       },
       {
         title: "Kaydedin ve doğrulayın",
-        body: "“Kaydet” düğmesine basın, ardından “Doğrula” ile key'i Shodan'da deneyin. Kayıttan sonra key'in tamamı bir daha gösterilmez; yalnızca durumu ve son 4 karakteri görünür.",
+        body: "“Kaydet ve doğrula” düğmesine basın. Key önce Shodan'da denenir ve yalnızca geçerliyse kaydedilir. Kayıttan sonra key'in tamamı bir daha gösterilmez; yalnızca durumu ve son 4 karakteri görünür.",
       },
       {
         title: "Sorun çıkarsa kontrol edin",

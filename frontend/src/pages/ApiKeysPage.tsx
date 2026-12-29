@@ -6,8 +6,11 @@
  *  - Sıkı mod: analizler yalnızca kullanıcının doğrulanmış key'leriyle yapılır;
  *    key'i olmayan veya doğrulanmamış provider atlanır, sunucu key'i yedek
  *    değildir. Analizler kullanıcıya özel cache'te tutulur.
- *  - SECURITY: Ham key yalnızca seçili provider'ın input state'inde, kaydedilene
- *    kadar yaşar; kayıttan sonra (ve başka provider seçilince) atılır. Backend
+ *  - Kaydetme key'i önce provider'da dener; yalnızca kabul edilen key saklanır,
+ *    diğer sonuçlarda eski key olduğu gibi kalır (ayrıca /check çağrılmaz).
+ *  - SECURITY: Ham key yalnızca seçili provider'ın input state'inde yaşar;
+ *    kaydedilince, reddedilince ve başka provider seçilince atılır. Geçici
+ *    hatada tekrar denenebilsin diye alanda kalır. Backend
  *    key'i geri döndürmez; ekranda yalnızca durum ve (uzun key'lerde) son 4
  *    karakter görünür. "Doğrulandı" yalnızca provider'a yapılan gerçek bir
  *    kontrolün sonucudur.
@@ -18,6 +21,8 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { Link, useLocation } from "react-router";
 
+import { describeKeyFailure } from "@/auth/providerKeyErrors";
+import type { KeyAction } from "@/auth/providerKeyErrors";
 import {
   checkProviderKey,
   deleteProviderKey,
@@ -53,9 +58,9 @@ const STATUS_BADGE: Readonly<Record<ProviderKeyStatus, { label: string; tone: To
   not_configured: { label: "Key eklenmemiş", tone: "neutral" },
   saved_unverified: { label: "Kayıtlı · doğrulanmadı", tone: "warn" },
   verified: { label: "Doğrulandı", tone: "ok" },
-  invalid: { label: "Invalid key", tone: "error" },
-  permission_denied: { label: "Permission denied", tone: "error" },
-  rate_limited: { label: "Rate limit", tone: "warn" },
+  invalid: { label: "Geçersiz key", tone: "error" },
+  permission_denied: { label: "Yetki yetersiz", tone: "error" },
+  rate_limited: { label: "Limit dolu", tone: "warn" },
   provider_unreachable: { label: "Provider'a ulaşılamıyor", tone: "warn" },
   unexpected_error: { label: "Beklenmeyen hata", tone: "error" },
 };
@@ -66,14 +71,19 @@ const STATUS_HELP: Partial<Record<ProviderKeyStatus, string>> = {
   permission_denied: "Key geçerli ama hesabınızın bu sorgu için API izni yok (HTTP 403).",
   rate_limited: "Provider rate limit veya kota sınırına ulaştı (HTTP 429). Bir süre sonra yeniden deneyin.",
   provider_unreachable: "Provider'a şu anda ulaşılamıyor; sorun key'de olmayabilir. Daha sonra yeniden deneyin.",
-  unexpected_error: "Key doğrulanamadı. Key'i yeniden kaydetmeyi deneyin.",
+  unexpected_error: "Key doğrulanamadı; sorun key'de olmayabilir. Biraz sonra \"Doğrula\" ile yeniden deneyin.",
 };
 
-/** CrowdSec refuses an invalid key with 403, and its 429 means the monthly quota. */
-const CROWDSEC_STATUS_HELP: Partial<Record<ProviderKeyStatus, string>> = {
-  invalid: "CrowdSec key'i kabul etmedi (HTTP 403). Key'i eksiksiz kopyaladığınızdan emin olup yeniden girin.",
-  rate_limited:
-    "CrowdSec aylık kotası dolmuş olabilir (HTTP 429). Kota yenilendikten sonra “Doğrula” ile yeniden deneyin.",
+/** CrowdSec and OTX refuse an invalid key with 403; CrowdSec's 429 means the monthly quota. */
+const PROVIDER_STATUS_HELP: Partial<Record<ProviderKey["provider"], Partial<Record<ProviderKeyStatus, string>>>> = {
+  crowdsec: {
+    invalid: "CrowdSec key'i kabul etmedi (HTTP 403). Key'i eksiksiz kopyaladığınızdan emin olup yeniden girin.",
+    rate_limited:
+      "CrowdSec aylık kotası dolmuş olabilir (HTTP 429). Kota yenilendikten sonra “Doğrula” ile yeniden deneyin.",
+  },
+  otx: {
+    invalid: "AlienVault OTX key'i kabul etmedi (HTTP 403). Key'i eksiksiz kopyaladığınızdan emin olup yeniden girin.",
+  },
 };
 
 function badgeOf(item: ProviderKey): { label: string; tone: Tone } {
@@ -83,7 +93,7 @@ function badgeOf(item: ProviderKey): { label: string; tone: Tone } {
 }
 
 function statusHelp(item: ProviderKey): string | undefined {
-  return (item.provider === "crowdsec" ? CROWDSEC_STATUS_HELP[item.status] : undefined) ?? STATUS_HELP[item.status];
+  return PROVIDER_STATUS_HELP[item.provider]?.[item.status] ?? STATUS_HELP[item.status];
 }
 
 const TONE_CLASSES: Readonly<Record<Tone, string>> = {
@@ -210,19 +220,37 @@ function KeyNav({ keys, selected, onSelect }: KeyNavProps) {
   );
 }
 
+interface Notice {
+  text: string;
+  failed: boolean;
+}
+
 interface KeyCardProps {
   item: ProviderKey;
   canStore: boolean;
-  onChange: (updated: ProviderKey, message: string) => void;
+  /** The request running for this provider, also after leaving and reopening its card. */
+  pending: KeyAction | null;
+  /** Claims the provider for one request; false when one is already running. */
+  onStart: (action: KeyAction) => boolean;
+  onEnd: () => void;
+  onChange: (updated: ProviderKey) => void;
+  onNotice: (notice: Notice | null) => void;
+  /** Re-reads the list without closing the card; false when it cannot be read. */
+  onRefresh: () => Promise<boolean>;
 }
 
 /** Right panel: the selected provider (key form, status, what it checks). */
-function KeyCard({ item, canStore, onChange }: KeyCardProps) {
+function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, onRefresh }: KeyCardProps) {
   const info = findProvider(item.provider);
   const titleId = useId();
   const formatId = useId();
   const [value, setValue] = useState("");
-  const [busy, setBusy] = useState(false);
+  const busy = pending !== null;
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const submitRef = useRef<HTMLButtonElement>(null);
+  const hintId = useId();
   // Two-step delete: "Sil" arms a confirmation; Esc / Vazgeç disarm it.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -247,65 +275,80 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
     }
     return undefined;
   }, [confirmingDelete]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ title: string; text: string } | null>(null);
   const badge = badgeOf(item);
   const guide = info ? PROVIDER_GUIDES[info.id] : undefined;
   const hasKey = item.status !== "not_configured";
   const inputId = `provider-key-${item.provider}`;
   const formatProblem = value ? validateProviderKeyInput(value) : null;
 
-  async function run(
-    action: () => Promise<ProviderKey>,
-    message: string | ((result: ProviderKey) => string),
-  ) {
-    setBusy(true);
+  /**
+   * One request at a time per provider. The result goes into the card, or to
+   * the page notice when another provider was opened meanwhile.
+   */
+  async function run(action: KeyAction, request: () => Promise<ProviderKey>, onDone: (result: ProviderKey) => void) {
+    if (!onStart(action)) return;
+    const wasVerified = item.status === "verified";
     setError(null);
+    setSavedMessage(null);
+    onNotice(null);
     try {
-      const result = await action();
-      onChange(result, typeof message === "string" ? message : message(result));
+      const result = await request();
+      onChange(result);
+      onDone(result);
     } catch (err) {
-      setError(describeError(err));
+      const failure = describeKeyFailure(err, action, item);
+      const notes = [failure.text];
+      if (failure.refresh) {
+        notes.push(
+          (await onRefresh())
+            ? "Liste yenilendi; güncel durumu kontrol edin."
+            : "Güncel durumu görmek için sayfayı yenileyin.",
+        );
+      }
+      if (action === "save" && wasVerified && failure.storedKeyUntouched) {
+        notes.push("Eski key'iniz kullanılmaya devam ediyor.");
+      }
+      if (action === "check" && failure.storedKeyUntouched) notes.push("Kayıtlı key'in durumu değişmedi.");
+      const text = notes.join(" ");
+      if (!cardRef.current) {
+        onNotice({ text: [`${item.name}:`, failure.title, text].filter(Boolean).join(" "), failed: true });
+        return;
+      }
+      setError({ title: failure.title, text });
+      if (action === "save" && !failure.keepInput) {
+        setValue("");
+        leaveSubmit(inputRef.current);
+      }
     } finally {
-      setBusy(false);
+      onEnd();
     }
   }
 
-  async function handleSave(event: FormEvent<HTMLFormElement>) {
+  /** The submit button turns off once the field is empty; do not drop the focus with it. */
+  function leaveSubmit(target: HTMLElement | null) {
+    if (document.activeElement === submitRef.current) target?.focus({ preventScroll: true });
+  }
+
+  function handleSave(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const problem = validateProviderKeyInput(value);
     if (problem) {
-      setError(problem);
+      setSavedMessage(null);
+      setError({ title: "", text: problem });
       return;
     }
-    const key = value;
-    setBusy(true);
-    setError(null);
-    let saved: ProviderKey;
-    try {
-      saved = await saveProviderKey(item.provider, key);
+    void run("save", () => saveProviderKey(item.provider, value), () => {
+      const message = `${item.name} key'i doğrulandı ve kaydedildi. Artık analizlerinizde bu key kullanılıyor.`;
+      if (!cardRef.current) {
+        onNotice({ text: message, failed: false });
+        return;
+      }
       setValue(""); // ham key kayıttan sonra bellekte tutulmaz
-    } catch (err) {
-      setError(describeError(err));
-      setBusy(false);
-      return;
-    }
-    // Only verified keys are used for analysis (strict own-key mode), so a
-    // saved key is checked at once — the raw key is not sent again: the
-    // server checks the stored copy.
-    try {
-      const checked = await checkProviderKey(item.provider);
-      onChange(
-        checked,
-        checked.status === "verified"
-          ? `${item.name}: API key kaydedildi ve doğrulandı.`
-          : `${item.name}: API key kaydedildi; doğrulama sonucu — ${badgeOf(checked).label}.`,
-      );
-    } catch (err) {
-      onChange(saved, `${item.name}: API key kaydedildi.`);
-      setError(`Key kaydedildi ama doğrulanamadı: ${describeError(err)} "Doğrula" ile yeniden deneyin.`);
-    } finally {
-      setBusy(false);
-    }
+      setSavedMessage(message);
+      leaveSubmit(cardRef.current);
+    });
   }
 
   const updated = formatDate(item.updated_at);
@@ -318,6 +361,7 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
 
   return (
     <section
+      ref={cardRef}
       // Target of "/settings/api-keys#provider-<id>" links (Provider'lar page).
       id={`provider-${item.provider}`}
       tabIndex={-1}
@@ -432,6 +476,7 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
             <label htmlFor={inputId} className="flex min-w-0 flex-1 basis-64 flex-col gap-1 text-xs text-slate-400">
               {hasKey ? "Yeni API key (değiştirmek için)" : "API key"}
               <input
+                ref={inputRef}
                 id={inputId}
                 type="password"
                 value={value}
@@ -439,27 +484,52 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
                 autoComplete="off"
                 spellCheck={false}
                 maxLength={256}
-                disabled={busy || !canStore}
+                readOnly={busy}
+                disabled={!canStore}
                 aria-describedby={value ? formatId : undefined}
                 className="min-h-10 rounded-xl border border-surface-border bg-surface px-3 font-mono text-sm text-slate-200 outline-hidden focus:border-indigo-400/60 disabled:opacity-50"
               />
             </label>
             <button
+              ref={submitRef}
               type="submit"
-              disabled={busy || !canStore || value.length === 0}
-              className="min-h-10 rounded-xl px-4 text-xs font-semibold disabled:opacity-50 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110 transition"
+              // Not `disabled` while it runs: the keyboard focus stays here.
+              aria-disabled={busy || undefined}
+              aria-describedby={pending === "save" ? hintId : undefined}
+              disabled={!canStore || (!busy && value.length === 0)}
+              className="min-h-10 rounded-xl px-4 text-xs font-semibold disabled:opacity-50 aria-disabled:cursor-progress aria-disabled:opacity-70 bg-[linear-gradient(135deg,#6366f1,#4f46e5)] text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] hover:brightness-110 transition"
             >
-              Kaydet ve doğrula
+              {pending === "save" ? "Doğrulanıyor…" : "Kaydet ve doğrula"}
             </button>
+            {/* Always present, so screen readers announce what appears in it. */}
+            <p
+              id={hintId}
+              role="status"
+              className={
+                pending === "save" || pending === "check"
+                  ? "flex min-h-10 select-none items-center text-xs text-slate-300"
+                  : savedMessage
+                    ? "order-last w-full rounded-xl border border-green-400/30 bg-green-400/[0.08] px-3 py-2 text-xs leading-relaxed text-green-200"
+                    : "sr-only"
+              }
+            >
+              {pending === "save" || pending === "check" ? (
+                <>
+                  <span className="sr-only">{item.name} key'i doğrulanıyor. </span>
+                  En fazla 15 saniye sürer
+                </>
+              ) : (
+                savedMessage
+              )}
+            </p>
             {hasKey ? (
               <>
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() =>
-                    void run(
-                      () => checkProviderKey(item.provider),
-                      (r) => `${item.name}: doğrulama sonucu — ${badgeOf(r).label}.`,
+                    void run("check", () => checkProviderKey(item.provider), (r) =>
+                      onNotice({ text: `${item.name}: doğrulama sonucu — ${badgeOf(r).label}.`, failed: false }),
                     )
                   }
                   className="min-h-10 rounded-xl border border-surface-border px-3 text-xs text-slate-200 disabled:opacity-50"
@@ -482,7 +552,9 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
                         disabled={busy}
                         onClick={() => {
                           setConfirmingDelete(false);
-                          void run(() => deleteProviderKey(item.provider), `${item.name}: key silindi.`);
+                          void run("delete", () => deleteProviderKey(item.provider), () =>
+                            onNotice({ text: `${item.name}: key silindi.`, failed: false }),
+                          );
                         }}
                         className="min-h-9 rounded-md bg-risk-critical/80 px-3 text-xs font-medium text-white disabled:opacity-50"
                       >
@@ -527,8 +599,12 @@ function KeyCard({ item, canStore, onChange }: KeyCardProps) {
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="mt-2 text-xs text-red-300">
-              {error}
+            <p
+              role="alert"
+              className="mt-3 rounded-xl border border-risk-critical/40 bg-risk-critical/10 px-3 py-2 text-xs leading-relaxed text-red-200"
+            >
+              {error.title ? <strong className="font-semibold">{error.title} </strong> : null}
+              {error.text}
             </p>
           ) : null}
         </div>
@@ -566,11 +642,15 @@ type State =
 export function ApiKeysPage() {
   const { status, user } = useAuth();
   const [state, setState] = useState<State>({ kind: "loading" });
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  // Requests by provider. The ref decides (a double click comes before the next
+  // render), the state draws.
+  const running = useRef(new Map<string, KeyAction>());
+  const [pending, setPending] = useState<ReadonlyMap<string, KeyAction>>(new Map());
   const [selected, setSelected] = useState<string | null>(null);
 
   const signedIn = config.authMode === "jwt" && status === "authenticated" && !!user;
-  // Env tabanlı başlangıç yöneticisinin kayıtlı hesabı (ve e-postası) yoktur.
+  // Sistem Yöneticisinin (env tabanlı) kayıtlı hesabı (ve e-postası) yoktur.
   const storedAccount = signedIn && user?.email !== undefined;
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -626,7 +706,30 @@ export function ApiKeysPage() {
     }
   }
 
-  function handleChange(updated: ProviderKey, message: string) {
+  function start(provider: string, action: KeyAction): boolean {
+    if (running.current.has(provider)) return false;
+    running.current.set(provider, action);
+    setPending(new Map(running.current));
+    return true;
+  }
+
+  function end(provider: string) {
+    running.current.delete(provider);
+    setPending(new Map(running.current));
+  }
+
+  /** Unlike `load`, keeps the cards (and a typed key) on screen. */
+  async function refresh(): Promise<boolean> {
+    try {
+      const data = await listProviderKeys();
+      setState({ kind: "ready", data });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function handleChange(updated: ProviderKey) {
     setState((prev) =>
       prev.kind === "ready"
         ? {
@@ -638,14 +741,13 @@ export function ApiKeysPage() {
           }
         : prev,
     );
-    setNotice(message);
   }
 
   const header = (
     <div>
       <h1 className="text-2xl font-semibold tracking-tight text-slate-50">API Key'lerim</h1>
       <p className="mt-1 max-w-3xl text-sm text-slate-400">
-        Provider'lar için kendi API key'lerinizi girin ve doğrulayın. Analizler yalnızca doğrulanmış
+        Provider'lar için kendi API key'lerinizi girin; key kaydedilmeden önce provider'da denenir. Analizler yalnızca doğrulanmış
         key'lerinizle yapılır; key'i olmayan veya doğrulanmamış provider'lar atlanır. Analizleriniz
         yalnızca sizin cache'inizde tutulur.
       </p>
@@ -657,7 +759,7 @@ export function ApiKeysPage() {
       <div className="space-y-4">
         {header}
         <EmptyState
-          title={signedIn ? "Başlangıç yöneticisi provider key saklayamaz." : "Bu sayfa için oturum açmanız gerekir."}
+          title={signedIn ? "Sistem Yöneticisi provider key saklayamaz." : "Bu sayfa için oturum açmanız gerekir."}
           description={
             signedIn
               ? "Analiz için kayıtlı bir hesapla giriş yapıp API key ekleyin."
@@ -673,8 +775,12 @@ export function ApiKeysPage() {
   return (
     <div className="space-y-4">
       {header}
-      <p aria-live="polite" className="text-sm text-emerald-300" data-testid="api-keys-notice">
-        {notice ?? ""}
+      <p
+        aria-live="polite"
+        className={`text-sm ${notice?.failed ? "text-red-300" : "text-emerald-300"}`}
+        data-testid="api-keys-notice"
+      >
+        {notice?.text ?? ""}
       </p>
       {state.kind === "loading" ? <LoadingState label="API key'ler yükleniyor…" /> : null}
       {state.kind === "error" ? <ErrorState message={state.message} onRetry={() => void load()} /> : null}
@@ -698,7 +804,12 @@ export function ApiKeysPage() {
                 key={current.provider}
                 item={current}
                 canStore={state.data.encryption_configured}
+                pending={pending.get(current.provider) ?? null}
+                onStart={(action) => start(current.provider, action)}
+                onEnd={() => end(current.provider)}
                 onChange={handleChange}
+                onNotice={setNotice}
+                onRefresh={refresh}
               />
             ) : null}
           </div>

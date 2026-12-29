@@ -73,7 +73,7 @@ export function ProviderKeyGate({ status, id = PROVIDER_KEY_GATE_ID }: ProviderK
     case "account-required":
       return (
         <div id={id} role="status" className={BLOCKED_CLASSES} data-testid="provider-key-gate">
-          Analiz için kayıtlı bir hesapla giriş yapıp API key ekleyin. Başlangıç yöneticisi
+          Analiz için kayıtlı bir hesapla giriş yapıp API key ekleyin. Sistem Yöneticisi
           provider key saklayamaz.
         </div>
       );

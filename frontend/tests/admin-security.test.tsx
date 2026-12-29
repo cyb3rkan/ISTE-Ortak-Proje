@@ -228,6 +228,7 @@ describe("MFA kurulum sayfası", () => {
     responses.push(json({ enabled: false, pending: false, recovery_codes_left: 0 }));
     renderAs(BOOTSTRAP, <MfaSettingsPage />);
     expect(await screen.findByText(/IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET/)).toBeInTheDocument();
+    expect(screen.getByText(/^Sistem Yöneticisi veritabanında/)).toBeInTheDocument();
     expect(screen.queryByTestId("mfa-start")).not.toBeInTheDocument();
   });
 });

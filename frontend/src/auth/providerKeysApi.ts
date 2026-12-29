@@ -84,7 +84,10 @@ export async function listProviderKeys(signal?: AbortSignal): Promise<ProviderKe
   return { encryption_configured: body.encryption_configured, keys: body.keys.map(expectKey) };
 }
 
-/** POST /me/provider-keys/{provider} — key bir kez gönderilir, geri dönmez. */
+/**
+ * POST /me/provider-keys/{provider} — key provider'da denenir (en fazla 15 sn),
+ * yalnızca kabul edilirse kaydedilir. Key geri dönmez.
+ */
 export async function saveProviderKey(provider: ProviderKeyId, apiKey: string): Promise<ProviderKey> {
   return expectKey(
     await apiRequest<unknown>(keyPath(provider), { method: "POST", body: { api_key: apiKey } }),

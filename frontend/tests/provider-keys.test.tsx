@@ -2,6 +2,7 @@
  * "API Key'lerim" (`/settings/api-keys`) — sözleşme:
  * docs/tr/security/accounts-api-contract.md.
  *
+ *  - Kaydetme key'i provider'da dener; reddedilen key kaydedilmez, eskisi kalır.
  *  - Ham key yalnızca kaydetme isteğinin gövdesinde, bir kez gönderilir;
  *    kayıttan sonra input temizlenir ve key ekranda hiç görünmez.
  *  - Durum ("Doğrulandı" dahil) yalnızca backend yanıtından gelir.
@@ -9,7 +10,7 @@
  *  - Şifreleme yapılandırılmamışsa kaydetme kapalıdır.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router";
 
@@ -48,6 +49,23 @@ function list(encryption = true, overrides: Partial<Record<string, Partial<Provi
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function problem(code: string, status: number, extra: object = {}): Response {
+  return new Response(
+    JSON.stringify({ type: `https://errors.ioc-enricher.local/${code}`, title: code, status, detail: "ham sunucu metni", ...extra }),
+    { status, headers: { "content-type": "application/problem+json" } },
+  );
+}
+
+const VERIFIED = key("virustotal", { status: "verified", last4: "cdef", checked_at: "2026-10-31T10:00:01Z" });
+const saveButton = (card: HTMLElement) => within(card).getByRole("button", { name: "Kaydet ve doğrula" });
+
+/** Leaves the next request unanswered until the returned function is called. */
+function hold(): (response: Response) => void {
+  let release: (response: Response) => void = () => undefined;
+  fetchMock.mockImplementationOnce(() => new Promise<Response>((resolve) => { release = resolve; }));
+  return (response) => release(response);
 }
 
 function authAs(account: AuthUser | null): AuthContextValue {
@@ -108,7 +126,7 @@ describe("ApiKeysPage — erişim", () => {
     expect(screen.getByText("Bu sayfa için oturum açmanız gerekir.")).toBeInTheDocument();
     unmount();
     renderWith(BOOTSTRAP);
-    expect(screen.getByText(/Başlangıç yöneticisi provider key saklayamaz/)).toBeInTheDocument();
+    expect(screen.getByText(/Sistem Yöneticisi provider key saklayamaz/)).toBeInTheDocument();
     expect(screen.getByText(/kayıtlı bir hesapla giriş yapıp API key ekleyin/)).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -139,32 +157,6 @@ describe("ApiKeysPage — key yönetimi", () => {
     expect(new Headers(call(0)[1].headers).get("Authorization")).toBe("Bearer test-token");
   });
 
-  it("key'i bir kez gönderir, input'u temizler ve key'i ekranda göstermez", async () => {
-    responses.push(json(list()));
-    const { container } = renderWith(STORED);
-    const vt = await openKey("virustotal");
-    await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
-    responses.push(json(key("virustotal", { status: "saved_unverified", last4: "cdef", updated_at: "2026-10-31T10:00:00Z" })));
-    responses.push(json(key("virustotal", { status: "verified", last4: "cdef", checked_at: "2026-10-31T10:00:01Z" })));
-    await userEvent.click(within(vt).getByRole("button", { name: "Kaydet ve doğrula" }));
-
-    const [url, init] = call(1);
-    expect(url).toMatch(/\/api\/v1\/me\/provider-keys\/virustotal$/);
-    expect(init.method).toBe("POST");
-    expect(JSON.parse(String(init.body))).toEqual({ api_key: RAW_KEY });
-    // Saving verifies at once: the key is usable without a second click.
-    const [checkUrl, checkInit] = call(2);
-    expect(checkUrl).toMatch(/\/api\/v1\/me\/provider-keys\/virustotal\/check$/);
-    expect(checkInit.method).toBe("POST");
-    expect(checkInit.body ?? null).toBeNull(); // the raw key is sent only once
-    expect(await within(vt).findByText("••••cdef")).toBeInTheDocument();
-    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Doğrulandı");
-    expect(screen.getByTestId("api-keys-notice")).toHaveTextContent("VirusTotal: API key kaydedildi ve doğrulandı.");
-    expect((within(vt).getByLabelText(/Yeni API key/) as HTMLInputElement).value).toBe("");
-    expect(container.textContent).not.toContain(RAW_KEY);
-    expect(within(vt).getByLabelText(/Yeni API key/)).toHaveAttribute("type", "password");
-  });
-
   it("geçersiz biçimdeki key'i göndermez", async () => {
     responses.push(json(list()));
     renderWith(STORED);
@@ -175,79 +167,204 @@ describe("ApiKeysPage — key yönetimi", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it("kaydedip doğrulanamayan key'in nedenini gösterir", async () => {
-    responses.push(json(list()));
-    renderWith(STORED);
-    const vt = await openKey("virustotal");
-    await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
-    responses.push(json(key("virustotal", { status: "saved_unverified", last4: "cdef" })));
-    responses.push(json(key("virustotal", { status: "invalid", last4: "cdef", checked_at: "2026-10-31T10:00:01Z" })));
-    await userEvent.click(within(vt).getByRole("button", { name: "Kaydet ve doğrula" }));
-    expect(await within(vt).findByTestId("provider-key-status")).toHaveTextContent("Invalid key");
-    expect(screen.getByTestId("api-keys-notice")).toHaveTextContent(
-      "VirusTotal: API key kaydedildi; doğrulama sonucu — Invalid key.",
-    );
-  });
-
-  it("doğrulama isteği başarısız olursa key kayıtlı kalır ve yeniden denenebilir", async () => {
-    responses.push(json(list()));
-    renderWith(STORED);
-    const vt = await openKey("virustotal");
-    await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
-    responses.push(json(key("virustotal", { status: "saved_unverified", last4: "cdef" })));
-    responses.push(
-      new Response(
-        JSON.stringify({ type: "https://errors.ioc-enricher.local/rate-limit", title: "Too many requests", status: 429, detail: "Rate limit exceeded." }),
-        { status: 429, headers: { "content-type": "application/problem+json" } },
-      ),
-    );
-    await userEvent.click(within(vt).getByRole("button", { name: "Kaydet ve doğrula" }));
-    expect(await within(vt).findByRole("alert")).toHaveTextContent(/kaydedildi ama doğrulanamadı/);
-    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Kayıtlı · doğrulanmadı");
-    expect(within(vt).getByRole("button", { name: "Doğrula" })).toBeEnabled();
-  });
-
-  it("başka hesapta kayıtlı key'in reddini gösterir, key'i göstermez", async () => {
+  it("key'i tek istekle denetip kaydeder: /check çağrılmaz, alan temizlenir, kullanıldığı yazar", async () => {
     responses.push(json(list()));
     const { container } = renderWith(STORED);
     const vt = await openKey("virustotal");
     await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
-    responses.push(
-      new Response(
-        JSON.stringify({
-          type: "https://errors.ioc-enricher.local/provider-key-in-use", title: "Çakışma", status: 409,
-          detail: "Bu API key başka bir hesapta kayıtlı; bir key yalnızca tek bir hesapta kullanılabilir.",
-        }),
-        { status: 409, headers: { "content-type": "application/problem+json" } },
-      ),
+    responses.push(json(VERIFIED));
+    await userEvent.click(saveButton(vt));
+
+    expect(await within(vt).findByText("••••cdef")).toBeInTheDocument();
+    const [url, init] = call(1);
+    expect(url).toMatch(/\/api\/v1\/me\/provider-keys\/virustotal$/);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ api_key: RAW_KEY });
+    expect(fetchMock).toHaveBeenCalledTimes(2); // list + save: saving already tried the key
+    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Doğrulandı");
+    expect(within(vt).getByRole("status")).toHaveTextContent(
+      "VirusTotal key'i doğrulandı ve kaydedildi. Artık analizlerinizde bu key kullanılıyor.",
     );
-    await userEvent.click(within(vt).getByRole("button", { name: "Kaydet ve doğrula" }));
-    expect(await within(vt).findByRole("alert")).toHaveTextContent("başka bir hesapta kayıtlı");
-    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Key eklenmemiş");
-    expect(fetchMock).toHaveBeenCalledTimes(2); // list + save, no check
-    expect(container.textContent).not.toContain(RAW_KEY);
+    const input = within(vt).getByLabelText(/Yeni API key/);
+    expect(input).toHaveValue("");
+    expect(input).toHaveAttribute("type", "password");
+    expect(container.innerHTML).not.toContain(RAW_KEY);
   });
 
-  it("kaydetme başarısız olursa doğrulama denenmez", async () => {
+  it("denerken bekleme metnini gösterir ve bildirir; ikinci tıklama ve Enter istek göndermez", async () => {
+    responses.push(json(list(true, { virustotal: { status: "verified", last4: "0001" } })));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    const input = within(vt).getByLabelText(/Yeni API key/);
+    await userEvent.type(input, RAW_KEY);
+    const answer = hold();
+    await userEvent.dblClick(saveButton(vt));
+
+    const busy = within(vt).getByRole("button", { name: "Doğrulanıyor…" });
+    expect(within(vt).getByRole("status")).toHaveTextContent("VirusTotal key'i doğrulanıyor. En fazla 15 saniye sürer");
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    expect(busy).toHaveFocus(); // not `disabled`: keyboard users keep their place
+    await userEvent.click(busy);
+    await userEvent.type(input, "x{Enter}");
+    expect(input).toHaveValue(RAW_KEY);
+    expect(within(vt).getByRole("button", { name: "Doğrula" })).toBeDisabled();
+    expect(within(vt).getByRole("button", { name: "Sil" })).toBeDisabled();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    await act(async () => answer(json(VERIFIED)));
+    expect(saveButton(vt)).toBeInTheDocument();
+    expect(within(vt).getByRole("status")).not.toHaveTextContent("15 saniye");
+  });
+
+  it("deneme sürerken başka provider'a geçilirse ikinci istek engellenir ve sonuç kaybolmaz", async () => {
     responses.push(json(list()));
     renderWith(STORED);
     const vt = await openKey("virustotal");
     await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
-    responses.push(
-      new Response(
-        JSON.stringify({ type: "https://errors.ioc-enricher.local/authentication-unavailable", title: "x", status: 503, detail: "Hesap işlemleri geçici olarak kullanılamıyor." }),
-        { status: 503, headers: { "content-type": "application/problem+json" } },
-      ),
-    );
-    await userEvent.click(within(vt).getByRole("button", { name: "Kaydet ve doğrula" }));
-    expect(await within(vt).findByRole("alert")).toHaveTextContent("geçici olarak kullanılamıyor");
-    expect(fetchMock).toHaveBeenCalledTimes(2); // list + save, no check
+    const answer = hold();
+    await userEvent.click(saveButton(vt));
+    await openKey("otx");
+    const again = await openKey("virustotal");
+    expect(within(again).getByRole("button", { name: "Doğrulanıyor…" })).toHaveAttribute("aria-disabled", "true");
+    await openKey("otx");
+    await act(async () => answer(problem("provider-key-invalid", 422)));
+    expect(screen.getByTestId("api-keys-notice")).toHaveTextContent(/VirusTotal: Key kaydedilmedi\./);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  // code, HTTP status, own text, is the typed key kept for another try?
+  const REFUSALS = [
+    ["provider-key-invalid", 422, /VirusTotal bu key'i kabul etmedi/, false],
+    ["provider-key-permission-denied", 422, /yetkisi bu sorgu için yetmiyor/, false],
+    ["provider-key-in-use", 409, /başka bir hesapta kayıtlı/, false],
+    ["provider-key-rate-limited", 503, /VirusTotal, bu key'in sorgu limitinin dolduğunu bildirdi/, true],
+    ["provider-unreachable", 503, /VirusTotal yanıt vermedi veya bağlantı kurulamadı/, true],
+    ["provider-error", 502, /VirusTotal beklenmeyen bir yanıt verdi/, true],
+    ["provider-key-check-busy", 503, /key denenmek üzere gönderilmedi/, true],
+    ["rate-limit", 429, /Çok sık deneme yaptınız\. 40 saniye sonra/, true],
+  ] as const;
+
+  it.each(REFUSALS)("%s: kaydedilmediğini ve nedenini yazar", async (code, status, text, keepsInput) => {
+    responses.push(json(list()));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    const input = within(vt).getByLabelText("API key");
+    await userEvent.type(input, RAW_KEY);
+    responses.push(problem(code, status, code === "rate-limit" ? { retry_after_seconds: 40 } : {}));
+    await userEvent.click(saveButton(vt));
+
+    const alert = await within(vt).findByRole("alert");
+    expect(alert).toHaveTextContent("Key kaydedilmedi.");
+    expect(alert).toHaveTextContent(text);
+    expect(alert).not.toHaveTextContent("ham sunucu metni");
+    expect(alert).not.toHaveTextContent("Eski key'iniz");
+    expect(input).toHaveValue(keepsInput ? RAW_KEY : "");
+    if (!keepsInput) expect(input).toHaveFocus();
+    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Key eklenmemiş");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(REFUSALS)("%s: doğrulanmış eski key kullanılmaya devam eder", async (code, status) => {
+    responses.push(json(list(true, { virustotal: { status: "verified", last4: "0001" } })));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    await userEvent.type(within(vt).getByLabelText(/Yeni API key/), RAW_KEY);
+    responses.push(problem(code, status));
+    await userEvent.click(saveButton(vt));
+    expect(await within(vt).findByRole("alert")).toHaveTextContent("Eski key'iniz kullanılmaya devam ediyor.");
+    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Doğrulandı");
+    expect(within(vt).getByText("••••0001")).toBeInTheDocument();
+  });
+
+  it("doğrulanmamış eski key için kullanıldığını söylemez", async () => {
+    responses.push(json(list(true, { virustotal: { status: "invalid", last4: "0001" } })));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    await userEvent.type(within(vt).getByLabelText(/Yeni API key/), RAW_KEY);
+    responses.push(problem("provider-key-invalid", 422));
+    await userEvent.click(saveButton(vt));
+    expect(await within(vt).findByRole("alert")).not.toHaveTextContent("Eski key'iniz");
+  });
+
+  it("provider-key-changed: listeyi yeniler, yazılan key'i korur", async () => {
+    responses.push(json(list(true, { virustotal: { status: "verified", last4: "0001" } })));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    await userEvent.type(within(vt).getByLabelText(/Yeni API key/), RAW_KEY);
+    responses.push(problem("provider-key-changed", 409));
+    responses.push(json(list())); // deleted meanwhile
+    await userEvent.click(saveButton(vt));
+    const alert = await within(vt).findByRole("alert");
+    expect(alert).toHaveTextContent(/Key kaydedilmedi\..*kayıtlı key bu sırada değişti veya silindi.*Liste yenilendi/);
+    expect(alert).not.toHaveTextContent("Eski key'iniz");
+    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Key eklenmemiş");
+    expect(within(vt).getByLabelText("API key")).toHaveValue(RAW_KEY);
+    expect(call(2)[1].method ?? "GET").toBe("GET");
+  });
+
+  it("yanıt hiç gelmezse kaydedilmedi demez, listeyi yeniler", async () => {
+    responses.push(json(list()));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
+    fetchMock.mockImplementationOnce(async () => { throw new TypeError("Failed to fetch"); });
+    responses.push(json(list(true, { virustotal: { status: "verified", last4: "cdef" } })));
+    await userEvent.click(saveButton(vt));
+    const alert = await within(vt).findByRole("alert");
+    expect(alert).toHaveTextContent(/kaydedilip kaydedilmediği bilinmiyor/);
+    expect(alert).not.toHaveTextContent("Key kaydedilmedi");
+    expect(within(vt).getByTestId("provider-key-status")).toHaveTextContent("Doğrulandı");
+  });
+
+  it("sunucuda saklama kapalıysa sunucunun açıklamasını gösterir", async () => {
+    responses.push(json(list()));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
+    responses.push(problem("authentication-unavailable", 503, { detail: "Hesap işlemleri geçici olarak kullanılamıyor." }));
+    await userEvent.click(saveButton(vt));
+    expect(await within(vt).findByRole("alert")).toHaveTextContent(/Key kaydedilmedi\..*geçici olarak kullanılamıyor/);
+  });
+
+  it("key'i tarayıcı depolamasına yazmaz", async () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    responses.push(json(list()));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    await userEvent.type(within(vt).getByLabelText("API key"), RAW_KEY);
+    responses.push(problem("provider-unreachable", 503));
+    await userEvent.click(saveButton(vt));
+    await within(vt).findByRole("alert");
+    expect(JSON.stringify(setItem.mock.calls)).not.toContain(RAW_KEY);
+    expect(document.cookie).not.toContain(RAW_KEY);
+    setItem.mockRestore();
+  });
+
+  it("Doğrula yalnızca kayıtlı key'de görünür; sunucu meşgulse key durumunun değişmediğini yazar", async () => {
+    responses.push(json(list(true, { otx: { status: "saved_unverified", last4: "cdef" } })));
+    renderWith(STORED);
+    const vt = await openKey("virustotal");
+    expect(within(vt).queryByRole("button", { name: "Doğrula" })).not.toBeInTheDocument();
+    const otx = await openKey("otx");
+    responses.push(problem("provider-key-check-busy", 503));
+    await userEvent.click(within(otx).getByRole("button", { name: "Doğrula" }));
+    const alert = await within(otx).findByRole("alert");
+    expect(alert).toHaveTextContent(/Key doğrulanamadı\..*Kayıtlı key'in durumu değişmedi/);
+    expect(alert).not.toHaveTextContent("kaydedilmedi");
+  });
+
+  it("OTX'in geçersiz key'i 403 ile bildirdiğini yazar", async () => {
+    responses.push(json(list(true, { otx: { status: "invalid" }, shodan: { status: "invalid" } })));
+    renderWith(STORED);
+    expect(within(await openKey("otx")).getByTestId("key-issue")).toHaveTextContent("HTTP 403");
+    expect(within(await openKey("shodan")).getByTestId("key-issue")).toHaveTextContent("HTTP 401");
   });
 
   it.each([
     ["verified", "Doğrulandı"],
-    ["invalid", "Invalid key"],
-    ["rate_limited", "Rate limit"],
+    ["invalid", "Geçersiz key"],
+    ["permission_denied", "Yetki yetersiz"],
+    ["rate_limited", "Limit dolu"],
   ] as const)("doğrulama sonucunu backend'den alır: %s", async (status, label) => {
     responses.push(json(list(true, { virustotal: { status: "saved_unverified", last4: "cdef" } })));
     renderWith(STORED);

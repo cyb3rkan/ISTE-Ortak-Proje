@@ -143,7 +143,7 @@ describe("ProviderKeyGate on the analysis page", () => {
   it("tells the bootstrap admin to use a registered account, without a request", async () => {
     routes(() => json(keys()));
     renderPage(BOOTSTRAP);
-    expect(await screen.findByTestId("provider-key-gate")).toHaveTextContent(/kayıtlı bir hesap/);
+    expect(await screen.findByTestId("provider-key-gate")).toHaveTextContent(/kayıtlı bir hesap.*Sistem Yöneticisi provider key saklayamaz/);
     expect(screen.getByTestId("enrich-submit")).toBeDisabled();
     expect(calls("/me/provider-keys")).toBe(0);
   });

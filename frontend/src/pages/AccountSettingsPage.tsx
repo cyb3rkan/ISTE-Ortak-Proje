@@ -376,7 +376,7 @@ export function AccountSettingsPage() {
       <SessionsSection onSignedOut={signOutAndLeave} />
       {user.role === "admin" ? (
         <FormAlert tone="info" testId="account-delete-admin-note">
-          Yönetici hesabı kendini silemez; önce başlangıç yöneticisinin rolünüzü değiştirmesi gerekir.
+          Yönetici hesabı kendini silemez; önce Sistem Yöneticisinin rolünüzü değiştirmesi gerekir.
         </FormAlert>
       ) : (
         <DeleteSection onDeleted={signOutAndLeave} />

@@ -180,7 +180,7 @@ describe("AccountSettingsPage", () => {
 
   it("an admin sees no delete form", async () => {
     setup({ ...USER, role: "admin" });
-    expect(await screen.findByTestId("account-delete-admin-note")).toBeInTheDocument();
+    expect(await screen.findByTestId("account-delete-admin-note")).toHaveTextContent("önce Sistem Yöneticisinin rolünüzü değiştirmesi gerekir");
     expect(screen.queryByTestId("account-delete")).not.toBeInTheDocument();
   });
 

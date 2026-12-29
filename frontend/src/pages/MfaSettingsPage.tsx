@@ -282,7 +282,7 @@ export function MfaSettingsPage() {
   if (bootstrap) {
     body = (
       <p className="text-sm text-slate-300">
-        Başlangıç yöneticisi veritabanında kayıtlı bir hesap değildir; ikinci adımı sunucu
+        Sistem Yöneticisi veritabanında kayıtlı bir hesap değildir; ikinci adımı sunucu
         ortamındaki <code className="font-mono">IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET</code> ile
         yapılandırılır (<code className="font-mono">python -m ioc_enricher.web.api.security.totp</code>{" "}
         bir secret üretir).{" "}

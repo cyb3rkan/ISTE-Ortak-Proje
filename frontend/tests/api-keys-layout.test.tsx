@@ -76,7 +76,7 @@ describe("grouped provider list", () => {
       "İlgi bekliyor · 2", "Aktif · 2", "Eklenebilir — kapsamını artır · 2",
     ]);
     expect(within(groups[0]).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Shodan — Rate limit", "AlienVault OTX — Kayıtlı · doğrulanmadı",
+      "Shodan — Limit dolu", "AlienVault OTX — Kayıtlı · doğrulanmadı",
     ]);
   });
 

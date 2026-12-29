@@ -215,8 +215,12 @@ _INTERNAL_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "fe80::/10",          # link-local
     "ff00::/8",           # multicast
 ))
-# Special-use names (RFC 6761/6762/8375) and the ICANN-reserved ".internal".
-_INTERNAL_SUFFIXES = ("localhost", "local", "internal", "home.arpa")
+# Special-use names (RFC 6761/6762/8375), the ICANN-reserved ".internal" and
+# suffixes private networks use that do not exist in public DNS.
+_INTERNAL_SUFFIXES = (
+    "localhost", "local", "internal", "home.arpa",
+    "localdomain", "lan", "home", "corp", "intranet", "private",
+)
 
 
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")

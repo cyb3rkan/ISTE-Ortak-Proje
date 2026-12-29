@@ -69,6 +69,27 @@ def test_internal_email_domain_is_rejected(value: str) -> None:
     assert error and "internal" in error.lower()
 
 
+# Never delegated in public DNS, but common on private networks.
+_PRIVATE_SUFFIXES = ["localdomain", "lan", "home", "corp", "intranet", "private"]
+
+
+@pytest.mark.parametrize("suffix", _PRIVATE_SUFFIXES)
+@pytest.mark.parametrize("shape", [
+    "srv01.{}", "a.b.{}", "SRV01.{}", "http://srv01.{}/login", "https://srv01.{}.:8443/", "ops@srv01.{}",
+])
+def test_private_network_suffix_is_rejected(shape: str, suffix: str) -> None:
+    ioc, error = IOCValidator.validate(shape.format(suffix))
+    assert ioc is None
+    assert error and "internal" in error.lower()
+
+
+@pytest.mark.parametrize("suffix", _PRIVATE_SUFFIXES)
+@pytest.mark.parametrize("shape", ["{}.example.com", "{}.com", "my{}.net", "http://{}.example.com/x"])
+def test_private_suffix_counts_only_as_the_last_label(shape: str, suffix: str) -> None:
+    ioc, error = IOCValidator.validate(shape.format(suffix))
+    assert error is None and ioc is not None
+
+
 def test_rejection_does_not_echo_the_value() -> None:
     _, error = IOCValidator.validate("10.20.30.40")
     assert "10.20.30.40" not in error

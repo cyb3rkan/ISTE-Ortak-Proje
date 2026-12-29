@@ -5,10 +5,9 @@
  */
 import { useState } from "react";
 
-import { decideRoleRequest } from "@/auth/adminUsersApi";
+import { decideRoleRequest, describeAdminError } from "@/auth/adminUsersApi";
 import type { AdminUser } from "@/auth/authTypes";
 import { roleLabel } from "@/auth/roleLabels";
-import { describeError } from "@/lib/api";
 
 import { BTN, BTN_PRIMARY } from "./adminShared";
 
@@ -36,7 +35,7 @@ export function RoleRequestDecision({ user, locked, onUpdated, stretch = false }
       setConfirming(null);
       onUpdated(updated, `${user.username}: SOC talebi ${decision === "approve" ? "onaylandı" : "reddedildi"}.`);
     } catch (err) {
-      setError(describeError(err));
+      setError(describeAdminError(err));
       setConfirming(null);
     } finally {
       setBusy(false);

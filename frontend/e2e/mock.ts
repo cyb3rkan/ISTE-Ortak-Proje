@@ -101,7 +101,8 @@ function json(route: Route, body: unknown, status = 200) {
  * The account is a registered one (it has an e-mail) holding verified
  * provider keys, so analyses are allowed (strict own-key mode).
  * `providerKeys: "none"` models an account without a verified key and
- * `bootstrap: true` the env bootstrap admin (no stored account, no keys).
+ * `bootstrap: true` the env bootstrap admin (no stored account, no keys): the
+ * system administrator. A stored admin has the `manager` level.
  */
 export async function installApiMock(
   page: Page,
@@ -115,9 +116,11 @@ export async function installApiMock(
 ): Promise<void> {
   let loggedIn = opts.authed ?? false;
   const enrichment = opts.enrichment ?? ENRICHMENT;
+  const role = opts.role ?? "admin";
+  const level = role === "admin" ? { admin_level: opts.bootstrap ? "system" : "manager" } : {};
   const user = opts.bootstrap
-    ? { username: "admin", role: opts.role ?? "admin" }
-    : { username: "admin", role: opts.role ?? "admin", email: "admin@example.com", email_verified: true };
+    ? { username: "admin", role, ...level }
+    : { username: "admin", role, ...level, email: "admin@example.com", email_verified: true };
   const verifiedKeys = (opts.providerKeys ?? "verified") === "verified";
 
   await page.route("**/api/v1/**", async (route) => {
@@ -177,6 +180,7 @@ export async function installApiMock(
     }
 
     // --- data endpoints ---
+    if (path.endsWith("/announcement") && method === "GET") return json(route, { announcement: null });
     if (path.endsWith("/me/provider-keys") && method === "GET") {
       if (opts.bootstrap) {
         return json(route, {

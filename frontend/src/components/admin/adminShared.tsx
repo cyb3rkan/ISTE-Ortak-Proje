@@ -3,42 +3,41 @@
  * MFA uyarısı, hesap kilidi kuralları ve tarih biçimleri.
  *
  * Kilit kuralları backend'in kurallarının yansımasıdır (kendi hesabını
- * değiştirememe, admin hesaplarının yalnızca başlangıç yöneticisine açık
+ * değiştirememe, admin hesaplarının yalnızca Sistem Yöneticisine açık
  * olması); asıl kontrol backend'dedir, gizlenen düğme güvenlik sınırı değildir.
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 
+import { isSystemAdmin } from "@/auth/adminLevel";
 import type { AdminUser, AssignableRole, AuthUser } from "@/auth/authTypes";
 import { auditDetailText } from "@/lib/adminAudit";
 
 export const ASSIGNABLE_ROLES: readonly AssignableRole[] = ["user", "analyst", "admin"];
-
-/** Env tabanlı başlangıç yöneticisi: e-postası olmayan tek admin oturumu. */
-export function isBootstrapAdmin(user: AuthUser): boolean {
-  return user.role === "admin" && user.email === undefined;
-}
 
 export interface AccessRules {
   isSelf: boolean;
   locked: boolean;
   lockReason: string | null;
   roleOptions: readonly AssignableRole[];
+  /** Deleting accounts is for the system administrator only. */
+  canDelete: boolean;
 }
 
 export function accessRules(target: AdminUser, actor: AuthUser): AccessRules {
   const isSelf = target.username === actor.username;
-  const bootstrap = isBootstrapAdmin(actor);
-  const adminProtected = target.role === "admin" && !bootstrap;
+  const system = isSystemAdmin(actor);
+  const adminProtected = target.role === "admin" && !system;
   return {
     isSelf,
     locked: isSelf || adminProtected,
     lockReason: isSelf
       ? "Kendi hesabınızı buradan değiştiremezsiniz."
       : adminProtected
-        ? "Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir."
+        ? "Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir."
         : null,
-    roleOptions: bootstrap ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter((r) => r !== "admin"),
+    roleOptions: system ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter((r) => r !== "admin"),
+    canDelete: system,
   };
 }
 

@@ -31,7 +31,7 @@ interface Props {
   actor: AuthUser;
   params: URLSearchParams;
   setParams: ParamsUpdater;
-  onUpdated: (user: AdminUser, message: string) => void;
+  onUpdated: (user: AdminUser, message?: string) => void;
   onDeleted: (user: AdminUser) => void;
   onShowAudit: (accountId: number) => void;
 }

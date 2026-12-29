@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 
 import { useAuth } from "@/auth/useAuth";
+import { AnnouncementBanner, AnnouncementProvider } from "@/components/announcement/Announcement";
 import { CommandPaletteProvider } from "@/components/command/CommandPalette";
 import { ACCOUNT_NAV_ITEM, ADMIN_NAV_ITEM, API_KEYS_NAV_ITEM, MFA_NAV_ITEM, Sidebar } from "./Sidebar";
 import { Topbar } from "./Topbar";
@@ -26,10 +27,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   ];
   return (
     <CommandPaletteProvider>
+    <AnnouncementProvider>
     <div className="flex h-full min-h-screen">
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
+        <AnnouncementBanner />
         {/* `relative`: <main> is the containing block of absolutely positioned
             descendants (e.g. `sr-only` text). Without it they were laid out
             against the document, escaped main's clipping and made the whole
@@ -78,6 +81,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </nav>
       </div>
     </div>
+    </AnnouncementProvider>
     </CommandPaletteProvider>
   );
 }

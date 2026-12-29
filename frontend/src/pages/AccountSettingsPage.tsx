@@ -32,7 +32,7 @@ import {
   requestSocRole,
   revokeAllSessions,
 } from "@/auth/meApi";
-import { roleLabel } from "@/auth/roleLabels";
+import { sessionRoleLabel } from "@/auth/adminLevel";
 import { setAccessToken } from "@/auth/tokenStore";
 import { useAuth } from "@/auth/useAuth";
 import {
@@ -339,7 +339,7 @@ export function AccountSettingsPage() {
       <h1 className="text-xl font-bold text-slate-100">Hesabım</h1>
       {user ? (
         <p className="mt-1 text-sm text-slate-400" data-testid="account-identity">
-          <span className="text-slate-200">{user.username}</span> · Rol: {roleLabel(user.role)}
+          <span className="text-slate-200">{user.username}</span> · Rol: {sessionRoleLabel(user)}
         </p>
       ) : null}
     </div>

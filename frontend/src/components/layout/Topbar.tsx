@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router";
 
+import { sessionRoleLabel } from "@/auth/adminLevel";
 import { roleLabel } from "@/auth/roleLabels";
 import { useAuth } from "@/auth/useAuth";
 import { useHealth } from "@/hooks/useHealth";
@@ -86,14 +87,14 @@ export function Topbar() {
               <span
                 className="hidden text-xs text-slate-400 sm:inline"
                 data-testid="session-account"
-                title={`Oturum açık hesap: ${user.username} — rol: ${roleLabel(user.role)}`}
+                title={`Oturum açık hesap: ${user.username} — rol: ${sessionRoleLabel(user)}`}
               >
                 {user.username}
                 <span
                   data-testid="session-role"
                   className="ml-1 rounded-sm bg-slate-700/50 px-1.5 py-0.5 text-slate-200"
                 >
-                  {roleLabel(user.role)}
+                  {sessionRoleLabel(user)}
                 </span>
                 {user.role_request ? (
                   <span
@@ -135,7 +136,7 @@ export function Topbar() {
           data-testid="session-role-mobile"
           className="rounded-sm bg-slate-700/50 px-1.5 py-0.5 text-slate-200"
         >
-          {roleLabel(user.role)}
+          {sessionRoleLabel(user)}
         </span>
         {user.role_request ? (
           <span className="ml-1 text-amber-300" data-testid="session-role-request-mobile">

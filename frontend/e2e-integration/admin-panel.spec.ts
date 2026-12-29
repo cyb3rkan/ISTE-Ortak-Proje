@@ -125,6 +125,42 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await shot(page, "desktop-3-audit");
   });
 
+  await test.step("a manager: account actions and the announcement; system parts are refused", async () => {
+    await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
+    await page.goto("/admin/users?tab=users");
+    await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();
+    const panel = page.getByTestId("admin-user-panel");
+    await expect(panel.getByRole("button", { name: "Hesabı sil" })).toHaveCount(0);
+    await panel.getByRole("button", { name: "Oturumları kapat" }).click();
+    await panel.getByRole("button", { name: "Evet, oturumları kapat" }).click();
+    await expect(panel).toContainText("bütün oturumları kapatıldı");
+    // The test server has no mail delivery.
+    await panel.getByRole("button", { name: "Parola sıfırlama e-postası gönder" }).click();
+    await panel.getByRole("button", { name: "Evet, gönder" }).click();
+    await expect(panel.getByRole("alert")).toHaveText("Sunucuda e-posta gönderimi ayarlanmamış; e-posta gönderilmedi.");
+    await panel.getByRole("button", { name: "Hesabı pasifleştir" }).click();
+    await panel.getByLabel("Sebep (isteğe bağlı)").fill("Deneme sebebi");
+    await panel.getByRole("button", { name: "Evet, pasifleştir" }).click();
+    await expect(page.getByTestId("admin-user-activity")).toContainText("Etkin → Pasif · Sebep: Deneme sebebi");
+
+    await page.goto("/admin/users?tab=announcement");
+    await page.getByLabel("Duyuru metni").fill("Deneme <b>duyurusu</b>");
+    await page.getByRole("button", { name: "Yayınla" }).click();
+    await expect(page.getByTestId("announcement-banner")).toContainText("Deneme <b>duyurusu</b>");
+    await page.getByRole("button", { name: "Duyuruyu kaldır" }).click();
+    await page.getByRole("button", { name: "Evet, kaldır" }).click();
+    await expect(page.getByTestId("announcement-banner")).toHaveCount(0);
+
+    for (const group of ["access", "system"]) {
+      const { entries } = await openAudit(page, `group=${group}`);
+      expect(entries.length, group).toBeGreaterThan(0);
+    }
+    await expect(main.getByText("Duyuru yayınlandı")).toBeVisible();
+    await page.goto("/admin/users?tab=system");
+    await expect(page.getByTestId("admin-tiles")).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Sistem" })).toHaveCount(0);
+  });
+
   await test.step("phone: no page is wider than the screen", async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     const check = async (name: string) => {

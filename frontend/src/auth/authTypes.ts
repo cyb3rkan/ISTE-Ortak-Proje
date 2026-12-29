@@ -12,6 +12,11 @@
 export interface AuthUser {
   username: string;
   role: string;
+  /**
+   * "system" | "manager"; only on `admin` sessions. Read it through
+   * `adminLevel()`, which treats a missing or unknown value as "manager".
+   */
+  admin_level?: string;
   email?: string;
   email_verified?: boolean;
   /** Pending SOC request ("analyst"); grants nothing until an admin approves. */
@@ -182,4 +187,57 @@ export interface AuditPage {
   total: number;
   limit: number;
   offset: number;
+}
+
+/** Server-side filters shared by the audit list and its CSV export. */
+export type AuditFilterQuery = Omit<AuditQuery, "limit" | "offset">;
+
+/** POST /admin/users/{id}/mfa/reset */
+export interface MfaResetResult {
+  email_delivery: EmailDelivery;
+}
+
+// ---------------------------------------------------------------------------
+// System administration and the announcement
+// ---------------------------------------------------------------------------
+
+/** PUT /admin/settings/registration, and `registration` of GET /admin/system. */
+export interface RegistrationSetting {
+  /** What visitors get: the server configuration and the panel's switch. */
+  enabled: boolean;
+  /** Closed in the server configuration; the panel cannot open it. */
+  locked_by_server: boolean;
+}
+
+/** GET /admin/system (system administrator only). */
+export interface SystemStatus {
+  version: string;
+  uptime_seconds: number;
+  schema_version: number | null;
+  database_size_bytes: number;
+  providers: ReadonlyArray<{ name: string; configured: boolean }>;
+  ai_enabled: boolean;
+  email_delivery: EmailDelivery;
+  admin_mfa_required: boolean;
+  registration: RegistrationSetting;
+  cache: { entries: number; size_bytes?: number | null; ttl_hours?: number | null };
+  /** Stored accounts per role; the system administrator is not counted. */
+  accounts_by_role: Readonly<Record<string, number>>;
+}
+
+export type AnnouncementLevel = "info" | "warning";
+
+/** The single active announcement. `message` is plain text, never HTML. */
+export interface Announcement {
+  message: string;
+  level: string;
+  expires_at: string | null;
+  updated_at: string;
+}
+
+export interface AnnouncementInput {
+  message: string;
+  level: AnnouncementLevel;
+  /** UTC ISO-8601 with Z, or null for no end. */
+  expires_at: string | null;
 }

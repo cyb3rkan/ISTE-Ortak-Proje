@@ -26,7 +26,7 @@ function seedLog(entries: LogEntry[], counts = { analyses: entries.length, hits:
   sessionStorage.setItem(analysisLogKey("ayse"), JSON.stringify({ counts, entries }));
 }
 
-function renderPage(role = "analyst") {
+function renderPage(role = "analyst", adminLevel?: string) {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (String(url).includes("/cache") && init?.method === "DELETE") {
       return new Response(JSON.stringify({ cleared: true, removed_entries: 1284, message: "Cache cleared." }), { status: 200, headers: { "content-type": "application/json" } });
@@ -35,7 +35,7 @@ function renderPage(role = "analyst") {
   });
   vi.stubGlobal("fetch", fetchMock);
   const auth: AuthContextValue = {
-    status: "authenticated", user: { username: "ayse", role, email: "a@example.com", email_verified: true },
+    status: "authenticated", user: { username: "ayse", role, admin_level: adminLevel, email: "a@example.com", email_verified: true },
     login: async () => undefined, logout: async () => undefined, getAccessToken: () => "t",
   };
   return render(
@@ -131,7 +131,7 @@ describe("clearing the cache", () => {
   });
 
   it("needs the typed confirmation, then clears and reloads the numbers", async () => {
-    renderPage("admin");
+    renderPage("admin", "system");
     const zone = await screen.findByRole("region", { name: /Yönetici/ });
     const button = within(zone).getByRole("button", { name: "Cache'i temizle" });
     expect(button).toBeDisabled();

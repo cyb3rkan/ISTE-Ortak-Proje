@@ -11,7 +11,7 @@
 import { roleLabel } from "@/auth/roleLabels";
 import type { AuditEntry } from "@/auth/authTypes";
 
-export type AuditGroupKey = "all" | "security" | "roles" | "status" | "mfa";
+export type AuditGroupKey = "all" | "security" | "roles" | "status" | "access" | "mfa" | "system";
 
 export interface AuditGroup {
   key: Exclude<AuditGroupKey, "all">;
@@ -20,11 +20,17 @@ export interface AuditGroup {
 }
 
 export const AUDIT_GROUPS: readonly AuditGroup[] = [
-  // MFA kapatılması da güvenlik olayıdır; "MFA" grubunda da kalır.
-  { key: "security", label: "Güvenlik olayları", actions: ["mfa-throttled", "provider-key-duplicate", "mfa-disable"] },
+  // MFA kapatılması ve sıfırlanması da güvenlik olayıdır; "MFA" grubunda da kalır.
+  { key: "security", label: "Güvenlik olayları", actions: ["mfa-throttled", "provider-key-duplicate", "mfa-disable", "mfa-reset"] },
   { key: "roles", label: "Rol ve talepler", actions: ["role", "role-request", "role-request-submitted"] },
   { key: "status", label: "Durum ve silme", actions: ["status", "delete", "account-self-delete"] },
-  { key: "mfa", label: "MFA", actions: ["mfa-enable", "mfa-disable"] },
+  { key: "access", label: "Oturum ve parola", actions: ["sessions-revoke", "password-reset-email"] },
+  { key: "mfa", label: "MFA", actions: ["mfa-enable", "mfa-disable", "mfa-reset"] },
+  {
+    key: "system",
+    label: "Sistem ve duyuru",
+    actions: ["registration", "announcement-set", "announcement-clear", "cache-clear", "audit-export"],
+  },
 ];
 
 const ACTION_LABELS: Readonly<Record<string, string>> = {
@@ -38,6 +44,14 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   "mfa-enable": "MFA açıldı",
   "mfa-disable": "MFA kapatıldı",
   "mfa-throttled": "MFA deneme sınırı",
+  "mfa-reset": "MFA sıfırlandı",
+  "sessions-revoke": "Oturumlar kapatıldı",
+  "password-reset-email": "Parola sıfırlama e-postası",
+  registration: "Yeni kayıt ayarı değişti",
+  "announcement-set": "Duyuru yayınlandı",
+  "announcement-clear": "Duyuru kaldırıldı",
+  "cache-clear": "Önbellek temizlendi",
+  "audit-export": "Denetim kaydı indirildi",
 };
 
 const SECURITY_ACTIONS = new Set(AUDIT_GROUPS.find((g) => g.key === "security")!.actions);
@@ -279,11 +293,31 @@ function translateDetail(action: string, detail: string): string | null {
       return `${m[1] === "approve" ? "Onaylandı" : "Reddedildi"}: ${change}`;
     }
     case "status": {
-      const m = /^([a-z]+)->([a-z]+)$/.exec(detail);
+      // The reason is free text written by an administrator.
+      const m = /^([a-z]+)->([a-z]+)(?:; reason=(.+))?$/.exec(detail);
       const from = m ? statusLabel(m[1]) : null;
       const to = m ? statusLabel(m[2]) : null;
-      if (!from || !to) return null;
-      return from === to ? `Değişmedi: ${from}` : `${from} → ${to}`;
+      if (!m || !from || !to) return null;
+      const change = from === to ? `Değişmedi: ${from}` : `${from} → ${to}`;
+      return m[3] ? `${change} · Sebep: ${m[3]}` : change;
+    }
+    case "registration": {
+      if (detail === "open->closed") return "Açık → Kapalı";
+      return detail === "closed->open" ? "Kapalı → Açık" : null;
+    }
+    case "announcement-set": {
+      const m = /^level=(info|warning) until=(\S+)$/.exec(detail);
+      if (!m) return null;
+      const level = m[1] === "warning" ? "Uyarı" : "Bilgi";
+      if (m[2] === "-") return `${level} · Bitiş yok`;
+      const until = new Date(m[2]);
+      if (Number.isNaN(until.getTime())) return null;
+      return `${level} · Bitiş: ${until.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}`;
+    }
+    case "audit-export": {
+      const m = /^rows=(\d+) total=(\d+)$/.exec(detail);
+      if (!m) return null;
+      return m[1] === m[2] ? `${m[1]} satır` : `${m[2]} kaydın en yeni ${m[1]} satırı`;
     }
     case "delete": {
       const m = /^username=(\S+) role=([a-z]+)$/.exec(detail);

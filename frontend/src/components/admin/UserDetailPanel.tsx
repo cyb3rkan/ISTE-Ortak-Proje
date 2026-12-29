@@ -3,22 +3,25 @@
  *
  *  - Açılınca odak başlığa gider; Esc önce silme penceresini, yoksa paneli
  *    kapatır. Odağın açıldığı satıra dönmesini UsersTab yönetir.
- *  - Rol, SOC talebi, pasifleştirme (kısa onay) ve silme (kullanıcı adı
- *    yazılarak) buradadır. Kilit kuralları backend'in kurallarını yansıtır.
+ *  - Rol, SOC talebi, güvenlik işlemleri, pasifleştirme (kısa onay, isteğe
+ *    bağlı sebep) ve silme (kullanıcı adı yazılarak) buradadır. Silme ve
+ *    Yönetici rolü yalnızca Sistem Yöneticisine gösterilir; kilitli hesapta rol
+ *    seçimi yer almaz. Kurallar backend'inkileri yansıtır.
  *  - "Bu hesabın hareketleri": hesaba yapılanlar ve hesabın yaptıkları
  *    (GET /admin/audit?account_id=…).
  */
 import { useEffect, useId, useRef, useState } from "react";
 
-import { deleteUser, setUserActive, setUserRole } from "@/auth/adminUsersApi";
+import { deleteUser, describeAdminError, setUserActive, setUserRole } from "@/auth/adminUsersApi";
 import type { AdminUser, AssignableRole, AuthUser } from "@/auth/authTypes";
 import { roleLabel } from "@/auth/roleLabels";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
-import { describeError } from "@/lib/api";
 
+import { AccountSecurityActions } from "./AccountSecurityActions";
 import { AuditEntryList } from "./AuditEntryList";
+import { ConfirmBox } from "./ConfirmBox";
 import { DeleteAccountDialog } from "./DeleteAccountDialog";
 import { RoleRequestDecision } from "./RoleRequestDecision";
 import {
@@ -40,7 +43,7 @@ interface Props {
   actor: AuthUser;
   mode: "side" | "sheet";
   onClose: () => void;
-  onUpdated: (user: AdminUser, message: string) => void;
+  onUpdated: (user: AdminUser, message?: string) => void;
   onDeleted: (user: AdminUser) => void;
   onShowAudit: (accountId: number) => void;
 }
@@ -48,6 +51,8 @@ interface Props {
 function asRole(role: string): AssignableRole {
   return (ASSIGNABLE_ROLES as readonly string[]).includes(role) ? (role as AssignableRole) : "user";
 }
+
+const REASON_MAX = 120;
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -66,6 +71,10 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
+  const [reason, setReason] = useState("");
+  const reasonId = useId();
+  const statusButtonRef = useRef<HTMLButtonElement>(null);
+  const refocusStatus = useRef(false);
   const [deleting, setDeleting] = useState(false);
   const activityQuery = { limit: 10, offset: 0, accountId: user.id };
   const activity = useAuditPage(activityQuery);
@@ -89,13 +98,27 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
     return () => window.removeEventListener("keydown", onKey);
   }, [deleting, onClose]);
 
+  // The confirmation replaced the button: give the focus back once it closes.
+  useEffect(() => {
+    if (confirmDeactivate || busy || !refocusStatus.current) return;
+    refocusStatus.current = false;
+    statusButtonRef.current?.focus();
+  }, [confirmDeactivate, busy]);
+
+  function closeDeactivate() {
+    refocusStatus.current = true;
+    setReason("");
+    setConfirmDeactivate(false);
+  }
+
   async function run(action: () => Promise<AdminUser>, message: string) {
     setBusy(true);
     setError(null);
     try {
       onUpdated(await action(), message);
+      activity.reload();
     } catch (err) {
-      setError(describeError(err));
+      setError(describeAdminError(err));
     } finally {
       setBusy(false);
     }
@@ -110,15 +133,11 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
       onDeleted(user);
     } catch (err) {
       setDeleting(false);
-      setError(describeError(err));
+      setError(describeAdminError(err));
     } finally {
       setBusy(false);
     }
   }
-
-  const roleChoices: readonly AssignableRole[] = rules.roleOptions.includes(asRole(user.role))
-    ? rules.roleOptions
-    : [...rules.roleOptions, asRole(user.role)];
 
   const body = (
     <>
@@ -170,40 +189,45 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
 
       {rules.lockReason ? <p className="mt-3 text-xs text-slate-400">{rules.lockReason}</p> : null}
 
-      <Section title="Rol">
-        <fieldset disabled={busy || rules.locked}>
-          <legend className="sr-only">Rol</legend>
-          <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Rol">
-            {roleChoices.map((r) => (
-              <label
-                key={r}
-                className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-1 text-center text-xs transition has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
-                  role === r ? "border-accent bg-accent/15 text-slate-100" : "border-surface-border text-slate-300 hover:border-accent/40"
-                }`}
-              >
-                <input
-                  type="radio"
-                  name={`role-${user.id}`}
-                  value={r}
-                  checked={role === r}
-                  disabled={!rules.roleOptions.includes(r)}
-                  onChange={() => setRole(r)}
-                  className="sr-only"
-                />
-                {roleLabel(r)}
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <button
-          type="button"
-          disabled={busy || rules.locked || role === user.role}
-          onClick={() => void run(() => setUserRole(user.id, role), `${user.username}: rol ${roleLabel(role)} olarak güncellendi.`)}
-          className={`${BTN_PRIMARY} mt-2 w-full`}
-        >
-          Rolü kaydet
-        </button>
-        <p className="mt-1.5 text-xs text-slate-500">Değişiklik denetim kaydına yazılır. Bekleyen SOC talebi de kapanır.</p>
+      {!rules.locked ? (
+        <Section title="Rol">
+          <fieldset disabled={busy}>
+            <legend className="sr-only">Rol</legend>
+            <div className={`grid gap-1.5 ${rules.roleOptions.length === 2 ? "grid-cols-2" : "grid-cols-3"}`} role="radiogroup" aria-label="Rol">
+              {rules.roleOptions.map((r) => (
+                <label
+                  key={r}
+                  className={`flex min-h-10 cursor-pointer items-center justify-center rounded-lg border px-1 text-center text-xs transition has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent ${
+                    role === r ? "border-accent bg-accent/15 text-slate-100" : "border-surface-border text-slate-300 hover:border-accent/40"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name={`role-${user.id}`}
+                    value={r}
+                    checked={role === r}
+                    onChange={() => setRole(r)}
+                    className="sr-only"
+                  />
+                  {roleLabel(r)}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <button
+            type="button"
+            disabled={busy || role === user.role}
+            onClick={() => void run(() => setUserRole(user.id, role), `${user.username}: rol ${roleLabel(role)} olarak güncellendi.`)}
+            className={`${BTN_PRIMARY} mt-2 w-full`}
+          >
+            Rolü kaydet
+          </button>
+          <p className="mt-1.5 text-xs text-slate-500">Değişiklik denetim kaydına yazılır. Bekleyen SOC talebi de kapanır.</p>
+        </Section>
+      ) : null}
+
+      <Section title="Güvenlik işlemleri">
+        <AccountSecurityActions user={user} locked={rules.locked} onUpdated={onUpdated} onDone={activity.reload} />
       </Section>
 
       <Section title="Bu hesabın hareketleri">
@@ -226,25 +250,33 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
       <Section title="Tehlikeli işlemler">
         <div className="space-y-3 rounded-xl border border-red-500/25 bg-red-500/5 p-3">
           {confirmDeactivate ? (
-            <div data-testid="admin-deactivate-confirm" className="space-y-2">
-              <p className="text-sm text-slate-200">{user.username} pasifleştirilsin mi? Açık oturumları kapanır.</p>
-              <div className="flex gap-2">
-                <button type="button" disabled={busy} onClick={() => setConfirmDeactivate(false)} className={`${BTN} flex-1`}>
-                  Vazgeç
-                </button>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    setConfirmDeactivate(false);
-                    void run(() => setUserActive(user.id, false), `${user.username}: hesap pasifleştirildi.`);
-                  }}
-                  className={`${BTN} flex-1 border-risk-medium/50 text-risk-medium`}
-                >
-                  Evet, pasifleştir
-                </button>
-              </div>
-            </div>
+            <ConfirmBox
+              testId="admin-deactivate-confirm"
+              question={`${user.username} pasifleştirilsin mi? Açık oturumları kapanır.`}
+              confirmLabel="Evet, pasifleştir"
+              onCancel={closeDeactivate}
+              onConfirm={() => {
+                closeDeactivate();
+                void run(() => setUserActive(user.id, false, reason), `${user.username}: hesap pasifleştirildi.`);
+              }}
+            >
+              <label htmlFor={reasonId} className="block text-xs text-slate-300">
+                Sebep (isteğe bağlı)
+              </label>
+              <input
+                id={reasonId}
+                type="text"
+                value={reason}
+                maxLength={REASON_MAX}
+                autoComplete="off"
+                onChange={(e) => setReason(e.target.value)}
+                aria-describedby={`${reasonId}-hint`}
+                className="min-h-9 w-full rounded-lg border border-surface-border bg-surface px-2 text-sm text-slate-100"
+              />
+              <p id={`${reasonId}-hint`} className="text-xs text-amber-200">
+                Kişisel bilgi yazmayın; sebep denetim kaydında kalır. En fazla {REASON_MAX} karakter.
+              </p>
+            </ConfirmBox>
           ) : (
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -252,6 +284,7 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
                 <p className="text-xs text-slate-400">{user.is_active ? "Giriş yapamaz; geri açılabilir." : "Yeniden giriş yapabilir."}</p>
               </div>
               <button
+                ref={statusButtonRef}
                 type="button"
                 disabled={busy || rules.locked}
                 onClick={() =>
@@ -259,21 +292,23 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
                     ? setConfirmDeactivate(true)
                     : void run(() => setUserActive(user.id, true), `${user.username}: hesap etkinleştirildi.`)
                 }
-                className={BTN}
+                className={`${BTN} shrink-0`}
               >
                 {user.is_active ? "Hesabı pasifleştir" : "Hesabı etkinleştir"}
               </button>
             </div>
           )}
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-medium text-red-200">Hesabı sil</p>
-              <p className="text-xs text-slate-400">Geri alınamaz.</p>
+          {rules.canDelete ? (
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-medium text-red-200">Hesabı sil</p>
+                <p className="text-xs text-slate-400">Geri alınamaz.</p>
+              </div>
+              <button type="button" disabled={busy || rules.locked} onClick={() => setDeleting(true)} className={BTN_DANGER}>
+                Hesabı sil
+              </button>
             </div>
-            <button type="button" disabled={busy || rules.locked} onClick={() => setDeleting(true)} className={BTN_DANGER}>
-              Hesabı sil
-            </button>
-          </div>
+          ) : null}
         </div>
       </Section>
 

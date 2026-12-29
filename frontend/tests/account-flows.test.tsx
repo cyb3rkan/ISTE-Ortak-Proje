@@ -279,6 +279,21 @@ describe("RegisterPage", () => {
     expect(screen.getByTestId("register-username")).toHaveAttribute("aria-invalid", "true");
   });
 
+  it("form açıkken kayıt kapatılırsa form yerine açıklama gösterir", async () => {
+    queue(json({ registration_enabled: true, email_delivery: "configured" }));
+    renderAt("/register");
+    await screen.findByTestId("register-submit");
+    await userEvent.type(screen.getByTestId("register-username"), "ayse");
+    await userEvent.type(screen.getByTestId("register-email"), "ayse@example.com");
+    await userEvent.type(screen.getByTestId("register-password"), "Gu7lu-ve-uzun-parola");
+    await userEvent.type(screen.getByTestId("register-password-confirm"), "Gu7lu-ve-uzun-parola");
+    queue(problem("registration-closed", 403));
+    await userEvent.click(screen.getByTestId("register-submit"));
+
+    expect(await screen.findByTestId("register-closed")).toHaveTextContent(/kaydı şu anda kapalı/);
+    expect(screen.queryByTestId("register-submit")).not.toBeInTheDocument();
+  });
+
   it("geçersiz form backend'e istek göndermez", async () => {
     queue(json({ registration_enabled: true, email_delivery: "configured" }));
     renderAt("/register");

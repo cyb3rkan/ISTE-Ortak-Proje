@@ -10,7 +10,7 @@
  *    olursa satır eski haline döner.
  *  - Masaüstünde tablo + sağ panel, telefonda kart + tam ekran panel. Esc
  *    paneli kapatır, odak açıldığı satıra döner.
- *  - Kendi hesabı ve (başlangıç yöneticisi değilse) admin hesapları kilitlidir.
+ *  - Kendi hesabı ve (Sistem Yöneticisi değilse) admin hesapları kilitlidir.
  *  - Denetim kaydı yerel güne göre gruplanır (Türkiye 00:30 kaydı o güne düşer).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,8 +31,8 @@ import { Sidebar } from "@/components/layout/Sidebar";
 import { localDayRangeToUtc } from "@/lib/adminAudit";
 import { AdminUsersPage } from "@/pages/AdminUsersPage";
 
-const BOOTSTRAP: AuthUser = { username: "admin", role: "admin" };
-const STORED_ADMIN: AuthUser = { username: "boss1", role: "admin", email: "boss1@example.com", email_verified: true };
+const BOOTSTRAP: AuthUser = { username: "admin", role: "admin", admin_level: "system" };
+const STORED_ADMIN: AuthUser = { username: "boss1", role: "admin", admin_level: "manager", email: "boss1@example.com", email_verified: true };
 
 function user(over: Partial<AdminUser>): AdminUser {
   return {
@@ -455,7 +455,7 @@ describe("kullanıcılar", () => {
     on((u) => u.pathname.endsWith("/status"), problem("admin-protected", 403, "Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir."));
     await userEvent.click(within(panel).getByRole("button", { name: "Hesabı pasifleştir" }));
     await userEvent.click(within(panel).getByRole("button", { name: "Evet, pasifleştir" }));
-    expect(await within(panel).findByRole("alert")).toHaveTextContent("yalnızca başlangıç yöneticisi");
+    expect(await within(panel).findByRole("alert")).toHaveTextContent("yalnızca Sistem Yöneticisi");
     expect(within(screen.getByTestId("admin-user-plain1")).getByText("Etkin")).toBeInTheDocument();
   });
 
@@ -486,7 +486,7 @@ describe("kullanıcılar", () => {
     expect(screen.queryByTestId("admin-user-panel")).not.toBeInTheDocument();
   });
 
-  it("kendi hesabını ve diğer admin hesaplarını kilitler; Yönetici rolünü yalnızca başlangıç yöneticisine sunar", async () => {
+  it("kendi hesabını ve diğer admin hesaplarını kilitler; Yönetici rolünü yalnızca Sistem Yöneticisine sunar", async () => {
     on(isUsers, json({ users: [
       user({ id: 5, username: "boss1", email: "boss1@example.com", role: "admin" }),
       user({ id: 6, username: "boss2", email: "boss2@example.com", role: "admin" }),
@@ -497,13 +497,13 @@ describe("kullanıcılar", () => {
     let panel = await screen.findByTestId("admin-user-panel");
     expect(within(panel).getByText("Kendi hesabınızı buradan değiştiremezsiniz.")).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Hesabı pasifleştir" })).toBeDisabled();
-    expect(within(panel).getByRole("button", { name: "Hesabı sil" })).toBeDisabled();
+    expect(within(panel).queryByRole("button", { name: "Hesabı sil" })).not.toBeInTheDocument();
     unmount();
 
     const second = renderPage(STORED_ADMIN, "/admin/users?tab=users&user=6");
     panel = await screen.findByTestId("admin-user-panel");
-    expect(within(panel).getByText("Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir.")).toBeInTheDocument();
-    for (const r of within(panel).getAllByRole("radio")) expect(r).toBeDisabled();
+    expect(within(panel).getByText("Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir.")).toBeInTheDocument();
+    expect(within(panel).queryByRole("radio")).not.toBeInTheDocument();
     second.unmount();
 
     const third = renderPage(STORED_ADMIN, "/admin/users?tab=users&user=7");
@@ -637,7 +637,7 @@ describe("denetim kaydı", () => {
     expect(within(log).getByLabelText("Hesap")).toHaveValue("4");
     await waitFor(() => {
       const url = calls((u) => isAudit(u))[0][0];
-      expect(url.searchParams.getAll("action")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable"]);
+      expect(url.searchParams.getAll("action")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable", "mfa-reset"]);
       expect(url.searchParams.get("account_id")).toBe("4");
       expect(url.searchParams.get("offset")).toBe("20");
     });

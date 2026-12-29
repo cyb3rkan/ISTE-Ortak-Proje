@@ -3,12 +3,51 @@
  *
  * Sözleşme: docs/tr/security/accounts-api-contract.md. Yetki kontrolünün
  * tamamı backend'dedir (admin JWT, kendi hesabını değiştirememe, admin
- * hesaplarının yalnızca başlangıç yöneticisine açık olması); bu modül yalnızca
+ * hesaplarının yalnızca Sistem Yöneticisine açık olması); bu modül yalnızca
  * istekleri gönderir ve yanıtları doğrular.
  */
 
-import { ApiError, apiRequest } from "@/lib/api";
-import type { AdminUser, AssignableRole, AuditEntry, AuditPage, AuditQuery } from "./authTypes";
+import { ApiError, apiDownload, apiRequest, describeError } from "@/lib/api";
+import { waitText } from "@/lib/format";
+import { problemCode } from "./accountApi";
+import type {
+  AdminUser,
+  AssignableRole,
+  AuditEntry,
+  AuditFilterQuery,
+  AuditPage,
+  AuditQuery,
+  MfaResetResult,
+} from "./authTypes";
+
+/** Yönetim uçlarının hata kodları için sabit Türkçe metinler. */
+const ERROR_TEXT: Readonly<Record<string, string>> = {
+  "system-admin-required": "Bu işlemi yalnızca Sistem Yöneticisi yapabilir.",
+  "admin-protected": "Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir.",
+  "password-reset-not-allowed":
+    "Parola sıfırlama e-postası gönderilmedi: hesap pasif ya da e-posta adresi doğrulanmamış.",
+  "registration-locked": "Yeni kayıtlar sunucu ayarlarında kapalı; panelden açılamaz.",
+  "email-not-configured": "Sunucuda e-posta gönderimi ayarlanmamış; e-posta gönderilmedi.",
+  "mfa-required": "Bu işlem için iki aşamalı doğrulamayla giriş yapın.",
+  "mfa-state": "Bu hesapta sıfırlanacak iki aşamalı doğrulama yok.",
+};
+
+/** Yönetim işlemi hatasının kullanıcıya gösterilecek metni. */
+export function describeAdminError(err: unknown): string {
+  const code = err instanceof ApiError ? problemCode(err.problem?.type) : null;
+  return (code !== null && Object.hasOwn(ERROR_TEXT, code) ? ERROR_TEXT[code] : null) ?? describeError(err);
+}
+
+/**
+ * Parola sıfırlama e-postasında 429 iki nedenle gelir (sık istek veya hesabın
+ * kod sınırı) ve yanıt hangisi olduğunu ayırt ettirmez; metin ikisini de söyler.
+ */
+export function describePasswordResetError(err: unknown): string {
+  if (!(err instanceof ApiError) || err.status !== 429) return describeAdminError(err);
+  const seconds = err.problem?.retry_after_seconds;
+  const wait = typeof seconds === "number" && seconds > 0 ? `${waitText(seconds)} sonra` : "Biraz sonra";
+  return `E-posta gönderilmedi: çok sık istek yapılmış, bu hesaba kısa süre önce kod gönderilmiş ya da günlük kod hakkı dolmuş olabilir. ${wait} tekrar deneyin; yine olmazsa yarın deneyin.`;
+}
 
 function isAdminUser(value: unknown): value is AdminUser {
   if (!value || typeof value !== "object") return false;
@@ -76,12 +115,16 @@ export async function decideRoleRequest(
   );
 }
 
-/** POST /admin/users/{id}/status — hesabı etkinleştir / pasifleştir. */
-export async function setUserActive(userId: number, isActive: boolean): Promise<AdminUser> {
+/**
+ * POST /admin/users/{id}/status — hesabı etkinleştir / pasifleştir. `reason`
+ * denetim kaydına yazılır; boşsa gönderilmez.
+ */
+export async function setUserActive(userId: number, isActive: boolean, reason = ""): Promise<AdminUser> {
+  const text = reason.trim();
   return expectUser(
     await apiRequest<unknown>(userPath(userId, "status"), {
       method: "POST",
-      body: { is_active: isActive },
+      body: { is_active: isActive, ...(text ? { reason: text } : {}) },
     }),
   );
 }
@@ -90,6 +133,23 @@ export async function setUserActive(userId: number, isActive: boolean): Promise<
 export async function deleteUser(userId: number): Promise<void> {
   checkId(userId);
   await apiRequest<unknown>(`/admin/users/${userId}`, { method: "DELETE" });
+}
+
+/** POST /admin/users/{id}/sessions/revoke — hesabın bütün oturumlarını kapatır. */
+export async function revokeUserSessions(userId: number): Promise<void> {
+  await apiRequest<unknown>(userPath(userId, "sessions/revoke"), { method: "POST" });
+}
+
+/** POST /admin/users/{id}/password-reset — 202: gönderim başladı, teslim kanıtı değil. */
+export async function sendPasswordReset(userId: number): Promise<void> {
+  await apiRequest<unknown>(userPath(userId, "password-reset"), { method: "POST" });
+}
+
+/** POST /admin/users/{id}/mfa/reset — bilinmeyen teslim durumu "gönderilmedi" sayılır. */
+export async function resetUserMfa(userId: number): Promise<MfaResetResult> {
+  const result = await apiRequest<unknown>(userPath(userId, "mfa/reset"), { method: "POST" });
+  const delivery = (result as { email_delivery?: unknown } | null)?.email_delivery;
+  return { email_delivery: delivery === "configured" ? "configured" : "not_configured" };
 }
 
 function isAuditEntry(value: unknown): value is AuditEntry {
@@ -109,10 +169,7 @@ function isAuditEntry(value: unknown): value is AuditEntry {
   );
 }
 
-/** GET /admin/audit — newest first; filters are validated by the backend (422). */
-export async function listAudit(q: AuditQuery, signal?: AbortSignal): Promise<AuditPage> {
-  const { limit, offset } = q;
-  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+function appendAuditFilters(query: URLSearchParams, q: AuditFilterQuery): void {
   for (const action of q.actions ?? []) query.append("action", action);
   if (q.accountId !== undefined) {
     checkId(q.accountId);
@@ -120,6 +177,35 @@ export async function listAudit(q: AuditQuery, signal?: AbortSignal): Promise<Au
   }
   if (q.since) query.set("since", q.since);
   if (q.until) query.set("until", q.until);
+}
+
+export interface AuditExport {
+  blob: Blob;
+  /** Only the newest matching rows are in the file. */
+  truncated: boolean;
+  /** Rows that match the filters; null when the server did not say. */
+  total: number | null;
+}
+
+/** GET /admin/audit/export — system administrator only. */
+export async function exportAudit(q: AuditFilterQuery): Promise<AuditExport> {
+  const query = new URLSearchParams();
+  appendAuditFilters(query, q);
+  const suffix = query.toString();
+  const { blob, headers } = await apiDownload(`/admin/audit/export${suffix ? `?${suffix}` : ""}`, "text/csv");
+  const total = Number.parseInt(headers.get("X-Audit-Export-Total") ?? "", 10);
+  return {
+    blob,
+    truncated: headers.get("X-Audit-Export-Truncated") === "true",
+    total: Number.isFinite(total) ? total : null,
+  };
+}
+
+/** GET /admin/audit — newest first; filters are validated by the backend (422). */
+export async function listAudit(q: AuditQuery, signal?: AbortSignal): Promise<AuditPage> {
+  const { limit, offset } = q;
+  const query = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  appendAuditFilters(query, q);
   const result = await apiRequest<unknown>(`/admin/audit?${query.toString()}`, { signal });
   const v = (result ?? {}) as Record<string, unknown>;
   if (!Array.isArray(v.entries) || !v.entries.every(isAuditEntry) || typeof v.total !== "number") {

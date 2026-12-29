@@ -165,7 +165,15 @@ export function RegisterPage() {
       };
       navigate("/verify-email", { state });
     } catch (err) {
-      if (err instanceof AccountApiError && err.code === "username-taken") {
+      if (err instanceof AccountApiError && err.code === "registration-closed") {
+        // Closed while the form was open: show the closed page instead.
+        setPassword("");
+        setConfirm("");
+        setRegistration({
+          kind: "ready",
+          status: { registration_enabled: false, email_delivery: "not_configured" },
+        });
+      } else if (err instanceof AccountApiError && err.code === "username-taken") {
         setFieldErrors({ username: err.message });
       } else {
         setFormError(describeAccountError(err));

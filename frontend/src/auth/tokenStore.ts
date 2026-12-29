@@ -23,9 +23,20 @@ let tokenGeneration = 0;
 /** A callback invoked whenever a refresh ultimately fails (forces logout). */
 let onSessionLost: (() => void) | null = null;
 
+const tokenListeners = new Set<() => void>();
+
+/** Runs `listener` whenever a new access token is set (sign-in or refresh). */
+export function onNewAccessToken(listener: () => void): () => void {
+  tokenListeners.add(listener);
+  return () => {
+    tokenListeners.delete(listener);
+  };
+}
+
 export function setAccessToken(token: string | null): void {
   accessToken = token;
   tokenGeneration += 1;
+  if (token !== null) tokenListeners.forEach((listener) => listener());
 }
 
 export function getAccessToken(): string | null {

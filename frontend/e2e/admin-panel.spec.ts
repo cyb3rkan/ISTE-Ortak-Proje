@@ -186,7 +186,7 @@ test.describe("yönetici paneli — masaüstü", () => {
     const last = requests.at(-1)!;
     expect(last.searchParams.get("since")).toBe("2026-12-25T21:00:00Z");
     expect(last.searchParams.get("until")).toBe("2026-12-26T21:00:00Z");
-    expect(last.searchParams.getAll("action")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable"]);
+    expect(last.searchParams.getAll("action")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable", "mfa-reset"]);
 
     await page.reload();
     await expect(log.getByRole("button", { name: "Güvenlik olayları" })).toHaveAttribute("aria-pressed", "true");

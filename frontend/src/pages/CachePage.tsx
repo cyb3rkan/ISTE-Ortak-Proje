@@ -1,17 +1,16 @@
 import { useState } from "react";
 
+import { isSystemAdmin } from "@/auth/adminLevel";
 import { useAuth } from "@/auth/useAuth";
 import { AdminCacheClear } from "@/components/cache/AdminCacheClear";
 import { CacheTiles, HowItWorks, RefreshList, RefreshWindow, SessionCacheCard } from "@/components/cache/CacheSections";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
-import { useReportSession } from "@/components/report/useReportAudience";
 import { useCacheStats } from "@/hooks/useCacheStats";
 import { forgetCachedEntries, readAnalysisLog } from "@/lib/analysisLog";
 
 export function CachePage() {
   const { data, error, loading, reload } = useCacheStats();
-  const { isAdmin } = useReportSession();
   const { user } = useAuth();
   const owner = user?.username ?? "local";
   // This tab's analyses (sessionStorage); read once — the page shows a snapshot.
@@ -40,7 +39,7 @@ export function CachePage() {
           </div>
           <RefreshWindow entries={log.entries} ttlHours={ttl} now={now} />
           <RefreshList entries={log.entries} ttlHours={ttl} now={now} />
-          {isAdmin ? (
+          {isSystemAdmin(user) ? (
             <AdminCacheClear
               entries={data.entries}
               onCleared={() => {

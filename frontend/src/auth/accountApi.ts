@@ -34,6 +34,7 @@ export type AccountErrorCode =
   | "invalid-code"
   | "authentication-required"
   | "email-not-verified"
+  | "registration-closed"
   | "http-404"
   | "username-taken"
   | "request-validation"
@@ -46,6 +47,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([
   "invalid-code",
   "authentication-required",
   "email-not-verified",
+  "registration-closed",
   "http-404",
   "username-taken",
   "request-validation",
@@ -142,6 +144,8 @@ function messageFor(
       return "Bu kullanıcı adı kullanılamıyor. Lütfen başka bir kullanıcı adı seçin.";
     case "email-not-verified":
       return "E-posta adresiniz henüz doğrulanmadı. Giriş yapmadan önce e-postanızı doğrulayın.";
+    case "registration-closed":
+      return "Yeni hesap kaydı şu anda kapalı.";
     case "authentication-required":
       return WRONG_CREDENTIALS_MESSAGE;
     case "http-404":

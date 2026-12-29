@@ -34,10 +34,14 @@ export function downloadTextFile(
   content: string,
   mimeType = "text/plain",
 ): void {
-  const blob = new Blob([content], {
-    type: `${mimeType};charset=utf-8`,
-  });
+  downloadBlob(
+    filename,
+    new Blob([content], { type: `${mimeType};charset=utf-8` }),
+  );
+}
 
+/** Hazır bir Blob'u (ör. sunucudan gelen CSV) dosya olarak indirir. */
+export function downloadBlob(filename: string, blob: Blob): void {
   const url = URL.createObjectURL(blob);
 
   const anchor = document.createElement("a");

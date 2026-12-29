@@ -98,9 +98,25 @@ describe("işlem türleri", () => {
   });
 
   it("MFA kapatma hem Güvenlik olayları hem MFA filtresinde istenir", () => {
-    expect(groupActions("security")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable"]);
-    expect(groupActions("mfa")).toEqual(["mfa-enable", "mfa-disable"]);
+    expect(groupActions("security")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable", "mfa-reset"]);
+    expect(groupActions("mfa")).toEqual(["mfa-enable", "mfa-disable", "mfa-reset"]);
     expect(groupActions("all")).toBeUndefined();
+  });
+
+  it("yeni yönetim işlemlerini adlandırır, süzer ve ayrıntısını çevirir", () => {
+    const grouped = new Set(AUDIT_GROUPS.flatMap((g) => g.actions));
+    for (const action of ["sessions-revoke", "password-reset-email", "mfa-reset", "registration",
+      "announcement-set", "announcement-clear", "cache-clear", "audit-export"]) {
+      expect(auditActionLabel(action)).not.toBe(action);
+      expect(grouped.has(action)).toBe(true);
+    }
+    expect(auditDetailText("status", "active->inactive; reason=uzun süre yok; bitti")).toEqual({
+      text: "Etkin → Pasif · Sebep: uzun süre yok; bitti", raw: false });
+    expect(auditDetailText("registration", "open->closed")).toEqual({ text: "Açık → Kapalı", raw: false });
+    expect(auditDetailText("announcement-set", "level=warning until=-")).toEqual({ text: "Uyarı · Bitiş yok", raw: false });
+    expect(auditDetailText("audit-export", "rows=10000 total=12500")).toEqual({
+      text: "12500 kaydın en yeni 10000 satırı", raw: false });
+    expect(auditDetailText("audit-export", "rows=5 total=5")).toEqual({ text: "5 satır", raw: false });
   });
 
   it("her grubun işlemleri boş değildir", () => {

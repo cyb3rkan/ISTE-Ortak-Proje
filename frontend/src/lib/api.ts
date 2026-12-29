@@ -71,12 +71,24 @@ function isProblemDetails(value: unknown): value is ProblemDetails {
   );
 }
 
+function hasJsonBody(response: Response): boolean {
+  const contentType = response.headers.get("content-type") ?? "";
+  return (
+    contentType.includes("application/json") ||
+    contentType.includes("application/problem+json")
+  );
+}
+
 interface RequestOptions {
   method?: string;
   body?: unknown;
   signal?: AbortSignal;
   /** Varsayılan `config.requestTimeoutMs`; analiz istekleri daha uzun süre alır. */
   timeoutMs?: number;
+  /** Varsayılan `application/json`. */
+  accept?: string;
+  /** 401'de oturum yenilenmez (arka plan istekleri oturumu düşürmesin). */
+  skipAuthRefresh?: boolean;
 }
 
 /** Timeout + abort desteği ile tek bir fiziksel fetch işlemi. */
@@ -110,7 +122,7 @@ async function performFetch(
       credentials: "include",
 
       headers: {
-        Accept: "application/json",
+        Accept: opts.accept ?? "application/json",
 
         ...(opts.body !== undefined
           ? { "Content-Type": "application/json" }
@@ -141,17 +153,18 @@ async function performFetch(
   }
 }
 
-async function request<T>(
+/** İsteği gönderir; 401'de bir kez yeniler, 2xx dışı yanıtı `ApiError` yapar. */
+async function send(
   path: string,
-  opts: RequestOptions = {},
-): Promise<T> {
+  opts: RequestOptions,
+): Promise<Response> {
   let response = await performFetch(path, opts);
 
   // Tek seferlik 401 recovery:
   // Token varsa (veya alınabiliyorsa) refresh dene, ardından request'i
   // yalnızca bir kez yeniden gönder.
   // Bu mekanizma sadece jwt auth mode'da anlamlıdır.
-  if (response.status === 401 && config.authMode === "jwt") {
+  if (response.status === 401 && config.authMode === "jwt" && !opts.skipAuthRefresh) {
     const newToken = await tryRefreshAccessToken();
 
     if (newToken) {
@@ -159,16 +172,10 @@ async function request<T>(
     }
   }
 
-  const contentType = response.headers.get("content-type") ?? "";
-
-  const isJson =
-    contentType.includes("application/json") ||
-    contentType.includes("application/problem+json");
-
   if (!response.ok) {
     let problem: ProblemDetails | null = null;
 
-    if (isJson) {
+    if (hasJsonBody(response)) {
       try {
         const parsed: unknown = await response.json();
 
@@ -189,11 +196,20 @@ async function request<T>(
     throw new ApiError(message, response.status, problem);
   }
 
+  return response;
+}
+
+async function request<T>(
+  path: string,
+  opts: RequestOptions = {},
+): Promise<T> {
+  const response = await send(path, opts);
+
   if (response.status === 204) {
     return undefined as T;
   }
 
-  if (!isJson) {
+  if (!hasJsonBody(response)) {
     throw new ApiError(
       "Backend beklenmeyen bir response (JSON olmayan) döndürdü.",
       response.status,
@@ -284,9 +300,29 @@ export function getReport(
  */
 export function apiRequest<T>(
   path: string,
-  opts: { method?: "GET" | "POST" | "DELETE"; body?: unknown; signal?: AbortSignal } = {},
+  opts: {
+    method?: "GET" | "POST" | "PUT" | "DELETE";
+    body?: unknown;
+    signal?: AbortSignal;
+    skipAuthRefresh?: boolean;
+  } = {},
 ): Promise<T> {
   return request<T>(path, opts);
+}
+
+/**
+ * Kimlikli dosya indirme (GET): gövde olduğu gibi Blob olarak döner. Beklenen
+ * türde olmayan yanıt (ör. proxy'nin HTML sayfası) dosya sayılmaz.
+ */
+export async function apiDownload(
+  path: string,
+  mimeType: string,
+): Promise<{ blob: Blob; headers: Headers }> {
+  const response = await send(path, { accept: `${mimeType}, application/problem+json` });
+  if (!(response.headers.get("content-type") ?? "").includes(mimeType)) {
+    throw new ApiError("Sunucudan beklenmeyen bir dosya yanıtı alındı.", response.status, null);
+  }
+  return { blob: await response.blob(), headers: response.headers };
 }
 
 /** 429: backend metni İngilizce olabilir; kullanıcıya Türkçe ve bekleme süreli mesaj. */

@@ -2,11 +2,13 @@
  * Denetim kaydı sekmesi. Filtreler (işlem türü, hesap, yerel gün aralığı)
  * ve sayfa adreste tutulur ve sunucuya gönderilir; filtre değişince ilk
  * sayfaya dönülür. Ters aralıkta istek gönderilmez. Kayıtlar yerel güne göre
- * gruplanır; güvenlik olayları renk + simge + metinle işaretlenir.
+ * gruplanır; güvenlik olayları renk + simge + metinle işaretlenir. Sistem
+ * Yöneticisi aynı filtrelerle CSV indirebilir.
  */
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import type { AdminUser, AuditEntry, AuditQuery } from "@/auth/authTypes";
+import { describeAdminError, exportAudit } from "@/auth/adminUsersApi";
+import type { AdminUser, AuditEntry, AuditFilterQuery, AuditQuery } from "@/auth/authTypes";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
@@ -31,6 +33,9 @@ import {
   type AuditGroupKey,
 } from "@/lib/adminAudit";
 
+import { downloadBlob, safeFilename } from "@/lib/download";
+import { formatNumber } from "@/lib/format";
+
 import { AuditDetail, BTN, SecurityMark } from "./adminShared";
 import { useAuditPage } from "./useAuditPage";
 
@@ -40,6 +45,8 @@ interface Props {
   users: readonly AdminUser[];
   params: URLSearchParams;
   setParams: ParamsUpdater;
+  /** CSV export (system administrator only). */
+  canExport: boolean;
 }
 
 interface DayGroup {
@@ -65,20 +72,58 @@ function groupByDay(entries: readonly AuditEntry[], timeZone: string): DayGroup[
 
 const INPUT = "min-h-9 rounded-lg border border-surface-border bg-surface px-2 text-sm text-slate-200";
 
-export function AuditTab({ users, params, setParams }: Props) {
+type ExportState = { kind: "idle" | "busy" } | { kind: "done" | "failed"; text: string };
+
+function ExportButton({ filters, empty }: { filters: AuditFilterQuery | null; empty: boolean }) {
+  const [state, setState] = useState<ExportState>({ kind: "idle" });
+  // The result belongs to the filters it was made with.
+  const key = JSON.stringify(filters);
+  useEffect(() => setState({ kind: "idle" }), [key]);
+
+  async function download() {
+    if (!filters) return;
+    setState({ kind: "busy" });
+    try {
+      const { blob, truncated, total } = await exportAudit(filters);
+      downloadBlob(safeFilename(`denetim-kaydi-${todayKey()}`, "csv"), blob);
+      const matching = total === null ? "" : ` (filtrelere uyan toplam ${formatNumber(total)} kayıt)`;
+      setState({
+        kind: "done",
+        text: truncated
+          ? `Dosyada yalnızca en yeni kayıtlar var${matching}. Eskiler için tarih aralığını daraltın.`
+          : "CSV dosyası indirildi.",
+      });
+    } catch (err) {
+      setState({ kind: "failed", text: describeAdminError(err) });
+    }
+  }
+
+  return (
+    <div className="flex max-w-md flex-col gap-1.5 sm:items-end">
+      <button type="button" disabled={!filters || empty || state.kind === "busy"} onClick={() => void download()} className={BTN}>
+        {state.kind === "busy" ? "Hazırlanıyor…" : "CSV indir"}
+      </button>
+      {state.kind === "done" ? <p role="status" className="text-xs text-emerald-300 sm:text-right">{state.text}</p> : null}
+      {state.kind === "failed" ? <p role="alert" className="text-xs text-red-300 sm:text-right">{state.text}</p> : null}
+    </div>
+  );
+}
+
+export function AuditTab({ users, params, setParams, canExport }: Props) {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const filters = auditFiltersFromParams(params);
   const timeZone = browserTimeZone();
   const range = localDayRangeToUtc(filters.from, filters.to, timeZone);
 
-  const query: AuditQuery | null = range
+  const filterQuery: AuditFilterQuery | null = range
     ? {
-        limit: AUDIT_PAGE_SIZE,
-        offset: (filters.page - 1) * AUDIT_PAGE_SIZE,
         ...(groupActions(filters.group) ? { actions: groupActions(filters.group) } : {}),
         ...(filters.account !== null ? { accountId: filters.account } : {}),
         ...range,
       }
+    : null;
+  const query: AuditQuery | null = filterQuery
+    ? { limit: AUDIT_PAGE_SIZE, offset: (filters.page - 1) * AUDIT_PAGE_SIZE, ...filterQuery }
     : null;
   // Keyed on the serialized query: the same filters do not refetch.
   const { state, reload } = useAuditPage(query);
@@ -104,11 +149,16 @@ export function AuditTab({ users, params, setParams }: Props) {
 
   return (
     <section aria-labelledby="audit-heading" data-testid="audit-log" className="glass space-y-4 rounded-2xl p-5">
-      <div>
-        <h2 id="audit-heading" className="font-semibold text-slate-100">Denetim kaydı</h2>
-        <p className="mt-0.5 text-xs text-slate-400">
-          Her yönetici işlemi ve güvenlik olayı. Panelden silinemez; en yenisi üstte. Saatler bu cihazın saat diliminde gösterilir.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="audit-heading" className="font-semibold text-slate-100">Denetim kaydı</h2>
+          <p className="mt-0.5 text-xs text-slate-400">
+            Her yönetici işlemi ve güvenlik olayı. Panelden silinemez; en yenisi üstte. Saatler bu cihazın saat diliminde gösterilir.
+          </p>
+        </div>
+        {canExport ? (
+          <ExportButton filters={filterQuery} empty={state.kind === "ready" && state.page.total === 0} />
+        ) : null}
       </div>
 
       <div className="space-y-3">

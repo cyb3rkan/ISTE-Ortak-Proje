@@ -10,7 +10,7 @@ import urllib.parse
 from typing import Any, Dict, FrozenSet, List, Tuple
 
 from ..core.redact import redact_url
-from ..models import IOCType, ProviderResult
+from ..models import IOCType, ProviderResult, ProviderStatus
 from ._fields import InvalidResponse, integer, required_count, text
 from .base import BaseProvider
 
@@ -103,6 +103,18 @@ class OTXProvider(BaseProvider):
 
     def _get_headers(self) -> Dict[str, str]:
         return {"X-OTX-API-KEY": self._api_key, "Accept": "application/json"}
+
+    def check_key(self) -> ProviderResult:
+        """
+        Ask OTX about the key itself (``GET /users/me``: "Validate your API
+        Key configuration", https://otx.alienvault.com/assets/static/external_api.html).
+        The indicator endpoints answer without a key, so they prove nothing.
+        An unknown key gets HTTP 403.
+        """
+        result = self._request("GET", f"{self.BASE_URL}/users/me")
+        if result.status == ProviderStatus.NOT_FOUND:
+            return self._invalid(result, "no account for the key")
+        return result
 
     # ------------------------------------------------------------------
     # Lookups

@@ -10,6 +10,8 @@ Design principles:
 """
 from __future__ import annotations
 
+import socket
+import ssl
 import threading
 import time
 from abc import ABC, abstractmethod
@@ -18,6 +20,7 @@ from typing import Any, Callable, Dict, FrozenSet, Iterator, Optional, Tuple
 from urllib.parse import quote, quote_plus
 
 import requests
+import urllib3
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -50,6 +53,40 @@ def call_deadline(deadline: Optional[float]) -> Iterator[None]:
         yield
     finally:
         _call_context.deadline = previous
+
+
+def network_failure_kind(exc: BaseException) -> str:
+    """
+    What kept a request from getting an HTTP answer: ``timeout``, ``dns``,
+    ``tls``, ``proxy`` or ``connection``. requests wraps the cause (a read
+    timeout can arrive as a ``ConnectionError``), so the whole chain is read;
+    only exception types are looked at, never their text.
+    """
+    chain, queue = [], [exc]
+    while queue and len(chain) < 20:
+        item = queue.pop(0)
+        if not isinstance(item, BaseException) or any(item is seen for seen in chain):
+            continue
+        chain.append(item)
+        queue.extend([getattr(item, "reason", None), item.__cause__, item.__context__, *item.args])
+
+    def has(*types: type) -> bool:
+        return any(isinstance(item, types) for item in chain)
+
+    if has(socket.gaierror, urllib3.exceptions.NameResolutionError):
+        return "dns"
+    if has(requests.exceptions.ProxyError, urllib3.exceptions.ProxyError):
+        return "proxy"
+    # urllib3 derives NewConnectionError ("refused") from its timeout class.
+    refused = urllib3.exceptions.NewConnectionError
+    if has(requests.exceptions.Timeout, TimeoutError) or any(
+        isinstance(item, urllib3.exceptions.TimeoutError) and not isinstance(item, refused)
+        for item in chain
+    ):
+        return "timeout"
+    if has(requests.exceptions.SSLError, urllib3.exceptions.SSLError, ssl.SSLError):
+        return "tls"
+    return "connection"
 
 
 class _CircuitState:
@@ -147,8 +184,18 @@ class BaseProvider(ABC):
         api_key: str,
         timeout: int = 30,
         rate_limiter: Optional[RateLimiter] = None,
+        http_retries: Optional[int] = None,
     ) -> None:
         self._api_key = api_key          # never logged
+        if http_retries is not None:
+            self.HTTP_RETRIES = http_retries
+        #: Longest wait for a rate-limit slot (``None``: the limiter's budget).
+        self.slot_wait_seconds: Optional[float] = None
+        #: How the last request ended, for a client one thread uses: "http_<code>",
+        #: "invalid_response", "not_sent" (our own rate limiter, the circuit
+        #: breaker or the deadline held it back), "monthly_quota" (an earlier
+        #: 429 said it is used up) or a :func:`network_failure_kind`.
+        self.last_outcome: Optional[str] = None
         # Rate-limit bucket identity: a keyed digest, never the key itself.
         self._limit_credential = credential_id(api_key)
         self._timeout = timeout
@@ -263,6 +310,7 @@ class BaseProvider(ABC):
                 error="Insecure HTTP endpoint rejected — HTTPS required.",
             )
 
+        self.last_outcome = "not_sent"
         deadline: Optional[float] = getattr(_call_context, "deadline", None)
         now = self._clock()
         if deadline is not None and now >= deadline:
@@ -289,13 +337,17 @@ class BaseProvider(ABC):
             )
 
         # Rate limiting before each request; never waits past the deadline.
+        max_wait = None if deadline is None else deadline - now
+        if self.slot_wait_seconds is not None:
+            max_wait = min(self.slot_wait_seconds, max_wait or self.slot_wait_seconds)
         if not self._limiter.wait(
-            self.name, max_wait=None if deadline is None else deadline - now,
+            self.name, max_wait=max_wait,
             credential=self._limit_credential,
         ):
             if self.MONTHLY_QUOTA and self._limiter.exhausted(
                 self.name, credential=self._limit_credential
             ):
+                self.last_outcome = "monthly_quota"
                 return self._monthly_quota_used_up()
             return ProviderResult(
                 provider=self.name,
@@ -329,6 +381,7 @@ class BaseProvider(ABC):
                 verify=True,
             )
             elapsed = time.monotonic() - start
+            self.last_outcome = f"http_{resp.status_code}"
 
             if resp.status_code == 429 and self.MONTHLY_QUOTA:
                 self._limiter.exhaust(self.name, credential=self._limit_credential)
@@ -405,6 +458,7 @@ class BaseProvider(ABC):
                 # for the circuit breaker it is a transient failure. The body
                 # itself is not echoed.
                 self._circuit.record_failure()
+                self.last_outcome = "invalid_response"
                 return ProviderResult(
                     provider=self.name,
                     status=ProviderStatus.ERROR,
@@ -425,6 +479,7 @@ class BaseProvider(ABC):
             )
 
         except requests.exceptions.Timeout:
+            self.last_outcome = "timeout"
             if capped:
                 # The enrichment deadline, not the provider, cut this short.
                 return ProviderResult(
@@ -443,6 +498,7 @@ class BaseProvider(ABC):
                 failure="temporary",
             )
         except requests.exceptions.RequestException as exc:
+            self.last_outcome = network_failure_kind(exc)
             # Sanitise the exception message to avoid leaking key material
             safe_msg = self._mask_key(str(exc))[:200]
             self._circuit.record_failure()
@@ -502,6 +558,7 @@ class BaseProvider(ABC):
 
     def _invalid(self, result: ProviderResult, detail: str) -> ProviderResult:
         """Turn a 2xx answer whose body breaks the contract into an error."""
+        self.last_outcome = "invalid_response"
         result.status = ProviderStatus.ERROR
         result.data = None
         result.error = f"Invalid response from {self.name}: {detail}."

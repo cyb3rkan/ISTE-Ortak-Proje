@@ -206,6 +206,62 @@ class ProviderKeyNotConfiguredError(AuthError):
     err_type = "provider-key-not-configured"
 
 
+class ProviderKeyInvalidError(AuthError):
+    """The provider refused the key; it was not stored."""
+
+    status_code = 422
+    title = "API key geçersiz"
+    err_type = "provider-key-invalid"
+
+
+class ProviderKeyPermissionError(AuthError):
+    """The provider knows the key but does not allow the lookup."""
+
+    status_code = 422
+    title = "API key yetkisi yetersiz"
+    err_type = "provider-key-permission-denied"
+
+
+class ProviderKeyRateLimitedError(AuthError):
+    """The *provider* says the key's quota is used up (not our own limit)."""
+
+    status_code = 503
+    title = "Provider limiti dolu"
+    err_type = "provider-key-rate-limited"
+
+
+class ProviderUnreachableError(AuthError):
+    """No HTTP answer from the provider (DNS, TLS, connection, timeout)."""
+
+    status_code = 503
+    title = "Provider'a ulaşılamadı"
+    err_type = "provider-unreachable"
+
+
+class ProviderAnswerError(AuthError):
+    """The provider answered, but not about the key (5xx, unexpected)."""
+
+    status_code = 502
+    title = "Provider hatası"
+    err_type = "provider-error"
+
+
+class ProviderKeyCheckBusyError(AuthError):
+    """Our own rate limiter held the check back; nothing was sent."""
+
+    status_code = 503
+    title = "Doğrulama sırada"
+    err_type = "provider-key-check-busy"
+
+
+class ProviderKeyChangedError(AuthError):
+    """The stored key changed while the new one was being checked."""
+
+    status_code = 409
+    title = "Çakışma"
+    err_type = "provider-key-changed"
+
+
 class NoPendingRequestError(AuthError):
     """A role-request decision was sent for an account with no pending request."""
 

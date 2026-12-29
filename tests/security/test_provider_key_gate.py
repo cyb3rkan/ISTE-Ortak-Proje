@@ -30,7 +30,7 @@ from ioc_enricher.web.api.security.password import hash_password
 from ioc_enricher.web.api.security.provider_key_vault import generate_key
 from ioc_enricher.web.settings import WebSettings
 
-from ..conftest import FakeService
+from ..conftest import FakeService, set_stored_key
 
 _JWT_SECRET = secrets.token_hex(32)
 _ADMIN_PASS = "AdminStrongPass123"
@@ -113,11 +113,12 @@ def _admin(client) -> Dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _save(client, headers, provider, key, *, check_as=None, app=None) -> None:
+def _save(client, headers, provider, key, *, app, check_as="verified") -> None:
+    """Store a key; one that is not verified is as an earlier version left it."""
+    app.state.provider_key_checker = FakeChecker("verified")
     assert client.post(f"{_KEYS}/{provider}", json={"api_key": key}, headers=headers).status_code == 200
-    if check_as is not None:
-        app.state.provider_key_checker = FakeChecker(check_as)
-        assert client.post(f"{_KEYS}/{provider}/check", headers=headers).status_code == 200
+    if check_as != "verified":
+        set_stored_key(app, provider, check_as)
 
 
 def _status(client, headers, provider) -> str:
@@ -141,8 +142,7 @@ def test_user_without_keys_is_refused_before_the_service(env, path, body):
 def test_a_key_that_is_not_verified_is_not_enough(env, status):
     client, app, fake = env
     headers = _user(client, app)
-    _save(client, headers, "virustotal", _VT_KEY,
-          check_as=None if status == "saved_unverified" else status, app=app)
+    _save(client, headers, "virustotal", _VT_KEY, check_as=status, app=app)
     assert _status(client, headers, "virustotal") == status
     resp = client.post(_ENRICH, json={"ioc": "8.8.8.8"}, headers=headers)
     assert resp.status_code == 403 and _type(resp) == "provider-key-required"
@@ -208,7 +208,7 @@ def test_only_verified_keys_are_passed(env):
     client, app, fake = env
     headers = _user(client, app)
     _save(client, headers, "virustotal", _VT_KEY, check_as="verified", app=app)
-    _save(client, headers, "abuseipdb", _ABUSE_KEY)  # saved, never checked
+    _save(client, headers, "abuseipdb", _ABUSE_KEY, check_as="saved_unverified", app=app)
     assert client.post(_ENRICH, json={"ioc": "8.8.8.8"}, headers=headers).status_code == 200
     assert fake.enrich_contexts[-1]["credentials"] == {"virustotal": _VT_KEY}
 
@@ -259,6 +259,7 @@ def test_transient_recheck_keeps_verified(env, transient):
     client, app, _ = env
     headers = _user(client, app)
     _save(client, headers, "virustotal", _VT_KEY, check_as="verified", app=app)
+    set_stored_key(app, "virustotal", "verified")
     app.state.provider_key_checker = FakeChecker(transient)
     resp = client.post(f"{_KEYS}/virustotal/check", headers=headers)
     assert resp.status_code == 200 and resp.json()["status"] == "verified"
@@ -270,6 +271,7 @@ def test_rejected_recheck_drops_verified(env, rejected):
     client, app, _ = env
     headers = _user(client, app)
     _save(client, headers, "virustotal", _VT_KEY, check_as="verified", app=app)
+    set_stored_key(app, "virustotal", "verified")
     app.state.provider_key_checker = FakeChecker(rejected)
     resp = client.post(f"{_KEYS}/virustotal/check", headers=headers)
     assert resp.json()["status"] == rejected
@@ -279,5 +281,7 @@ def test_rejected_recheck_drops_verified(env, rejected):
 def test_transient_check_of_an_unverified_key_is_reported(env):
     client, app, _ = env
     headers = _user(client, app)
-    _save(client, headers, "virustotal", _VT_KEY, check_as="rate_limited", app=app)
+    _save(client, headers, "virustotal", _VT_KEY, check_as="saved_unverified", app=app)
+    app.state.provider_key_checker = FakeChecker("rate_limited")
+    assert client.post(f"{_KEYS}/virustotal/check", headers=headers).status_code == 200
     assert _status(client, headers, "virustotal") == "rate_limited"

@@ -20,6 +20,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import sys
+import time
 
 # Hermetic tests: never load a developer's real .env (provider / AI keys),
 # and keep the app log on the console (captured by pytest) — the default
@@ -61,6 +62,16 @@ from ioc_enricher.web.schemas import (  # noqa: E402  (after sys.path tweak)
     ProviderStatusResponse,
     RiskDTO,
 )
+
+
+def set_stored_key(app: Any, provider: str, status: str, *, minutes_ago: int = 60) -> None:
+    """Give every stored *provider* key *status*, as if checked *minutes_ago*
+    (keys saved by earlier versions; a key verified just now is not re-checked)."""
+    checked = None if status == "saved_unverified" else int(time.time()) - minutes_ago * 60
+    app.state.account_store._run(lambda conn: conn.execute(
+        "UPDATE provider_keys SET status = ?, checked_at = ? WHERE provider = ?",
+        (status, checked, provider),
+    ))
 
 
 class FakeService:

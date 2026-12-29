@@ -114,7 +114,7 @@ def test_a_key_registered_by_one_account_is_refused_for_another(env):
     # Never names the other account, never echoes the key.
     assert "ayse" not in resp.text and _VT_KEY not in resp.text and _VT_KEY[-4:] not in resp.text
     assert _status(client, mehmet) == "not_configured"
-    assert _status(client, ayse) == "saved_unverified"
+    assert _status(client, ayse) == "verified"
 
 
 def test_the_owner_may_save_the_same_key_again(env):

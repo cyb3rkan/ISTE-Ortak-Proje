@@ -1445,6 +1445,52 @@ class AccountStore:
         except sqlite3.IntegrityError as exc:
             raise ProviderKeyInUse() from exc
 
+    def provider_key_holder(self, provider: str, fingerprint: str) -> Optional[int]:
+        """The account that stores the key with this *fingerprint*, if any."""
+        self._check_provider(provider)
+        row = self._run(lambda conn: conn.execute(
+            "SELECT user_id FROM provider_keys WHERE provider = ? AND fingerprint = ?",
+            (provider, fingerprint),
+        ).fetchone())
+        return row[0] if row else None
+
+    def save_verified_provider_key(
+        self, user_id: int, provider: str, nonce: bytes, ciphertext: bytes,
+        *, last4: Optional[str], fingerprint: str,
+        replaces: Optional["ProviderKeyRecord"],
+    ) -> bool:
+        """
+        Store a key its provider has just accepted, in place of *replaces*
+        (``None``: there was no key). ``False``, and nothing stored, when the
+        account's key is no longer that one: the check takes seconds, and a
+        key saved or deleted meanwhile wins. Raises :class:`ProviderKeyInUse`
+        when another account stores the key.
+        """
+        self._check_provider(provider)
+
+        def op(conn: sqlite3.Connection) -> bool:
+            now = self._now()
+            if replaces is None:
+                return bool(conn.execute(
+                    "INSERT INTO provider_keys (user_id, provider, nonce, ciphertext, last4, "
+                    "fingerprint, status, checked_at, updated_at) "
+                    "SELECT id, ?, ?, ?, ?, ?, 'verified', ?, ? FROM users WHERE id = ? "
+                    "ON CONFLICT (user_id, provider) DO NOTHING",
+                    (provider, nonce, ciphertext, last4, fingerprint, now, now, user_id),
+                ).rowcount)
+            return bool(conn.execute(
+                "UPDATE provider_keys SET nonce = ?, ciphertext = ?, last4 = ?, "
+                "fingerprint = ?, status = 'verified', checked_at = ?, updated_at = ? "
+                "WHERE user_id = ? AND provider = ? AND nonce = ? AND ciphertext = ?",
+                (nonce, ciphertext, last4, fingerprint, now, now,
+                 user_id, provider, replaces.nonce, replaces.ciphertext),
+            ).rowcount)
+
+        try:
+            return bool(self._run(op, default=False))
+        except sqlite3.IntegrityError as exc:
+            raise ProviderKeyInUse() from exc
+
     def provider_keys_without_fingerprint(self) -> list[UnfingerprintedKey]:
         """Keys stored before fingerprints existed (for the start-up backfill)."""
         return self._run(
@@ -1473,15 +1519,22 @@ class AccountStore:
         except sqlite3.IntegrityError:
             return False
 
-    def set_provider_key_status(self, user_id: int, provider: str, status: str) -> bool:
+    def set_provider_key_status(
+        self, user_id: int, provider: str, status: str,
+        *, tried: Optional["ProviderKeyRecord"] = None,
+    ) -> bool:
+        """Record a check's result. With *tried* only while exactly that key
+        is still stored (checked in the ``UPDATE``), so the result of an old
+        key never lands on its replacement."""
         self._check_provider(provider)
         if status not in PROVIDER_KEY_STATUSES:
             raise ValueError("unsupported key status")
         return bool(self._run(
             lambda conn: conn.execute(
                 "UPDATE provider_keys SET status = ?, checked_at = ? "
-                "WHERE user_id = ? AND provider = ?",
-                (status, self._now(), user_id, provider),
+                "WHERE user_id = ? AND provider = ? AND (? OR (nonce = ? AND ciphertext = ?))",
+                (status, self._now(), user_id, provider, tried is None,
+                 tried and tried.nonce, tried and tried.ciphertext),
             ).rowcount,
             default=0,
         ))

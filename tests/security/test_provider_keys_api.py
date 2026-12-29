@@ -28,7 +28,7 @@ from ioc_enricher.web.api.security.password import hash_password
 from ioc_enricher.web.api.security.provider_key_vault import generate_key
 from ioc_enricher.web.settings import WebSettings
 
-from ..conftest import FakeService
+from ..conftest import FakeService, set_stored_key
 
 _JWT_SECRET = secrets.token_hex(32)
 _ADMIN_PASS = "AdminStrongPass123"
@@ -147,12 +147,12 @@ def test_save_returns_metadata_never_the_key(env, caplog):
     resp = client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
     assert resp.status_code == 200
     body = resp.json()
-    assert body["status"] == "saved_unverified"
+    assert body["status"] == "verified"
     assert body["last4"] == _VT_KEY[-4:]
     assert _VT_KEY not in resp.text
     listed = client.get(_KEYS, headers=headers)
     assert _VT_KEY not in listed.text
-    assert _by_provider(listed)["virustotal"]["status"] == "saved_unverified"
+    assert _by_provider(listed)["virustotal"]["status"] == "verified"
     assert _VT_KEY not in caplog.text
 
 
@@ -211,7 +211,7 @@ def test_users_see_only_their_own_keys(env):
     assert _by_provider(client.get(_KEYS, headers=b))["virustotal"]["status"] == "not_configured"
     # B deleting "its" key does not touch A's.
     client.delete(f"{_KEYS}/virustotal", headers=b)
-    assert _by_provider(client.get(_KEYS, headers=a))["virustotal"]["status"] == "saved_unverified"
+    assert _by_provider(client.get(_KEYS, headers=a))["virustotal"]["status"] == "verified"
 
 
 # --- check / delete -------------------------------------------------------------------
@@ -221,7 +221,8 @@ def test_check_reports_the_real_provider_outcome(env, outcome):
     client, app, _ = env
     headers = _user(client, app)
     client.post(f"{_KEYS}/virustotal", json={"api_key": _VT_KEY}, headers=headers)
-    app.state.provider_key_checker.status = outcome
+    set_stored_key(app, "virustotal", "saved_unverified")  # saved by an earlier version
+    app.state.provider_key_checker = FakeChecker(outcome)
     resp = client.post(f"{_KEYS}/virustotal/check", headers=headers)
     assert resp.status_code == 200
     assert resp.json()["status"] == outcome
@@ -378,31 +379,41 @@ def test_undecryptable_key_is_skipped_not_leaked(tmp_path, admin_hash):
 # --- the real checker's mapping (no network: provider class replaced) -----------------
 
 @pytest.mark.parametrize(
-    "status,error,expected",
+    "status,failure,outcome,expected",
     [
-        ("success", None, "verified"),
-        ("not_found", None, "verified"),
-        ("rate_limited", "HTTP 429", "rate_limited"),
-        ("timeout", "timed out", "provider_unreachable"),
-        ("error", "HTTP 401 Unauthorized", "invalid"),
-        ("error", "ZeroBounce rejected the API key or the account has no credits", "invalid"),
-        ("error", "HTTP 403 Forbidden", "permission_denied"),
-        ("error", "connection reset", "provider_unreachable"),
+        ("success", None, "http_200", "verified"),
+        ("not_found", None, "http_404", "verified"),
+        ("rate_limited", None, "http_429", "rate_limited"),
+        ("rate_limited", "monthly_quota", "monthly_quota", "rate_limited"),
+        ("rate_limited", None, "not_sent", "not_sent"),  # our own limiter
+        ("timeout", "temporary", "timeout", "provider_unreachable"),
+        ("error", "temporary", "dns", "provider_unreachable"),
+        ("error", "temporary", "tls", "provider_unreachable"),
+        ("error", "temporary", "connection", "provider_unreachable"),
+        ("error", "key_rejected", "http_401", "invalid"),
+        ("error", "key_rejected", "http_200", "invalid"),  # ZeroBounce
+        ("error", "key_rejected", "http_403", "permission_denied"),
+        ("error", None, "http_400", "unexpected_error"),
+        ("error", "temporary", "http_503", "unexpected_error"),
+        ("error", "temporary", "invalid_response", "unexpected_error"),
     ],
 )
-def test_checker_maps_provider_outcomes(monkeypatch, status, error, expected):
+def test_checker_maps_provider_outcomes(monkeypatch, status, failure, outcome, expected):
     from ioc_enricher.models.result import ProviderResult, ProviderStatus
     from ioc_enricher.web.api.security import provider_key_check as mod
 
     probes = []
 
     class FakeVT:
-        def __init__(self, api_key, timeout):
+        last_outcome = outcome
+
+        def __init__(self, api_key, timeout, http_retries):
+            assert http_retries == 0
             self.api_key = api_key
 
         def lookup_ip(self, ip):
             probes.append((self.api_key, ip))
-            return ProviderResult(provider="VirusTotal", status=ProviderStatus(status), error=error)
+            return ProviderResult(provider="VirusTotal", status=ProviderStatus(status), failure=failure)
 
     monkeypatch.setitem(mod._PROBES, "virustotal", (FakeVT, "lookup_ip", "8.8.8.8"))
     assert mod.check_provider_key("virustotal", "the-key") == expected
@@ -413,7 +424,7 @@ def test_checker_never_raises(monkeypatch):
     from ioc_enricher.web.api.security import provider_key_check as mod
 
     class Boom:
-        def __init__(self, api_key, timeout):
+        def __init__(self, api_key, timeout, http_retries):
             raise RuntimeError("the-key leaked?")
 
     monkeypatch.setitem(mod._PROBES, "shodan", (Boom, "lookup_ip", "8.8.8.8"))

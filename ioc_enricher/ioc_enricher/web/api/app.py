@@ -222,6 +222,11 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         limiter.configure("auth_code", settings.code_rate_limit_per_minute)
         # Own provider keys: each check is a live call to the provider.
         limiter.configure("provider_keys", settings.provider_key_rate_limit_per_minute)
+        from .middleware.rate_limit import PROVIDER_KEY_ACCOUNT_ROUTE_KEY
+
+        limiter.configure(
+            PROVIDER_KEY_ACCOUNT_ROUTE_KEY, settings.provider_key_rate_limit_per_minute
+        )
         app.state.rate_limiter = limiter  # exposed for tests
         app.add_middleware(
             RateLimitMiddleware,

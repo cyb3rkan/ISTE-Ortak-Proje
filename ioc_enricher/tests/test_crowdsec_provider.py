@@ -272,7 +272,7 @@ def test_scanning_behaviour_maps_to_active_scanning(false_positives, techniques)
     (_resp(404, {"message": "not found"}), "verified"),
     (_resp(403, {"message": "Forbidden"}), "invalid"),  # how CrowdSec refuses a key
     (_resp(429, {"message": "Limit Exceeded"}), "rate_limited"),
-    (_resp(500), "provider_unreachable"),
+    (_resp(500), "unexpected_error"),
 ])
 def test_key_check_status(monkeypatch, response, expected):
     provider = _provider(response)

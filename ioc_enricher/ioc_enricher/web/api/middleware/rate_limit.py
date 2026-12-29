@@ -536,6 +536,23 @@ def charge_login_account(
     return too_many_requests(request, retry_after, _RATE_LIMITED_DETAIL)
 
 
+#: Live provider-key checks per account (the per-client limit of the same size
+#: covers every ``/me/provider-keys`` request; this one follows the account).
+PROVIDER_KEY_ACCOUNT_ROUTE_KEY = "provider_keys_account"
+
+
+def charge_provider_key_check(request: Request, account_id: int) -> Optional[JSONResponse]:
+    """Count one live key check against the account, before it is sent.
+    Returns the 429 to send, or ``None``. No-op when rate limiting is off."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None:
+        return None
+    retry_after = limiter.check(PROVIDER_KEY_ACCOUNT_ROUTE_KEY, str(account_id))
+    if retry_after is None:
+        return None
+    return too_many_requests(request, retry_after, _RATE_LIMITED_DETAIL)
+
+
 # ---------------------------------------------------------------------------
 # IOC units: what an enrichment request costs third-party provider quotas
 # ---------------------------------------------------------------------------

@@ -271,6 +271,8 @@ def build_app(frontend_origin: str, refresh_delay_ms: int = 0):
         accounts_db_path=str(Path(tempfile.mkdtemp(prefix="ioc-e2e-accounts-")) / "accounts.db"),
     )
     app = create_app(settings)
+    # Saving a provider key tries it live; here nothing leaves the machine.
+    app.state.provider_key_checker = lambda provider, api_key: "verified"
     _seed_analyst(app.state.account_store, app.state.provider_key_vault)
     _seed_admin_panel(app.state.account_store, app.state.provider_key_vault)
     service = EnrichmentService(

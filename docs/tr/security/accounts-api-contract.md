@@ -32,6 +32,13 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 | 409  | `username-taken`              | Kullanıcı adı kullanımda veya ayrılmış. |
 | 409  | `provider-key-in-use`         | Bu provider key'i başka bir hesapta kayıtlı (bir key yalnızca tek hesapta). |
 | 409  | `provider-key-not-configured` | Kayıtlı key yokken doğrulama istendi. |
+| 409  | `provider-key-changed`        | Key denenirken kayıtlı key değişti veya silindi; yeni key kaydedilmedi. |
+| 422  | `provider-key-invalid`        | Provider key'i kabul etmedi; key kaydedilmedi. |
+| 422  | `provider-key-permission-denied` | Provider key'in yetkisinin yetmediğini bildirdi; key kaydedilmedi. |
+| 502  | `provider-error`              | Provider yanıt verdi ama key hakkında değil (5xx, beklenmeyen yanıt); key kaydedilmedi. |
+| 503  | `provider-unreachable`        | Provider'dan yanıt alınamadı (DNS, TLS, bağlantı, zaman aşımı); key kaydedilmedi. |
+| 503  | `provider-key-rate-limited`   | Provider bu key'in limitinin dolduğunu bildirdi; key kaydedilmedi. |
+| 503  | `provider-key-check-busy`     | İstek sunucunun kendi hız sınırlayıcısı nedeniyle **gönderilmedi**; key durumu değişmedi, biraz sonra denenmeli. |
 | 409  | `password-reset-not-allowed`  | Yönetici, pasif veya e-postası doğrulanmamış hesaba parola sıfırlama e-postası gönderemez. |
 | 409  | `registration-locked`         | Kayıt env'de kapalı; panelden açılamaz. |
 | 409  | `mfa-state`                   | Hesabın iki aşamalı doğrulama durumu işleme uygun değil (örn. sıfırlanacak MFA yok). |
@@ -471,7 +478,7 @@ Ham key **hiçbir yanıtta dönmez**; `last4` yalnızca 16+ karakterli key'lerde
 | Uç nokta | İstek | Yanıt |
 |----------|-------|-------|
 | `GET /me/provider-keys` | — | **200** `{ "encryption_configured": bool, "keys": ProviderKey[6] }` |
-| `POST /me/provider-keys/{provider}` | `{ "api_key": str }` (8–256, boşluksuz ASCII) | **200** `ProviderKey` (`saved_unverified`) |
+| `POST /me/provider-keys/{provider}` | `{ "api_key": str }` (8–256, boşluksuz ASCII) | **200** `ProviderKey` (`verified`) — key önce provider'da denenir |
 | `POST /me/provider-keys/{provider}/check` | — | **200** `ProviderKey` (gerçek provider sonucu) |
 | `DELETE /me/provider-keys/{provider}` | — | **200** `ProviderKey` (`not_configured`) |
 
@@ -479,7 +486,22 @@ Hatalar: 422 (biçim / bilinmeyen provider), 403 `stored-account-required`
 (env başlangıç yöneticisi), 409 `provider-key-in-use` (key başka bir hesapta
 kayıtlı — yalnızca kaydetmede), 409 `provider-key-not-configured` (kayıtlı key
 yokken doğrulama), 503 `authentication-unavailable` (şifreleme anahtarı
-yapılandırılmamış — key kaydedilmez), 429 (dakikada 10).
+yapılandırılmamış — key kaydedilmez), 429 `rate-limit` (aşağıya bakın).
+Kaydetmeye özgü: 422 `provider-key-invalid`, 422
+`provider-key-permission-denied`, 503 `provider-key-rate-limited`, 503
+`provider-unreachable`, 502 `provider-error`, 409 `provider-key-changed`.
+Kaydetmede ve `/check`'te: 503 `provider-key-check-busy`. Hata yanıtları key'in
+hiçbir parçasını (son 4 karakter dahil) içermez.
+
+**Hız sınırı.** İki sınır vardır; ikisinin değeri de
+`IOC_WEB_PROVIDER_KEY_RATE_LIMIT_PER_MIN` (varsayılan dakikada 10):
+
+- **istemci başına:** `/me/provider-keys` altındaki her `POST` ve `DELETE`;
+- **hesap başına:** provider'a gerçekten gönderilecek her deneme (kaydetme ve
+  `/check` birlikte sayılır). Yeniden kullanılan sonuçlar ve
+  `provider-key-in-use` sayılmaz.
+
+Aşıldığında 429 `rate-limit` ve `Retry-After` döner.
 
 **Bir key yalnızca tek hesapta.** Kaydedilen her key'in, şifreleme
 anahtarından türetilmiş anahtarla hesaplanan tek yönlü bir HMAC parmak izi
@@ -491,9 +513,31 @@ kaydetmesi engellenmez. Bu kuraldan önce iki hesapta kayıtlı olan key'ler
 açılışta parmak izi alamaz ve iki hesapta da çalışmaya devam eder (logda
 yalnızca sayı uyarısı).
 
-Kaydetme her zaman `saved_unverified` döndürür. Doğrulama provider'a tek bir
-zararsız istek atar (`8.8.8.8`; ZeroBounce için kredi harcamayan sandbox
-adresi `valid@example.com`). `verified` yalnızca bu kontrolden gelir. Daha
+**Kaydetme önce dener.** Yalnızca provider'ın kabul ettiği key saklanır ve
+doğrudan `verified` olur. Diğer bütün sonuçlarda hiçbir şey yazılmaz; önceden
+kayıtlı key ve durumu olduğu gibi kalır. `saved_unverified` durumu yalnızca bu
+kuraldan önce kaydedilmiş key'lerde görülür; onlar `/check` ile doğrulanır.
+
+Deneme provider'a tek bir zararsız istektir ve hiçbir provider'da otomatik
+tekrarlanmaz: `8.8.8.8` sorgusu; ZeroBounce için kredi harcamayan sandbox
+adresi `valid@example.com`; OTX için `GET /users/me` (OTX'in IP sorgusu key'siz
+de yanıt verdiği için key'i kanıtlamaz). Deneme, isim çözümleme dahil en fazla
+15 saniye sürer; süre dolunca `provider-unreachable` döner ve arkada geç biten
+deneme hiçbir şey kaydetmez.
+
+**5 dakika kuralı.** Son 5 dakikada `verified` olmuş aynı key için `/check` ve
+yeniden kaydetme provider'a istek atmaz, kayıtlı sonucu döndürür. Kaydetmenin
+hemen ardından `/check` çağırmak bu yüzden kota harcamaz.
+
+`/check` sonucu yalnızca denenen key hâlâ kayıtlıysa yazılır; key bu sırada
+değiştiyse sonuç atılır ve güncel kayıt döner (silindiyse 409
+`provider-key-not-configured`). Provider'ın 5xx veya beklenmeyen yanıtı
+`unexpected_error`, yanıt alınamaması `provider_unreachable` olur. Logda
+yalnızca provider, süre ve hatanın türü yer alır (`timeout`, `dns`, `tls`,
+`proxy`, `connection`, `http_<kod>`, `invalid_response`, `monthly_quota`,
+`own_rate_limit`); key, URL ve yanıt gövdesi yazılmaz.
+
+`verified` yalnızca bu denemeden gelir. Daha
 önce `verified` olan bir key, geçici bir sonuçta (`rate_limited`,
 `provider_unreachable`, `unexpected_error`) `verified` kalır; yalnızca
 provider'ın reddi (`invalid`, `permission_denied`) bu durumu kaldırır.

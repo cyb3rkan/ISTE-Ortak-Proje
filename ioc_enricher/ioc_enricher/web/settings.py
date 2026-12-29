@@ -134,7 +134,8 @@ Hesaplar (kayıt, e-posta doğrulama, parola sıfırlama) — bkz.
   API key'lerini şifrelemek için 32 baytlık anahtar (URL-safe base64). Yoksa
   veya geçersizse kullanıcılar key kaydedemez; analiz sunucu key'leriyle sürer.
 - ``IOC_WEB_PROVIDER_KEY_RATE_LIMIT_PER_MIN`` — varsayılan 10 (key kaydetme,
-  doğrulama, silme; istemci başına).
+  doğrulama, silme; istemci başına). Aynı değer, provider'a gönderilen key
+  denemeleri için hesap başına da uygulanır.
 
 Yukarıdaki sır içeren değerlerin hiçbiri loglanmaz, bir yanıtta dönülmez veya
 OpenAPI şemasında gösterilmez.

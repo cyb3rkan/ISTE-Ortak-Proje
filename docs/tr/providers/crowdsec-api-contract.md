@@ -74,9 +74,11 @@ olur; CrowdSec satırı kendi `state` değerine göre gösterilmelidir.
 `crowdsec` gelir. `greynoise` ile istek atmak 422 döndürür. Durum değerleri
 aynıdır: `not_configured`, `saved_unverified`, `verified`, `invalid`,
 `permission_denied`, `rate_limited`, `provider_unreachable`,
-`unexpected_error`. Geçersiz CrowdSec anahtarı `invalid`, kotası dolmuş
-**yeni** anahtar `rate_limited` olur. "Doğrula" düğmesi aylık 120 istekten
-birini harcar. Kayıtlı GreyNoise anahtarları silindi.
+`unexpected_error`. Anahtar kaydedilmeden önce CrowdSec'te denenir: geçersiz
+anahtar (422 `provider-key-invalid`) ve kotası dolmuş yeni anahtar (503
+`provider-key-rate-limited`) kaydedilmez. Kaydetme ve "Doğrula" aylık 120
+istekten birini harcar, otomatik tekrarlanmaz; son 5 dakikada doğrulanmış aynı
+anahtar için istek atılmaz. Kayıtlı GreyNoise anahtarları silindi.
 
 ## 5. Eski raporlar
 

@@ -153,7 +153,8 @@ function judge(id: string | null, s: Record<string, unknown>): { verdict: Source
       const parts: string[] = [];
       if (pulses != null) parts.push(`${fmt(pulses)} pulse`);
       if (families.length) parts.push(families.join(", "));
-      const verdict: SourceVerdict = pulses == null ? "no_data" : pulses > 0 ? "suspicious" : "clean";
+      // Pulses are mentions, not verdicts: none means no record, never "clean".
+      const verdict: SourceVerdict = pulses != null && pulses > 0 ? "suspicious" : "no_data";
       return { verdict, indicator: parts.join(" · ") || null };
     }
     case "shodan": {
@@ -254,11 +255,15 @@ export function timelineEvents(result: EnrichmentDTO): TimelineEvent[] {
   return events.sort((a, b) => a.at - b.at);
 }
 
-/** Earliest provider sighting and newest provider activity (excluding this analysis). */
+/**
+ * Earliest first-seen date and newest activity a provider reports. An
+ * analysis, scan or report date says when a source looked, not when the
+ * indicator first appeared, so it never counts as the first sighting.
+ */
 export function sightings(result: EnrichmentDTO): { first: TimelineEvent | null; last: TimelineEvent | null } {
-  const seen = timelineEvents(result).filter((e) => e.kind !== "analysis");
-  const active = seen.filter((e) => e.kind === "last" || e.kind === "report");
-  return { first: seen[0] ?? null, last: active.length ? active[active.length - 1] : null };
+  const events = timelineEvents(result);
+  const active = events.filter((e) => e.kind === "last" || e.kind === "report");
+  return { first: events.find((e) => e.kind === "first") ?? null, last: active.length ? active[active.length - 1] : null };
 }
 
 // ---------------------------------------------------------------------------
@@ -604,12 +609,15 @@ export function contextBadges(result: EnrichmentDTO): ContextBadge[] {
   const abuse = byId.get("abuseipdb")?.s;
   const cs = byId.get("crowdsec")?.s;
   const gn = byId.get("greynoise")?.s;
-  const tags = mergedTags(result).map((t) => t.tag);
   const out: ContextBadge[] = [];
-  const isTor =
+  // Only a source that lists exit nodes can say so, and only of an IP. A "tor"
+  // tag (OTX, VirusTotal) may just mean "mentioned together with Tor".
+  const isIp = ["ip", "ipv4", "ipv6"].includes(result.ioc_type.toLowerCase());
+  const isTor = isIp && (
     bool(abuse?.is_tor) === true ||
     hasCrowdsecName(cs?.classifications, "proxy:tor") ||
-    bool(gn?.tor) === true || tags.some((t) => t === "tor" || t.startsWith("tor "));
+    bool(gn?.tor) === true // reports saved before CrowdSec replaced GreyNoise
+  );
   if (isTor) out.push({ label: "Tor çıkış düğümü", tone: "warn" });
   if (cs) {
     const reputation = str(cs.reputation)?.trim().toLowerCase();

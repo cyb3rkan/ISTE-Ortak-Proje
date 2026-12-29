@@ -6,8 +6,8 @@
  * password are sent once in the request body. All checks are server-side.
  */
 
-import { ApiError, apiRequest } from "@/lib/api";
-import { problemCode } from "./accountApi";
+import { ApiError, NetworkError, apiRequest, describeError } from "@/lib/api";
+import { SERVER_UNREACHABLE_MESSAGE, problemCode } from "./accountApi";
 import type { MfaProof, MfaSetup, MfaStatus } from "./authTypes";
 
 function isStatus(value: unknown): value is MfaStatus {
@@ -52,6 +52,12 @@ export async function activateMfa(code: string): Promise<string[]> {
 /** POST /me/mfa/disable */
 export async function disableMfa(password: string, proof: MfaProof): Promise<void> {
   await apiRequest<unknown>("/me/mfa/disable", { method: "POST", body: { password, ...proof } });
+}
+
+/** Text for a failed MFA setting; only "mfa-unavailable" explains a 5xx the user can act on. */
+export function describeMfaError(err: unknown): string {
+  const serverFailed = err instanceof ApiError && err.status >= 500 && problemCode(err.problem?.type) !== "mfa-unavailable";
+  return serverFailed || err instanceof NetworkError ? SERVER_UNREACHABLE_MESSAGE : describeError(err);
 }
 
 /** True when an API error means "an administrator session needs MFA". */

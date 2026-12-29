@@ -13,8 +13,15 @@
  * memory only.
  */
 
-import { apiUrl } from "@/lib/config";
-import { problemCode, readFieldErrors } from "./accountApi";
+import { apiUrl, config } from "@/lib/config";
+import {
+  SERVER_UNREACHABLE_MESSAGE,
+  WRONG_CREDENTIALS_MESSAGE,
+  problemCode,
+  rateLimitText,
+  readFieldErrors,
+  readRetryAfter,
+} from "./accountApi";
 import type { FieldError } from "./accountApi";
 import type { AuthUser, LoginRequest, MfaProof, TokenResponse } from "./authTypes";
 
@@ -77,9 +84,21 @@ export function readCsrfToken(): string | null {
   return value || null;
 }
 
+/**
+ * What the user may read about a failed sign-in step. The backend's `detail`
+ * is not shown: it could be English or tell whether the account exists.
+ */
+function failureText(status: number, retryAfter: number | null, refused: string): string {
+  if (status >= 500) return SERVER_UNREACHABLE_MESSAGE;
+  if (status === 429) return rateLimitText(retryAfter);
+  if (status === 404) return "Kullanıcı girişi bu sunucuda şu anda etkin değil.";
+  return status === 401 ? refused : "Giriş başarısız oldu. Lütfen tekrar deneyin.";
+}
+
+/** `refused`: the text of a 401. */
 async function parseJsonOrThrow(
   response: Response,
-  fallbackMessage: string,
+  refused: string,
 ): Promise<TokenResponse> {
   const contentType = response.headers.get("content-type") ?? "";
   const isJson =
@@ -87,7 +106,7 @@ async function parseJsonOrThrow(
     contentType.includes("application/problem+json");
 
   if (!response.ok) {
-    let detail = fallbackMessage;
+    let retryAfter = readRetryAfter(response, null);
     let code: string | null = null;
     let fieldErrors: FieldError[] = [];
     if (isJson) {
@@ -95,21 +114,43 @@ async function parseJsonOrThrow(
         const body: unknown = await response.json();
         if (body && typeof body === "object") {
           const rec = body as Record<string, unknown>;
-          if (typeof rec.detail === "string") detail = rec.detail;
+          retryAfter = readRetryAfter(response, rec);
           code = problemCode(rec.type);
           if (code === "request-validation") fieldErrors = readFieldErrors(rec);
         }
       } catch {
-        /* keep fallback */
+        /* the status is enough */
       }
     }
-    throw new AuthApiError(detail, response.status, code, fieldErrors);
+    throw new AuthApiError(failureText(response.status, retryAfter, refused), response.status, code, fieldErrors);
   }
 
   if (!isJson) {
-    throw new AuthApiError("Unexpected response from the server.", response.status);
+    throw new AuthApiError("Sunucudan beklenmeyen bir yanıt alındı.", response.status);
   }
   return (await response.json()) as TokenResponse;
+}
+
+/** POST of a sign-in step. A failed connection or a timeout is an AuthApiError with status 0. */
+async function postSignIn(path: string, body: unknown): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), config.requestTimeoutMs);
+  try {
+    return await fetch(apiUrl(path), {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch {
+    throw new AuthApiError(SERVER_UNREACHABLE_MESSAGE, 0);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
@@ -119,16 +160,8 @@ async function parseJsonOrThrow(
 export async function loginRequest(
   credentials: LoginRequest,
 ): Promise<TokenResponse> {
-  const response = await fetch(apiUrl("/auth/login"), {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(credentials),
-  });
-  const body = await parseJsonOrThrow(response, "Invalid username or password.");
+  const response = await postSignIn("/auth/login", credentials);
+  const body = await parseJsonOrThrow(response, WRONG_CREDENTIALS_MESSAGE);
   const challenge = asMfaChallenge(body);
   if (challenge) throw challenge;
   return body;
@@ -136,16 +169,8 @@ export async function loginRequest(
 
 /** POST /auth/login/mfa — second step; sets the session cookies on success. */
 export async function mfaLoginRequest(mfaToken: string, proof: MfaProof): Promise<TokenResponse> {
-  const response = await fetch(apiUrl("/auth/login/mfa"), {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({ mfa_token: mfaToken, ...proof }),
-  });
-  return parseJsonOrThrow(response, "Doğrulama kodu geçersiz.");
+  const response = await postSignIn("/auth/login/mfa", { mfa_token: mfaToken, ...proof });
+  return parseJsonOrThrow(response, "Doğrulama kodu geçersiz veya süresi dolmuş.");
 }
 
 /**
@@ -167,7 +192,7 @@ export async function refreshRequest(): Promise<TokenResponse> {
       ...(csrf ? { "X-CSRF-Token": csrf } : {}),
     },
   });
-  return parseJsonOrThrow(response, "Session expired. Please sign in again.");
+  return parseJsonOrThrow(response, "Oturumunuz sona erdi. Yeniden giriş yapın.");
 }
 
 /**
@@ -184,7 +209,7 @@ export async function fetchMe(accessToken: string): Promise<AuthUser> {
     },
   });
   if (!response.ok) {
-    throw new AuthApiError("Could not load the current user.", response.status);
+    throw new AuthApiError("Kullanıcı bilgileri alınamadı.", response.status);
   }
   return (await response.json()) as AuthUser;
 }

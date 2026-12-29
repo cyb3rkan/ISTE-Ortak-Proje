@@ -6,8 +6,8 @@ import {
   parseBatchInput,
   validateBatch,
 } from "@/lib/batch";
-import { analyzeBatchLines, extractIocs, refang } from "@/lib/iocExtract";
-import type { BatchLine } from "@/lib/iocExtract";
+import { analyzeBatchLines, extractFromText, refang } from "@/lib/iocExtract";
+import type { BatchLine, Extraction } from "@/lib/iocExtract";
 import { IOC_GROUPS, IOC_KIND_LABEL, groupOf } from "@/lib/iocKind";
 import type { IocGroup, IocKind } from "@/lib/iocKind";
 import { estimateBatchSeconds, formatDuration } from "@/lib/completion";
@@ -41,6 +41,19 @@ function readText(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error ?? new Error("read failed"));
     reader.readAsText(file);
   });
+}
+
+/** Rows shown in the preview; a pasted log can have thousands of lines. */
+const MAX_PREVIEW_ROWS = 200;
+
+/** What the extraction left out, so no address disappears silently. */
+function leftOut({ skippedInternal, truncated }: Extraction): string {
+  return [
+    skippedInternal > 0
+      ? ` ${skippedInternal} iç ağ veya ayrılmış adres atlandı (ör. 192.168.x.x, 127.0.0.1); bunlar kaynaklara gönderilmez.`
+      : "",
+    truncated ? " Metin çok uzun olduğu için sonu taranmadı; kalanını ayrıca yapıştırın." : "",
+  ].join("");
 }
 
 interface FileStatus {
@@ -113,13 +126,25 @@ export function BatchForm({
       return;
     }
     const existing = new Set(analyzeBatchLines(text).map((line) => line.value));
-    const added = extractIocs(content).filter((ioc) => !existing.has(ioc));
+    const found = extractFromText(content);
+    const added = found.iocs.filter((ioc) => !existing.has(ioc));
     if (added.length === 0) {
-      setFileStatus({ tone: "error", text: `${file.name}: yeni IOC bulunamadı.` });
+      setFileStatus({ tone: "error", text: `${file.name}: yeni IOC bulunamadı.${leftOut(found)}` });
       return;
     }
     setText((current) => [current.trim(), ...added].filter(Boolean).join("\n"));
-    setFileStatus({ tone: "ok", text: `${file.name}: ${added.length} IOC eklendi.` });
+    setFileStatus({ tone: "ok", text: `${file.name}: ${added.length} IOC eklendi.${leftOut(found)}` });
+  }
+
+  function extractText() {
+    const found = extractFromText(text);
+    // Nothing to replace the text with: keep it instead of emptying the box.
+    if (found.iocs.length === 0) {
+      setFileStatus({ tone: "error", text: `Metinde analiz edilecek IOC bulunamadı.${leftOut(found)}` });
+      return;
+    }
+    setText(found.iocs.join("\n"));
+    setFileStatus({ tone: "ok", text: `${found.iocs.length} IOC çıkarıldı.${leftOut(found)}` });
   }
 
   const overLimit = parsed.iocs.length > MAX_BATCH_SIZE;
@@ -138,7 +163,10 @@ export function BatchForm({
             id="batch-input"
             name="iocs"
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              setText(e.target.value);
+              setFileStatus(null); // it described the previous text
+            }}
             rows={10}
             spellCheck={false}
             placeholder={"8.8.8.8\nevil.example.com\nhttps://malicious.example/payload\n\n…ya da bir tehdit raporu yapıştırıp “Metinden IOC çıkar”a basın"}
@@ -176,7 +204,7 @@ export function BatchForm({
             <button
               type="button"
               disabled={!text.trim()}
-              onClick={() => setText(extractIocs(text).join("\n"))}
+              onClick={extractText}
               className={`${toolClass} border-indigo-400/45 bg-indigo-500/[0.14] text-indigo-100`}
             >
               Metinden IOC çıkar
@@ -381,7 +409,7 @@ function BatchPreview({ lines, count }: { lines: readonly BatchLine[]; count: nu
         </p>
       ) : (
         <ol className="mt-2.5 max-h-64 overflow-y-auto border-t border-surface-border/60">
-          {lines.map((line, i) => {
+          {lines.slice(0, MAX_PREVIEW_ROWS).map((line, i) => {
             const tag = lineTag(line);
             const number = line.duplicate ? "" : String(++n);
             return (
@@ -405,6 +433,11 @@ function BatchPreview({ lines, count }: { lines: readonly BatchLine[]; count: nu
           })}
         </ol>
       )}
+      {lines.length > MAX_PREVIEW_ROWS ? (
+        <p data-testid="batch-preview-more" className="mt-2 text-xs text-slate-400">
+          … ve {(lines.length - MAX_PREVIEW_ROWS).toLocaleString("tr-TR")} satır daha
+        </p>
+      ) : null}
       {unrecognised > 0 ? (
         <p data-testid="batch-unrecognised-hint" className="mt-2.5 rounded-lg border border-yellow-400/25 bg-yellow-400/[0.07] px-2.5 py-2 text-xs text-yellow-200">
           {unrecognised} satır tanınmadı; olduğu gibi gönderilirse sunucu reddedebilir. Metin

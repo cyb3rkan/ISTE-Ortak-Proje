@@ -84,3 +84,10 @@ export function formatDuration(
 
   return `${(ms / 1000).toFixed(2)} sn`;
 }
+
+/** Bekleme süresi: "42 saniye", "10 dakika", "3 saat" (yukarı yuvarlanır). */
+export function waitText(seconds: number): string {
+  if (seconds >= 2 * 3600) return `${Math.ceil(seconds / 3600)} saat`;
+  if (seconds >= 120) return `${Math.ceil(seconds / 60)} dakika`;
+  return `${Math.ceil(seconds)} saniye`;
+}

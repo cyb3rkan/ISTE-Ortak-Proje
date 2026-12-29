@@ -10,6 +10,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 import { AnalystReport } from "@/components/report/AnalystReport";
 import { EverydayReport } from "@/components/report/EverydayReport";
+import { triageNote } from "@/lib/socPivots";
 import type { EnrichmentDTO } from "@/types/api";
 
 const RICH: EnrichmentDTO = {
@@ -22,7 +23,7 @@ const RICH: EnrichmentDTO = {
   },
   providers: [
     { name: "VirusTotal", status: "success", response_time_ms: 612, data_summary: { malicious_count: 14, suspicious_count: 3, harmless_count: 52, undetected_count: 25, total_engines: 94, reputation: -38, asn: 60729, as_owner: "Stiftung Erneuerbare Freiheit", country: "DE", tags: ["tor"], last_analysis_date: 1794304800 } },
-    { name: "AbuseIPDB", status: "success", response_time_ms: 341, data_summary: { abuse_confidence_score: 100, total_reports: 2873, num_distinct_users: 412, country_code: "DE", usage_type: "Reserved", isp: "Stiftung Erneuerbare Freiheit", domain: "for-privacy.net", is_whitelisted: false, last_reported_at: "2026-11-10T12:51:03+00:00", categories: [14, 18, 22] } },
+    { name: "AbuseIPDB", status: "success", response_time_ms: 341, data_summary: { abuse_confidence_score: 100, total_reports: 2873, num_distinct_users: 412, country_code: "DE", usage_type: "Reserved", isp: "Stiftung Erneuerbare Freiheit", domain: "for-privacy.net", is_whitelisted: false, is_tor: true, last_reported_at: "2026-11-10T12:51:03+00:00", categories: [14, 18, 22] } },
     { name: "Shodan", status: "success", response_time_ms: 905, data_summary: { ports: [22, 9001], hostnames: ["tor-exit-47.for-privacy.net"], country_code: "DE", asn: "AS60729", vulns: ["CVE-2024-6387"], vulns_count: 1, last_update: "2026-11-08T03:12:44" } },
     { name: "AlienVault OTX", status: "success", response_time_ms: 488, data_summary: { pulse_count: 37, malware_families: ["Cobalt Strike"], industries: ["Finance"], tags: ["Tor"] } },
     { name: "GreyNoise", status: "success", response_time_ms: 233, data_summary: { classification: "malicious", noise: true, riot: false, name: "Tor exit node", tags: ["SSH Bruteforcer"], first_seen: "2025-03-02", last_seen: "2026-11-09" } },
@@ -75,6 +76,15 @@ describe("SOC report sections", () => {
     expect(a).toHaveTextContent("Tor çıkış düğümü");
     expect(a).toHaveTextContent("Internet scanner");
     expect(a).toHaveTextContent("req_7f3a9c21b8");
+  });
+
+  it("A: shows '—' for the first sighting when only scans and reports are dated", () => {
+    const undated = { ...RICH, providers: RICH.providers.filter((p) => p.name !== "GreyNoise") };
+    renderAnalyst(undated);
+    const first = screen.getByText("İlk görülme", { selector: "[data-testid=soc-summary] *" }).parentElement!;
+    expect(first).toHaveTextContent("İlk görülme—kaynak bildirmedi");
+    expect(triageNote(undated)).toContain("- İlk görülme: — · Son aktivite: ");
+    expect(triageNote(RICH)).toMatch(/- İlk görülme: \S.*\(GreyNoise\) · Son aktivite/);
   });
 
   it("B: one row per provider with its own verdict, latency and score points", () => {

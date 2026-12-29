@@ -6,8 +6,8 @@
  *    kullanır; değer yalnızca component state içinde tutulur ve hiçbir zaman loglanmaz.
  *  - Başarılı giriş sonrası access token, AuthProvider tarafından memory içinde tutulur;
  *    web storage içine hiçbir şey yazılmaz.
- *  - Hatalar genel şekilde gösterilir — backend zaten bilgi sızdırmayan
- *    "Geçersiz kullanıcı adı veya parola." mesajı döndürür.
+ *  - Hata metnini authApi seçer: yanlış parola ile olmayan hesap aynı metni
+ *    alır; sunucuya ulaşılamaması parola hatası gibi gösterilmez.
  *  - `username` alanı kullanıcı adı VEYA e-posta kabul eder
  *    (docs/tr/security/accounts-api-contract.md). Parola doğru ama e-posta
  *    doğrulanmamışsa backend `403 email-not-verified` döner; kullanıcı

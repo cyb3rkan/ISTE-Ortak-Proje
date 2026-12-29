@@ -1,7 +1,7 @@
 /**
  * What the UI shows as the verdict of a result. Every view (single, batch,
  * report, SOC, dashboard counts, exports) reads the level through here so a
- * hash VirusTotal has never seen is "Bilinmiyor", not a green LOW.
+ * hash or URL VirusTotal has never seen is "Bilinmiyor", not a green LOW.
  *
  * The backend decides; this only picks its answer: `risk.verdict` when
  * present, otherwise UNKNOWN for insufficient evidence (older results), else

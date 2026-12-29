@@ -151,14 +151,14 @@ describe("accountApi", () => {
     queue(problem("internal-error", 500, "Traceback secret path /srv/app"));
     const err = (await fetchRegistrationStatus().catch((e: unknown) => e)) as AccountApiError;
     expect(err.message).not.toContain("Traceback");
-    expect(err.message).toMatch(/Sunucu isteği işleyemedi/);
+    expect(err.message).toBe("Sunucuya şu an ulaşılamıyor, birazdan tekrar deneyin.");
   });
 
   it("ağ hatasını anlaşılır mesajla bildirir", async () => {
     queue(new TypeError("Failed to fetch"));
     const err = (await fetchRegistrationStatus().catch((e: unknown) => e)) as AccountApiError;
     expect(err.code).toBe("network");
-    expect(err.message).toMatch(/Sunucuya ulaşılamadı/);
+    expect(err.message).toBe("Sunucuya şu an ulaşılamıyor, birazdan tekrar deneyin.");
   });
 });
 

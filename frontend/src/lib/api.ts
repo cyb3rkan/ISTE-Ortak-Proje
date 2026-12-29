@@ -24,6 +24,7 @@
 
 import { getAccessToken, tryRefreshAccessToken } from "@/auth/tokenStore";
 import { apiUrl, config } from "./config";
+import { waitText } from "./format";
 
 import type {
   BatchEnrichRequest,
@@ -286,12 +287,6 @@ export function apiRequest<T>(
   opts: { method?: "GET" | "POST" | "DELETE"; body?: unknown; signal?: AbortSignal } = {},
 ): Promise<T> {
   return request<T>(path, opts);
-}
-
-function waitText(seconds: number): string {
-  if (seconds >= 2 * 3600) return `${Math.ceil(seconds / 3600)} saat`;
-  if (seconds >= 120) return `${Math.ceil(seconds / 60)} dakika`;
-  return `${seconds} saniye`;
 }
 
 /** 429: backend metni İngilizce olabilir; kullanıcıya Türkçe ve bekleme süreli mesaj. */

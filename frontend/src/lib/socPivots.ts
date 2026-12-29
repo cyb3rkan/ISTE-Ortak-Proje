@@ -182,9 +182,9 @@ export function triageNote(result: EnrichmentDTO): string {
   lines.push(
     `- ${coverage ? `Kapsam: ${coverage} · ` : ""}Kaynak mutabakatı: ${agreed.malicious}/${agreed.answered} kötü niyetli, ${agreed.suspicious} şüpheli`,
   );
-  const first = seen.first ? `İlk görülme: ${shortDate(seen.first.at)} (${plain(seen.first.source)})` : null;
+  const first = `İlk görülme: ${seen.first ? `${shortDate(seen.first.at)} (${plain(seen.first.source)})` : "—"}`;
   const last = seen.last ? `Son aktivite: ${shortDate(seen.last.at)} (${plain(seen.last.source)})` : null;
-  if (first || last) lines.push(`- ${[first, last].filter(Boolean).join(" · ")}`);
+  lines.push(`- ${[first, last].filter(Boolean).join(" · ")}`);
   const infra = ["asn", "org", "country"]
     .map((key) => facts.find((f) => f.key === key)?.values.map((v) => plain(v.value)).join(" / "))
     .filter(Boolean);

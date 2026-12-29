@@ -17,13 +17,12 @@ import { useCallback, useEffect, useState } from "react";
 import type { FormEvent } from "react";
 
 import type { MfaSetup, MfaStatus } from "@/auth/authTypes";
-import { activateMfa, disableMfa, getMfaStatus, setupMfa } from "@/auth/mfaApi";
+import { activateMfa, describeMfaError, disableMfa, getMfaStatus, setupMfa } from "@/auth/mfaApi";
 import { useAuth } from "@/auth/useAuth";
 import { Card } from "@/components/common/Card";
 import { CopyButton } from "@/components/common/CopyButton";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
-import { describeError } from "@/lib/api";
 
 const CODE_RE = /^[0-9]{6}$/;
 const INPUT =
@@ -62,7 +61,7 @@ function SetupFlow({ onDone }: { onDone: (codes: string[]) => void }) {
     try {
       setSetup(await setupMfa(password));
     } catch (err) {
-      setError(describeError(err));
+      setError(describeMfaError(err));
     } finally {
       setPassword("");
       setBusy(false);
@@ -80,7 +79,7 @@ function SetupFlow({ onDone }: { onDone: (codes: string[]) => void }) {
     try {
       onDone(await activateMfa(code));
     } catch (err) {
-      setError(describeError(err));
+      setError(describeMfaError(err));
       setCode("");
     } finally {
       setBusy(false);
@@ -196,7 +195,7 @@ function DisableForm({ onDone }: { onDone: () => void }) {
       await disableMfa(password, useRecovery ? { recovery_code: code } : { code });
       onDone();
     } catch (err) {
-      setError(describeError(err));
+      setError(describeMfaError(err));
     } finally {
       setPassword("");
       setCode("");
@@ -269,7 +268,7 @@ export function MfaSettingsPage() {
       const next = await getMfaStatus(signal);
       if (!signal?.aborted) setStatus(next);
     } catch (err) {
-      if (!signal?.aborted) setLoadError(describeError(err));
+      if (!signal?.aborted) setLoadError(describeMfaError(err));
     }
   }, []);
 

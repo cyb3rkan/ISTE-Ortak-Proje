@@ -14,6 +14,7 @@ import {
   infraFacts,
   mergedTags,
   openPorts,
+  sightings,
   sourceRows,
   threatContext,
   timelineEvents,
@@ -67,6 +68,12 @@ describe("sourceRows", () => {
     ]));
     expect(rows.map((r) => r.verdict)).toEqual(["suspicious", "clean", "failed", "no_data"]);
     expect(rows[2].indicator).toBeTruthy();
+  });
+
+  it("calls an indicator OTX has no pulse for unrecorded, not clean", () => {
+    const rows = sourceRows(dto([provider("AlienVault OTX", { pulse_count: 0 })]));
+    expect(rows[0]).toMatchObject({ verdict: "no_data", indicator: "0 pulse" });
+    expect(consensus(rows)).toMatchObject({ clean: 0, answered: 1 });
   });
 
   it("treats a whitelisted IP and a GreyNoise RIOT service as clean", () => {
@@ -200,5 +207,44 @@ describe("timezone-less timestamps elsewhere", () => {
     expect(log.entries[0].writtenAt).toBe(Date.parse("2026-11-10T14:02:11Z"));
     const bundle = JSON.stringify(toStixBundle([naive], new Date("2026-11-10T15:00:00Z")));
     expect(bundle).toContain("2026-11-10T14:02:11.000Z");
+  });
+});
+
+describe("sightings", () => {
+  it("does not take an analysis, scan or report date for a first sighting", () => {
+    const seen = sightings(dto([VT, ABUSE, SHODAN]));
+    expect(seen.first).toBeNull();
+    expect(seen.last?.source).toBe("AbuseIPDB");
+  });
+
+  it("uses the earliest first-seen date a source reports, even when a scan is older", () => {
+    const seen = sightings(dto([
+      provider("Shodan", { last_update: "2020-01-01" }),
+      provider("CrowdSec", { first_seen: "2025-06-01", last_seen: "2026-11-01" }),
+      provider("GreyNoise", { first_seen: "2025-03-02" }),
+    ]));
+    expect(seen.first).toMatchObject({ source: "GreyNoise", kind: "first" });
+    expect(sightings(dto([provider("CrowdSec", { last_seen: "2026-11-01" })])).first).toBeNull();
+  });
+});
+
+describe("Tor exit node badge", () => {
+  const TOR = "Tor çıkış düğümü";
+  const labels = (r: EnrichmentDTO) => contextBadges(r).map((b) => b.label);
+
+  it.each([
+    ["AbuseIPDB is_tor", provider("AbuseIPDB", { is_tor: true })],
+    ["CrowdSec proxy:tor", provider("CrowdSec", { classifications: [{ name: "proxy:tor", label: "Tor" }] })],
+    ["an older GreyNoise report", provider("GreyNoise", { tor: true })],
+  ])("is shown for an IP with %s", (_name, p) => {
+    expect(labels(dto([p]))).toContain(TOR);
+    expect(labels(dto([p], { ioc: "2001:db8::1", ioc_type: "ipv6" }))).toContain(TOR);
+    expect(labels(dto([p], { ioc: "evil.example.com", ioc_type: "domain" }))).not.toContain(TOR);
+  });
+
+  it("is not shown for a VirusTotal or OTX tag alone; the tag stays in the list", () => {
+    const tagged = dto([VT, OTX, provider("AbuseIPDB", { is_tor: false })]);
+    expect(labels(tagged)).not.toContain(TOR);
+    expect(mergedTags(tagged)[0]).toEqual({ tag: "tor", sources: ["VirusTotal", "AlienVault OTX"] });
   });
 });

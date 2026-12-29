@@ -127,12 +127,9 @@ describe("auth flow", () => {
     await userEvent.type(screen.getByTestId("login-password"), "wrong");
     await userEvent.click(screen.getByTestId("login-submit"));
 
-    // The backend's English detail is surfaced verbatim by LoginPage;
-    // the alert MUST appear and reference an "invalid" credential signal
-    // (English from the API, or Turkish if the API is localised later).
     await waitFor(() =>
       expect(screen.getByRole("alert")).toHaveTextContent(
-        /invalid username or password|geçersiz kullanıcı adı veya (parola|şifre)/i,
+        /^Kullanıcı adı veya parola hatalı\.$/,
       ),
     );
     expect(screen.queryByText("secret dashboard")).not.toBeInTheDocument();

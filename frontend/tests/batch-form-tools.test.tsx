@@ -128,3 +128,41 @@ describe("batch form file loading", () => {
     expect(await screen.findByTestId("batch-file-status")).toHaveTextContent("IOC bulunamadı");
   });
 });
+
+describe("batch form log extraction", () => {
+  const extract = () => userEvent.click(screen.getByRole("button", { name: "Metinden IOC çıkar" }));
+
+  it("says how many internal addresses were left out", async () => {
+    render(<BatchForm onSubmit={vi.fn()} submitting={false} />);
+    await paste("srcip=192.168.1.5 dstip=185.220.101.47 gw=10.0.0.1");
+    await extract();
+    expect(textarea()).toHaveValue("185.220.101.47");
+    const status = screen.getByTestId("batch-file-status");
+    expect(status).toHaveTextContent("1 IOC çıkarıldı");
+    expect(status).toHaveTextContent("2 iç ağ veya ayrılmış adres atlandı");
+  });
+
+  it("keeps the text when nothing can be added", async () => {
+    render(<BatchForm onSubmit={vi.fn()} submitting={false} />);
+    await paste("srcip=192.168.1.5");
+    await extract();
+    expect(textarea()).toHaveValue("srcip=192.168.1.5");
+    expect(screen.getByTestId("batch-file-status")).toHaveTextContent("IOC bulunamadı");
+    expect(screen.getByTestId("batch-file-status")).toHaveTextContent("1 iç ağ");
+  });
+
+  it("counts them for a loaded file too", async () => {
+    render(<BatchForm onSubmit={vi.fn()} submitting={false} />);
+    const file = new File(["src=10.0.0.1 dst=9.9.9.9:53"], "fw.txt", { type: "text/plain" });
+    fireEvent.drop(screen.getByTestId("batch-dropzone"), { dataTransfer: { files: [file] } });
+    await waitFor(() => expect(textarea()).toHaveValue("9.9.9.9"));
+    expect(screen.getByTestId("batch-file-status")).toHaveTextContent("1 iç ağ");
+  });
+
+  it("does not render a row for every line of a long paste", async () => {
+    render(<BatchForm onSubmit={vi.fn()} submitting={false} />);
+    fireEvent.change(textarea(), { target: { value: Array.from({ length: 5000 }, (_, i) => `satır ${i}`).join("\n") } });
+    expect(screen.getAllByTestId("batch-preview-row")).toHaveLength(200);
+    expect(screen.getByTestId("batch-preview-more")).toHaveTextContent("4.800 satır daha");
+  });
+});

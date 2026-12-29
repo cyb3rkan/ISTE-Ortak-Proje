@@ -18,6 +18,7 @@
  */
 
 import { apiUrl, config } from "@/lib/config";
+import { waitText } from "@/lib/format";
 import type {
   AcceptedResponse,
   EmailDelivery,
@@ -89,7 +90,18 @@ export function problemCode(type: unknown): string | null {
 
 const MAX_DETAIL_LENGTH = 300;
 
-function readRetryAfter(response: Response, body: Record<string, unknown> | null): number | null {
+/** 5xx, proxy hatası, zaman aşımı veya bağlantı hatası: kullanıcının bilgileriyle ilgisi yoktur. */
+export const SERVER_UNREACHABLE_MESSAGE = "Sunucuya şu an ulaşılamıyor, birazdan tekrar deneyin.";
+/** Hesap yok, parola yanlış, hesap kapalı: hepsi aynı metni alır (hesap varlığı sızmaz). */
+export const WRONG_CREDENTIALS_MESSAGE = "Kullanıcı adı veya parola hatalı.";
+
+export function rateLimitText(retryAfterSeconds: number | null): string {
+  return retryAfterSeconds
+    ? `Çok fazla deneme yapıldı. ${waitText(retryAfterSeconds)} sonra tekrar deneyin.`
+    : "Çok fazla deneme yapıldı. Lütfen biraz bekleyip tekrar deneyin.";
+}
+
+export function readRetryAfter(response: Response, body: Record<string, unknown> | null): number | null {
   const header = response.headers.get("retry-after");
   const fromHeader = header !== null ? Number.parseInt(header, 10) : Number.NaN;
   if (Number.isFinite(fromHeader) && fromHeader > 0) return fromHeader;
@@ -131,22 +143,19 @@ function messageFor(
     case "email-not-verified":
       return "E-posta adresiniz henüz doğrulanmadı. Giriş yapmadan önce e-postanızı doğrulayın.";
     case "authentication-required":
-      return "Geçersiz kullanıcı adı/e-posta veya parola.";
+      return WRONG_CREDENTIALS_MESSAGE;
     case "http-404":
       return "Bu hesap işlemi sunucuda şu anda etkin değil (kullanıcı girişi veya kayıt kapalı olabilir).";
     case "request-validation":
       return "Girilen bilgiler sunucu tarafından kabul edilmedi. Alanları kontrol edip tekrar deneyin.";
     case "rate-limit":
-      return retryAfterSeconds
-        ? `Çok fazla deneme yapıldı. ${retryAfterSeconds} saniye sonra tekrar deneyin.`
-        : "Çok fazla deneme yapıldı. Lütfen biraz bekleyip tekrar deneyin.";
+      return rateLimitText(retryAfterSeconds);
     case "authentication-unavailable":
-      return "Hesap hizmeti şu anda kullanılamıyor. Lütfen daha sonra tekrar deneyin.";
     case "network":
-      return "Sunucuya ulaşılamadı. Bağlantınızı ve backend'in çalıştığını kontrol edin.";
+      return SERVER_UNREACHABLE_MESSAGE;
     default:
       if (status >= 500) {
-        return "Sunucu isteği işleyemedi. Lütfen daha sonra tekrar deneyin.";
+        return SERVER_UNREACHABLE_MESSAGE;
       }
       return detail ?? `İstek ${status} durum kodu ile başarısız oldu.`;
   }

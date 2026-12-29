@@ -111,6 +111,8 @@ function EvidenceStatusBanner({ risk }: { risk: RiskDTO }) {
           ? `${responded} provider yanıt verdi ama karar için yeterli kanıt yok — yanıt vermedi: ${unavailable.join(", ")}`
           : `Hiçbir provider kullanılabilir sonuç döndürmedi — yanıt vermedi: ${unavailable.join(", ")}`) +
         (notFound > 0 ? `; ${notFound} provider kayıt bulamadı` : "");
+    } else if (notFound > 0 && (coverage?.responded ?? 0) > 0) {
+      detail = `${coverage?.responded} provider yanıt verdi ama karar için yeterli kanıt yok; ${notFound} provider kayıt bulamadı`;
     } else if (notFound > 0) {
       detail = `Sorgulanan ${notFound} provider bu IOC için kayıt bulamadı (kanıt yok)`;
     } else if ((coverage?.responded ?? 0) > 0) {

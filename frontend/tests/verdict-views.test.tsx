@@ -11,12 +11,14 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
+import { RiskGuideCard } from "@/components/analyze/RiskGuideCard";
 import { ResultWorkspace } from "@/components/result/ResultWorkspace";
 import { BatchResultsTable } from "@/components/batch/BatchResultsTable";
 import { BatchSummary } from "@/components/batch/BatchSummary";
 import { logAnalyses, readAnalysisLog } from "@/lib/analysisLog";
 import { batchToCsv } from "@/lib/batchExport";
 import { triageNote } from "@/lib/socPivots";
+import { toStixBundle } from "@/lib/stix";
 import type { EnrichmentDTO, RiskDTO } from "@/types/api";
 
 const TOR = (JSON.parse(readFileSync(resolve(process.cwd(), "e2e/fixtures/scoring-dtos.json"), "utf-8")) as Record<string, EnrichmentDTO>).tor;
@@ -37,6 +39,21 @@ const UNKNOWN_HASH = withRisk(
     applied_floors: [], score_adjustments: [],
   },
   { ioc: HASH, ioc_type: "sha256" },
+);
+const URL_IOC = "https://www.example.org/page";
+/** URL VirusTotal has no record of, as the backend sends it since 166b0a3 (no reasons, OTX answered). */
+const UNKNOWN_URL = withRisk(
+  {
+    ...UNKNOWN_HASH.risk, score: 0, reasons: [], detection_confidence: 0.05, evidence_strength: "none", unavailable_providers: null, active_data_points: null,
+    breakdown: { virustotal: 0, abuseipdb: 0, shodan: 0, otx: 0, crowdsec: 0, zerobounce: 0 },
+  },
+  {
+    ioc: URL_IOC, ioc_type: "url", mitre: [],
+    providers: [
+      { name: "VirusTotal", status: "not_found", data_summary: {}, error: "not found", response_time_ms: 1 },
+      { name: "AlienVault OTX", status: "success", data_summary: { pulse_count: 0 }, error: null, response_time_ms: 1 },
+    ],
+  },
 );
 /** VirusTotal malicious vs GreyNoise RIOT. */
 const RIOT = withRisk({
@@ -129,6 +146,55 @@ describe("unknown verdict", () => {
     const row = screen.getAllByRole("row").find((r) => r.textContent?.includes(HASH.slice(0, 12)))!;
     expect(row).toHaveTextContent("UNKNOWN");
     expect(row).not.toHaveTextContent(/\bLOW\b/);
+  });
+});
+
+describe("a URL without a VirusTotal record", () => {
+  it.each(["everyday", "analyst"] as const)("is unknown in the %s report and never called a hash", (audience) => {
+    const { container } = renderWorkspace(UNKNOWN_URL, audience);
+    expect(screen.getByTestId("verdict-hero")).toHaveTextContent("Bilinmiyor");
+    expect(container).not.toHaveTextContent(/\bhash\b/i);
+    expect(container).not.toHaveTextContent(/hiçbir (kaynak|provider)|Bilinen bir tehdit yok|● Düşük risk/i);
+  });
+
+  it("says that one source answered and one has no record", () => {
+    renderWorkspace(UNKNOWN_URL, "analyst");
+    expect(screen.getByTestId("evidence-status-banner")).toHaveTextContent(
+      "1 provider yanıt verdi ama karar için yeterli kanıt yok; 1 provider kayıt bulamadı",
+    );
+  });
+
+  it("is UNKNOWN in the batch table, summary, exports, log and triage note", () => {
+    render(
+      <MemoryRouter>
+        <BatchSummary summary={{ total: 1, succeeded: 1, failed: 0 }} results={[UNKNOWN_URL]} />
+        <BatchResultsTable results={[UNKNOWN_URL]} errors={[]} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("img", { name: "Risk dağılımı: Bilinmiyor 1" })).toBeInTheDocument();
+    const row = screen.getAllByRole("row").find((r) => r.textContent?.includes("example.org"))!;
+    expect(row).toHaveTextContent("UNKNOWN");
+    expect(row).toHaveTextContent("Yetersiz veri");
+    expect(row).not.toHaveTextContent(/\bLOW\b/);
+
+    expect(batchToCsv([UNKNOWN_URL], []).split(/\r?\n/)[1]).toContain(`${URL_IOC},url,UNKNOWN,0,0.05,insufficient_data`);
+    expect(JSON.stringify(toStixBundle([UNKNOWN_URL]))).toContain("risk-unknown");
+    logAnalyses("ayse", [UNKNOWN_URL]);
+    expect(readAnalysisLog("ayse").entries[0].level).toBe("UNKNOWN");
+    expect(triageNote(UNKNOWN_URL)).toContain("0/100 (UNKNOWN)");
+  });
+
+  it("shows OTX without pulses as 'Kayıt yok' in the SOC table and the triage note", () => {
+    renderWorkspace(UNKNOWN_URL, "analyst");
+    const otx = screen.getAllByTestId("source-row").find((r) => r.getAttribute("data-provider") === "AlienVault OTX")!;
+    expect(otx).toHaveTextContent("Kayıt yok");
+    expect(otx).not.toHaveTextContent("Temiz");
+    expect(triageNote(UNKNOWN_URL)).toContain("AlienVault OTX: Kayıt yok — 0 pulse");
+  });
+
+  it("is an example in the guide that explains 'Bilinmiyor'", () => {
+    render(<RiskGuideCard />);
+    expect(screen.getByText(/VirusTotal'da kaydı olmayan bir hash veya URL/)).toBeInTheDocument();
   });
 });
 

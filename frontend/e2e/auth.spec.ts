@@ -58,7 +58,7 @@ test.describe("authentication", () => {
     await page.getByRole("button", { name: /^Giriş Yap$/i }).click();
 
     await expect(page.getByRole("alert")).toContainText(
-      /Geçersiz kullanıcı adı veya şifre/i,
+      "Kullanıcı adı veya parola hatalı.",
     );
     await expect(page).toHaveURL(/\/login$/);
   });

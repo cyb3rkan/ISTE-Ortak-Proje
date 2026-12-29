@@ -454,7 +454,7 @@ def test_bootstrap_admin_login_unchanged(client_and_mailer):
     resp = client.post(f"{_PREFIX}/login", json={"username": _ADMIN_USER, "password": _ADMIN_PASS})
     assert resp.status_code == 200
     assert resp.json()["user"] == {
-        "username": _ADMIN_USER, "role": "admin",
+        "username": _ADMIN_USER, "role": "admin", "admin_level": "system",
     }
     token = resp.json()["access_token"]
     assert client.delete("/api/v1/cache?confirm=true", headers={"Authorization": f"Bearer {token}"}).status_code == 200

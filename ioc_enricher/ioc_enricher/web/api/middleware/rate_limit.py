@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import re
 import threading
 import time
 from collections import defaultdict
@@ -288,6 +289,11 @@ def build_rate_limiter(redis_url: Optional[str]):
         return InMemoryRateLimiter()
 
 
+_ADMIN_ACCOUNT_ACTION_RE = re.compile(
+    r"/admin/users/[^/]+/(?:sessions/revoke|password-reset|mfa/reset)/?"
+)
+
+
 def _classify(path: str, method: str, api_prefix: str) -> Optional[str]:
     """Map a (method, path) to a configured route key, or None if exempt."""
     prefix = api_prefix.rstrip("/")
@@ -305,6 +311,11 @@ def _classify(path: str, method: str, api_prefix: str) -> Optional[str]:
         return "enrich_batch"
     if rest in {"/cache", "/cache/"} and method_u == "DELETE":
         return "clear_cache"
+    # Administrator actions that send mail, end sessions or read much data.
+    if method_u == "POST" and _ADMIN_ACCOUNT_ACTION_RE.fullmatch(rest):
+        return "admin_action"
+    if method_u == "GET" and rest.rstrip("/") == "/admin/audit/export":
+        return "admin_export"
     if rest in {"/auth/login", "/auth/login/"} and method_u == "POST":
         return "auth_login"
     if rest in {"/auth/refresh", "/auth/refresh/"} and method_u == "POST":

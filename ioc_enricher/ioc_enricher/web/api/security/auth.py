@@ -130,6 +130,43 @@ class AdminProtectedError(AuthForbiddenError):
     err_type = "admin-protected"
 
 
+class SystemAdminRequiredError(AuthForbiddenError):
+    """The operation is reserved for the bootstrap ("system") administrator."""
+
+    err_type = "system-admin-required"
+
+
+class PasswordResetNotAllowedError(AuthError):
+    """No reset mail for an inactive account or an unverified address."""
+
+    status_code = 409
+    title = "Çakışma"
+    err_type = "password-reset-not-allowed"
+
+
+class RegistrationClosedError(AuthForbiddenError):
+    """An administrator has closed public registration."""
+
+    title = "Kayıt kapalı"
+    err_type = "registration-closed"
+
+
+class RegistrationLockedError(AuthError):
+    """The server configuration keeps registration closed."""
+
+    status_code = 409
+    title = "Çakışma"
+    err_type = "registration-locked"
+
+
+class EmailNotConfiguredError(AuthError):
+    """The operation is an e-mail and delivery is not configured."""
+
+    status_code = 503
+    title = "Service unavailable"
+    err_type = "email-not-configured"
+
+
 class StoredAccountRequiredError(AuthForbiddenError):
     """The feature belongs to registered accounts (not the env bootstrap admin)."""
 

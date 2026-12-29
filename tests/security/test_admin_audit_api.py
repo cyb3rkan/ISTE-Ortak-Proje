@@ -228,18 +228,21 @@ def test_admin_cannot_delete_own_account(env):
     client, app = env
     boss = _register(client, app, "boss", role="admin")
     resp = client.delete(f"{_USERS}/{boss}", headers=_bearer(client, "boss", _PASSWORD))
-    assert resp.status_code == 403 and _err(resp) == "self-action-forbidden"
+    assert resp.status_code == 403 and _err(resp) == "system-admin-required"
+    assert app.state.account_store.get_by_id(boss) is not None
 
 
-def test_only_the_bootstrap_admin_deletes_admins(env):
+def test_only_the_bootstrap_admin_deletes_accounts(env):
     client, app = env
     _register(client, app, "boss", role="admin")
     other = _register(client, app, "other", role="admin")
     member = _register(client, app, "member")
     boss = _bearer(client, "boss", _PASSWORD)
-    resp = client.delete(f"{_USERS}/{other}", headers=boss)
-    assert resp.status_code == 403 and _err(resp) == "admin-protected"
-    assert client.delete(f"{_USERS}/{member}", headers=boss).status_code == 200
+    for target in (other, member):
+        resp = client.delete(f"{_USERS}/{target}", headers=boss)
+        assert resp.status_code == 403 and _err(resp) == "system-admin-required"
+        assert app.state.account_store.get_by_id(target) is not None
+    assert client.delete(f"{_USERS}/{member}", headers=_root(client)).status_code == 200
     assert client.delete(f"{_USERS}/{other}", headers=_root(client)).status_code == 200
 
 

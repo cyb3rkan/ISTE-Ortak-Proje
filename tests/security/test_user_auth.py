@@ -187,7 +187,9 @@ class TestLogin:
         assert body["token_type"] == "bearer"
         assert body["access_token"]
         assert body["expires_in"] == 15 * 60
-        assert body["user"] == {"username": _ADMIN_USER, "role": "admin"}
+        assert body["user"] == {
+            "username": _ADMIN_USER, "role": "admin", "admin_level": "system",
+        }
         # Refresh + CSRF cookies are set.
         cookies = r.headers.get_list("set-cookie")
         joined = " ".join(cookies)
@@ -218,7 +220,9 @@ class TestMe:
             "/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}
         )
         assert r.status_code == 200
-        assert r.json() == {"username": _ADMIN_USER, "role": "admin"}
+        assert r.json() == {
+            "username": _ADMIN_USER, "role": "admin", "admin_level": "system",
+        }
 
     def test_me_without_token_401(self, admin_hash: str) -> None:
         client, _ = _build(admin_hash=admin_hash)

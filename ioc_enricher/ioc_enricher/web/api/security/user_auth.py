@@ -41,6 +41,7 @@ from .auth import (
     AuthUnavailableError,
     MfaRequiredError,
     Principal,
+    SystemAdminRequiredError,
     anonymous,
 )
 from .jwt_tokens import (
@@ -605,6 +606,36 @@ def require_admin_user(
     return user
 
 
+ADMIN_LEVEL_SYSTEM = "system"
+ADMIN_LEVEL_MANAGER = "manager"
+
+
+def is_system_admin(settings: WebSettings, user: AuthenticatedUser) -> bool:
+    """The env bootstrap admin. It lives in the environment, never in the
+    database (its name is reserved there): no account id and no e-mail."""
+    return (
+        user.role == ROLE_ADMIN
+        and bool(settings.bootstrap_admin_username)
+        and user.username == settings.bootstrap_admin_username
+        and user.account_id is None
+        and user.email is None
+    )
+
+
+def admin_level(settings: WebSettings, user: AuthenticatedUser) -> Optional[str]:
+    """"system" (bootstrap) or "manager" (stored admin); None for others."""
+    if user.role != ROLE_ADMIN:
+        return None
+    return ADMIN_LEVEL_SYSTEM if is_system_admin(settings, user) else ADMIN_LEVEL_MANAGER
+
+
+def require_system_admin(settings: WebSettings, user: AuthenticatedUser) -> None:
+    if not is_system_admin(settings, user):
+        raise SystemAdminRequiredError(
+            "Bu işlem yalnızca başlangıç (sistem) yöneticisine açıktır."
+        )
+
+
 def require_admin_mfa(settings: WebSettings, user: AuthenticatedUser) -> None:
     """
     With ``require_admin_mfa`` an admin route needs an account with a second
@@ -683,8 +714,8 @@ def require_admin_api_key_or_admin_user(
     """
     Dependency for admin routes (``DELETE /cache``).
 
-    Accepts a valid *admin* API key OR a valid user token carrying the admin
-    role. Fails closed when no auth mode is enabled — the development bypass
+    Accepts a valid *admin* API key OR a valid user token of the bootstrap
+    ("system") admin; stored admins ("manager") get a 403. Fails closed when no auth mode is enabled — the development bypass
     included — or admin auth is enabled but unconfigured.
     """
     api_key_active = settings.auth_enabled
@@ -700,7 +731,10 @@ def require_admin_api_key_or_admin_user(
         if user is not None:
             if user.role == ROLE_ADMIN:
                 require_admin_mfa(settings, user)
-                return Principal(auth_type="user", scope=ROLE_ADMIN)
+                require_system_admin(settings, user)
+                return Principal(
+                    auth_type="user", scope=ROLE_ADMIN, subject=user_subject(user)
+                )
             _log_invalid(request, scope="admin")
             raise AuthForbiddenError("Administrator privileges are required.")
 

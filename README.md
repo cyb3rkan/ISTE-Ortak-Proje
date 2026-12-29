@@ -105,7 +105,7 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
 | POST   | `/enrich/batch`                | Up to 50 IOCs; partial failures supported.   |
 | GET    | `/providers`                   | Provider status without API keys.            |
 | GET    | `/cache`                       | Cache stats (counts only, no IOC values).    |
-| DELETE | `/cache?confirm=true`          | Clear cache. Admin-only (admin key or role). |
+| DELETE | `/cache?confirm=true`          | Clear cache. Admin API key, or the System Administrator (env bootstrap admin) when signed in; other admin accounts get 403. |
 | GET    | `/reports/{report_id}`         | UUID-keyed report retrieval.                 |
 | POST/GET | `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me` | Browser user auth — see "Browser user authentication (JWT)". |
 

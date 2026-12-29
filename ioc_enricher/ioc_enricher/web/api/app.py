@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
@@ -35,7 +36,9 @@ from .middleware import (
 from .routers import (
     accounts,
     admin_audit,
+    admin_system,
     admin_users,
+    announcement,
     auth,
     cache,
     enrich,
@@ -196,6 +199,10 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 settings.ioc_rate_limit_per_minute, _MAX_BATCH_SIZE,
             )
         limiter.configure("clear_cache", settings.clear_cache_per_minute)
+        # Administrator actions on an account (mail, sessions) and the audit
+        # export: rare by nature, so the account-flow limit fits.
+        limiter.configure("admin_action", settings.account_rate_limit_per_minute)
+        limiter.configure("admin_export", settings.account_rate_limit_per_minute)
         # Auth endpoints: throttle password guessing (and the Argon2 CPU it
         # costs) and refresh-token hammering, per client identity.
         limiter.configure("auth_login", settings.login_rate_limit_per_minute)
@@ -256,14 +263,18 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=list(settings.cors_allowed_origins),
         allow_credentials=cors_allow_credentials,
-        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=[
             "Content-Type",
             "X-Request-ID",
             "Authorization",
             "X-CSRF-Token",
         ],
-        expose_headers=["X-Request-ID"],
+        expose_headers=[
+            "X-Request-ID",
+            admin_audit.EXPORT_TRUNCATED_HEADER,
+            admin_audit.EXPORT_TOTAL_HEADER,
+        ],
         max_age=600,
     )
 
@@ -275,6 +286,8 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     app.include_router(accounts.router, prefix=settings.api_prefix)
     app.include_router(admin_users.router, prefix=settings.api_prefix)
     app.include_router(admin_audit.router, prefix=settings.api_prefix)
+    app.include_router(admin_system.router, prefix=settings.api_prefix)
+    app.include_router(announcement.router, prefix=settings.api_prefix)
     app.include_router(provider_keys.router, prefix=settings.api_prefix)
     app.include_router(me.router, prefix=settings.api_prefix)
     app.include_router(mfa.router, prefix=settings.api_prefix)
@@ -291,6 +304,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
 
     # Stash settings so test code can introspect.
     app.state.settings = settings
+    app.state.started_at = time.monotonic()  # GET /admin/system: uptime
 
     # Token revocation store. Redis-backed when IOC_WEB_REDIS_URL is set and
     # the redis package is importable; otherwise a SQLite file next to the

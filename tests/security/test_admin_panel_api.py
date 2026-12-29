@@ -269,7 +269,7 @@ def test_every_recorded_action_can_be_filtered():
     written = set()
     for path in Path(web_api.__file__).parent.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
-        if "AuditEntry" in source:
+        if "AuditEntry" in source or "_entry(" in source:
             written |= set(re.findall(r'\baction="([a-z-]+)"', source))
             written |= set(re.findall(r'_entry\(\s*actor, "([a-z-]+)"', source))
             written |= set(re.findall(r'_audit\(user, "([a-z-]+)"', source))

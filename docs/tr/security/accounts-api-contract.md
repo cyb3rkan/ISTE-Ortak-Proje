@@ -24,16 +24,22 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 | 400  | `invalid-code`                | Kod yanlış, süresi dolmuş, kullanılmış, deneme hakkı bitmiş **veya** e-posta bilinmiyor (hepsi aynı yanıt). |
 | 401  | `authentication-required`     | Geçersiz kullanıcı adı/e-posta veya parola (genel mesaj). |
 | 403  | `email-not-verified`          | Parola doğru ama e-posta doğrulanmamış. Giriş yapılamaz. |
-| 404  | `http-404`                    | Kullanıcı auth'u kapalı; `POST /register` için ayrıca kayıt kapalı. Doğrulama/sıfırlama uçları kayıt kapalıyken de mevcut hesaplar için çalışır. |
+| 403  | `system-admin-required`       | İşlem yalnızca `system` seviyesindeki yöneticiye açık. |
+| 403  | `registration-closed`         | Yeni kayıtlar yönetici panelinden kapatılmış. |
+| 404  | `http-404`                    | Kullanıcı auth'u kapalı; `POST /register` için ayrıca kayıt sunucu yapılandırmasında (env) kapalı. Doğrulama/sıfırlama uçları kayıt kapalıyken de mevcut hesaplar için çalışır. |
 | 403  | `stored-account-required`     | İşlem kayıtlı (veritabanındaki) bir hesap ister; env başlangıç yöneticisi alır. |
 | 403  | `provider-key-required`       | Analiz (`/enrich`, `/enrich/batch`) için kullanıcının doğrulanmış provider key'i yok. |
 | 409  | `username-taken`              | Kullanıcı adı kullanımda veya ayrılmış. |
 | 409  | `provider-key-in-use`         | Bu provider key'i başka bir hesapta kayıtlı (bir key yalnızca tek hesapta). |
 | 409  | `provider-key-not-configured` | Kayıtlı key yokken doğrulama istendi. |
+| 409  | `password-reset-not-allowed`  | Yönetici, pasif veya e-postası doğrulanmamış hesaba parola sıfırlama e-postası gönderemez. |
+| 409  | `registration-locked`         | Kayıt env'de kapalı; panelden açılamaz. |
+| 409  | `mfa-state`                   | Hesabın iki aşamalı doğrulama durumu işleme uygun değil (örn. sıfırlanacak MFA yok). |
 | 409  | `role-request-not-allowed`    | Rol talebi yalnızca `user` rolündeki hesaplar için; ya da hesap bu sırada değişti. |
 | 422  | `request-validation`          | Alan doğrulaması (biçim, parola politikası, bilinmeyen alan). `errors[]` listesi döner. |
 | 422  | `validation`                  | Analizde IOC reddedildi; bu IOC türünü destekleyen kullanılabilir bir key'in yoksa da bu yanıt döner (bkz. "Analizde kullanım"). |
 | 429  | `rate-limit`                  | Hız sınırı; `Retry-After` başlığı vardır. |
+| 503  | `email-not-configured`        | İşlem e-posta gerektiriyor ama gönderim yapılandırılmamış. |
 | 503  | `authentication-unavailable`  | JWT yapılandırması veya hesap veritabanı kullanılamıyor. |
 
 ## Roller
@@ -42,7 +48,7 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 |-----------|--------------------|-------|
 | `user`    | Normal Kullanıcı   | Korumalı rotalar (enrich, toplu analiz, raporlar, sağlayıcılar); sade rapor görünümü. |
 | `analyst` | SOC Ekip Üyesi     | `user` ile aynı API yetkileri; teknik rapor görünümü. |
-| `admin`   | Yönetici           | Yukarıdakiler + önbellek temizleme + `/admin/users` kullanıcı yönetimi. |
+| `admin`   | Yönetici           | Yukarıdakiler + yönetim uçları; kapsamı `admin_level` belirler (bkz. [Yönetici seviyeleri](#yönetici-seviyeleri)). |
 
 Public kayıt **her zaman** `user` rolü verir. Kayıtta SOC (`analyst`)
 seçilirse bu yalnızca **talep** olarak kaydedilir; yönetici onaylayana kadar
@@ -58,9 +64,12 @@ hesap `user` kalır. `admin` hiçbir zaman talep edilemez.
 `role_request` yalnızca bekleyen bir SOC talebi varsa yer alır (`"analyst"`);
 yoksa alan yanıtta bulunmaz.
 
+`admin_level` yalnızca `role: "admin"` olduğunda yer alır: `"system"` veya
+`"manager"`. Admin olmayanlarda alan yanıtta hiç bulunmaz.
+
 `email` ve `email_verified` env tabanlı başlangıç (bootstrap) admin için
-**yanıtta hiç yer almaz** (bootstrap yanıtı eskisiyle birebir aynı:
-`{ "username", "role" }`). Frontend bu alanları opsiyonel kabul etmelidir.
+**yanıtta hiç yer almaz** (bootstrap yanıtı:
+`{ "username", "role", "admin_level": "system" }`). Frontend bu alanları opsiyonel kabul etmelidir.
 `/auth/login`, `/auth/refresh` (`user` alanı) ve `/auth/me` aynı modeli
 kullanır.
 
@@ -70,7 +79,8 @@ kullanır.
 Kimlik doğrulama gerektirmez. Kayıt ekranını göstermek için.
 - **200** `{ "registration_enabled": bool, "email_delivery": "configured" | "not_configured" }`
 - **404** kullanıcı auth'u kapalı.
-- `registration_enabled` yalnızca kayıt açık **ve** hesap veritabanı yapılandırılmışsa `true`.
+- `registration_enabled` yalnızca kayıt env'de **ve** yönetici panelinde açık, hesap veritabanı da kullanılabilirse `true`.
+- Kayıt formu bu alana göre gösterilmelidir: panelden kapatma burada hemen görünür. Form açıkken kapatılırsa `POST /auth/register` 403 `registration-closed` döner.
 
 ### `POST /auth/register`
 İstek: `{ "username": str, "email": str, "password": str, "requested_role"?: "user" | "analyst" }`
@@ -93,7 +103,7 @@ Yanıt — **202**:
 - `email_delivery: "not_configured"` ise hesap oluşturulur ama **kod
   gönderilmemiştir**; UI "gönderildi" dememeli. Giriş, doğrulama yapılana kadar
   `403 email-not-verified` döner.
-- Hatalar: 404, 409 `username-taken`, 422, 429, 503.
+- Hatalar: 403 `registration-closed`, 404, 409 `username-taken`, 422, 429, 503.
 
 ### `POST /auth/verify-email`
 İstek: `{ "email": str, "code": "8 haneli rakam" }`
@@ -235,6 +245,7 @@ iptal edilir.
 - `register`, `resend-verification`, `forgot-password`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 - `verify-email`, `reset-password`: 10 (`IOC_WEB_CODE_RATE_LIMIT_PER_MIN`)
 - `login`: mevcut 10.
+- `/admin/users/{id}/sessions/revoke`, `/password-reset` ve `/mfa/reset` (toplam): 5; `/admin/audit/export`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 
 ## Yapılandırma (backend)
 
@@ -253,6 +264,39 @@ iptal edilir.
   geçersizse (128 bitten kısa) bootstrap admin MFA'sız sayılır; zorunluluk
   açıkken yönetim rotalarına giremez. Bootstrap admin için kurtarma kodu yoktur:
   kayıp cihazda secret env'de değiştirilir.
+
+## Yönetici seviyeleri
+
+`users.role` değerleri değişmedi; `admin` rolü iki seviyeye ayrılır:
+
+- `system` — env tabanlı başlangıç (bootstrap) yöneticisi.
+- `manager` — veritabanındaki `admin` rolündeki hesaplar.
+
+| İşlem | Uç nokta | `manager` | `system` |
+|-------|----------|:---------:|:--------:|
+| Hesapları listeleme | `GET /admin/users` | ✓ | ✓ |
+| `user` / `analyst` rolü verme, SOC talebi kararı | `POST /admin/users/{id}/role`, `/role-request` | ✓ (admin hesabı hariç) | ✓ |
+| `admin` rolü verme, admin hesaplarını değiştirme | aynı uçlar | 403 `admin-protected` | ✓ |
+| Durum değiştirme (isteğe bağlı neden) | `POST /admin/users/{id}/status` | ✓ (admin hesabı hariç) | ✓ |
+| Oturumları kapatma | `POST /admin/users/{id}/sessions/revoke` | ✓ (admin hesabı hariç) | ✓ |
+| Parola sıfırlama e-postası | `POST /admin/users/{id}/password-reset` | ✓ (admin hesabı hariç) | ✓ |
+| MFA sıfırlama | `POST /admin/users/{id}/mfa/reset` | ✓ (admin hesabı hariç) | ✓ |
+| Duyuru yazma / kaldırma | `PUT`, `DELETE /admin/announcement` | ✓ | ✓ |
+| Denetim kaydını okuma | `GET /admin/audit` | ✓ | ✓ |
+| Denetim kaydını CSV indirme | `GET /admin/audit/export` | 403 `system-admin-required` | ✓ |
+| Hesap silme | `DELETE /admin/users/{id}` | 403 `system-admin-required` | ✓ |
+| Önbelleği temizleme | `DELETE /cache?confirm=true` | 403 `system-admin-required` | ✓ |
+| Sistem özeti | `GET /admin/system` | 403 `system-admin-required` | ✓ |
+| Kayıtları aç / kapat | `PUT /admin/settings/registration` | 403 `system-admin-required` | ✓ |
+| Duyuruyu okuma | `GET /announcement` | ✓ | ✓ (oturum açmış herkes) |
+
+`DELETE /cache` için admin API key (`X-Admin-API-Key`) yolu değişmedi.
+Kimse kendi hesabına işlem yapamaz (403 `self-action-forbidden`). Seviye
+arayüzde yalnızca neyin gösterileceğini belirler; yetkiyi sunucu denetler.
+
+**CSRF.** Yönetim uçları yalnızca `Authorization: Bearer` başlığını kabul eder,
+`X-CSRF-Token` istemez: tarayıcı bu başlığı siteler arası isteğe kendiliğinden
+eklemez, yalnızca cookie taşıyan istek 401 alır.
 
 ## Yönetici kullanıcı yönetimi — `/admin/users`
 
@@ -278,9 +322,34 @@ Env tabanlı başlangıç (bootstrap) admin listede yer almaz.
 | `GET /admin/users` | — | **200** `{ "users": AdminUser[] }` |
 | `POST /admin/users/{id}/role` | `{ "role": "user" \| "analyst" \| "admin" }` | **200** `AdminUser` (bekleyen talep kapanır) |
 | `POST /admin/users/{id}/role-request` | `{ "decision": "approve" \| "reject" }` | **200** `AdminUser` |
-| `POST /admin/users/{id}/status` | `{ "is_active": bool }` | **200** `AdminUser` |
-| `DELETE /admin/users/{id}` | — | **200** `{ "deleted": true, "id": 7 }` |
+| `POST /admin/users/{id}/status` | `{ "is_active": bool, "reason"?: str }` | **200** `AdminUser` |
+| `POST /admin/users/{id}/sessions/revoke` | — | **200** `{ "revoked": true, "id": 7 }` |
+| `POST /admin/users/{id}/password-reset` | — | **202** `{ "status": "accepted", "id": 7 }` |
+| `POST /admin/users/{id}/mfa/reset` | — | **200** `{ "mfa_reset": true, "id": 7, "email_delivery": "configured" \| "not_configured" }` |
+| `DELETE /admin/users/{id}` (yalnızca `system`) | — | **200** `{ "deleted": true, "id": 7 }` |
 | `GET /admin/audit?limit=50&offset=0` | — | **200** `{ "entries": [...], "total", "limit", "offset" }` (en yeni önce; `limit` 1–200) |
+
+**Durum nedeni (`reason`).** İsteğe bağlı, en fazla 120 karakter, tek satır
+(aksi 422); boş metin yok sayılır. Denetim kaydının `detail` alanına
+`active->inactive; reason=…` biçiminde yazılır. Serbest metindir: arayüz,
+kişisel veri yazılmaması için uyarmalıdır.
+
+**Oturumları kapatma.** Hesabın bütün access ve refresh token'ları hemen
+geçersiz olur; hesap yeniden giriş yapabilir.
+
+**Parola sıfırlama.** "Parolamı unuttum" ile aynı e-postayı hesabın kayıtlı
+adresine gönderir. Kod yanıtta, logda ve denetim kaydında yer almaz. Mevcut
+parola ve oturumlar, kullanıcı kodu kullanana kadar geçerli kalır.
+- 409 `password-reset-not-allowed` — hesap pasif veya e-postası doğrulanmamış
+  (`detail` hangisi olduğunu söyler); e-posta gönderilmez.
+- 429 + `Retry-After` — bu hesaba son 60 sn içinde kod gönderildi veya günlük
+  10 kod hakkı doldu ("Parolamı unuttum" ile ortak).
+- 503 `email-not-configured` — e-posta gönderimi yapılandırılmamış.
+
+**MFA sıfırlama.** Secret ve kurtarma kodları silinir, tüm oturumlar kapanır.
+Hesap sahibine kod içermeyen bir bilgilendirme e-postası gider; `email_delivery`
+`"not_configured"` ise gitmemiştir ve arayüz bunu söylemelidir. Etkin MFA yoksa
+409 `mfa-state`.
 
 `GET /admin/audit` filtreleri (isteğe bağlı, birlikte uygulanır; `total`
 süzülmüş toplamdır):
@@ -292,19 +361,23 @@ süzülmüş toplamdır):
   dilimdeki tarih ve `since >= until` 422 döner. Yerel gün sınırlarını istemci
   UTC'ye çevirir.
 
-Silme: aynı kurallar (kendi hesabı yok, admin hesaplarını yalnızca bootstrap
-admin siler; kontrol `DELETE` ifadesinin içinde). Kodlar, provider key'leri ve
+Silme: yalnızca `system` (manager 403 `system-admin-required`; kontrol
+`DELETE` ifadesinin içinde). Kodlar, provider key'leri ve
 MFA kayıtları da silinir; oturumlar sona erer; kullanıcı adı 24 saat ayrılır
 (başkası hemen aynı adla kayıt olup hesabı taklit edemez).
 
 Denetim kaydı satırı: `{ "id", "at", "actor", "actor_account_id" (bootstrap için
 null), "target_id", "target_username", "target_exists", "action", "detail" }`.
 `target_username` olay anındaki addır; adı saklanmamış eski kayıtlarda mevcut
-hesabın adı, hesap da yoksa null. `target_exists` hesabın hâlâ var olduğunu söyler. `action`: `role` (`user->analyst`),
+hesabın adı, hesap da yoksa null (hesabı hedeflemeyen kayıtlarda da null). `target_exists` hesabın hâlâ var olduğunu söyler. `action`: `role` (`user->analyst`),
 `role-request` (`approve: user->analyst` | `reject`), `status`
-(`active->inactive`), `delete` (`username=… role=…`), `mfa-enable`,
-`mfa-disable`. Değişiklikle aynı transaction'da yazılır; reddedilen değişiklik
-yazılmaz. Ayrıca kullanıcının kendi eylemleri: `role-request-submitted`
+(`active->inactive`, varsa `; reason=…`), `delete` (`username=… role=…`), `mfa-enable`,
+`mfa-disable`, `sessions-revoke`, `password-reset-email`, `mfa-reset`,
+`registration` (`open->closed`), `announcement-set` (`level=… until=…`, metin
+yazılmaz), `announcement-clear`, `cache-clear` ve `audit-export`
+(`rows=… total=…`). Değişiklikle aynı transaction'da yazılır; reddedilen değişiklik
+yazılmaz. Tek istisna `cache-clear`: önbellek veritabanında olmadığı için kayıt
+temizlemeden hemen önce yazılır, yazılamazsa önbellek temizlenmez (503). Ayrıca kullanıcının kendi eylemleri: `role-request-submitted`
 (`user->analyst`) ve `provider-key-duplicate` (detay yalnızca provider id'si;
 başka hesaba kayıtlı bir key kaydedilmek istendi, reddedildi),
 `account-self-delete` (`role=…`; silmeyle aynı transaction'da) ve
@@ -315,10 +388,69 @@ Hatalar:
 - 403 `mfa-required` — yönetici MFA zorunlu ve oturum MFA'dan geçmedi.
 - 403 `self-action-forbidden` — yönetici kendi hesabını değiştiremez.
 - 403 `admin-protected` — admin hesaplarını değiştirmek ve `admin` rolünü vermek yalnızca bootstrap admin'e açık.
+- 403 `system-admin-required` — işlem yalnızca `system` yöneticiye açık.
+- 403 `authentication-forbidden` — işlemi yapan yönetici, istek sürerken rolünü kaybetti veya pasifleştirildi.
 - 404 `http-404` — kullanıcı bulunamadı. 409 `no-pending-request` — bekleyen talep yok. 422 — geçersiz gövde veya `id`.
 
 Rol ve durum değişiklikleri mevcut oturumlara **hemen** yansır (her istek
 hesabın güncel rolünü okur); pasifleştirilen hesabın oturumları ve girişi 401 alır.
+
+## Sistem yönetimi (yalnızca `system`)
+
+### `GET /admin/system`
+Salt okunur; dış servise istek atmaz. Anahtar, dosya yolu, IOC, e-posta veya
+env değeri dönmez.
+```json
+{ "version": "2.0.0", "uptime_seconds": 5400, "schema_version": 11,
+  "database_size_bytes": 110592,
+  "providers": [ { "name": "VirusTotal", "configured": true } ],
+  "ai_enabled": true, "email_delivery": "configured" | "not_configured",
+  "admin_mfa_required": true,
+  "registration": { "enabled": true, "locked_by_server": false },
+  "cache": { "entries": 12, "hits": null, "misses": null, "size_bytes": 34816, "ttl_hours": 24.0 },
+  "accounts_by_role": { "user": 5, "analyst": 2, "admin": 1 } }
+```
+`accounts_by_role` veritabanındaki hesapları sayar (bootstrap admin hariç).
+
+### `PUT /admin/settings/registration`
+İstek: `{ "enabled": bool }` → **200** `{ "enabled": bool, "locked_by_server": bool }`
+- `enabled` ziyaretçinin gördüğü sonuçtur (env **ve** panel ayarı).
+- `locked_by_server: true` ise kayıt env'de kapalıdır; açma denemesi **409**
+  `registration-locked` döner. Arayüz düğmeyi devre dışı bırakmalıdır.
+- Kapatmak yalnızca yeni kayıtları durdurur; bekleyen e-posta doğrulamaları ve
+  yeni doğrulama kodu isteme çalışmaya devam eder.
+
+### `GET /admin/audit/export`
+`GET /admin/audit` ile aynı filtreler (`action`, `account_id`, `since`,
+`until`; `limit` / `offset` yok). Yanıt `text/csv; charset=utf-8` (BOM'lu).
+Sütunlar: `id, at, actor, actor_account_id, target_id, target_username,
+target_exists, action, detail`.
+- En fazla **10.000** satır; daha fazlası eşleşirse **en yeni** 10.000 kayıt gelir.
+- `X-Audit-Export-Truncated`: `"true"` | `"false"` — liste kesildi mi.
+- `X-Audit-Export-Total`: filtreyle eşleşen toplam kayıt sayısı.
+- İki başlık da CORS'ta açıktır (`Access-Control-Expose-Headers`).
+- İstek `Authorization` başlığı gerektirir; düz bağlantı çalışmaz, `fetch` + Blob kullanılmalıdır.
+- Formül başlatabilecek hücrelerin (`=`, `+`, `-`, `@`, sekme, satır sonu) başına `'` eklenir.
+- İndirme `audit-export` olarak kaydedilir; bu kayıt aynı dosyada yer almaz.
+
+## Duyuru
+
+En fazla bir duyuru vardır; yenisi eskisinin yerine geçer.
+
+| Uç nokta | Yetki | İstek | Yanıt |
+|----------|-------|-------|-------|
+| `GET /announcement` | oturum açmış herkes | — | **200** `{ "announcement": Announcement \| null }` |
+| `PUT /admin/announcement` | `system`, `manager` | `{ "message": str, "level": "info" \| "warning", "expires_at"?: str \| null }` | **200** `{ "announcement": Announcement }` |
+| `DELETE /admin/announcement` | `system`, `manager` | — | **200** `{ "cleared": bool }` (`false`: duyuru yoktu) |
+
+`Announcement`:
+```json
+{ "message": "Bakım 22:00'de", "level": "warning",
+  "expires_at": "2026-12-30T19:00:00Z" | null, "updated_at": "2026-12-29T12:00:00Z" }
+```
+- `message` 1–300 karakter **düz metindir** (satır sonu olabilir, diğer kontrol
+  karakterleri 422). HTML olarak yorumlanmaz; arayüz metin olarak basmalıdır.
+- `expires_at` UTC (`…Z`) ve gelecekte olmalıdır (aksi 422). Süresi dolan duyuru `null` döner.
 
 ## Kullanıcının kendi provider API key'leri — `/me/provider-keys`
 

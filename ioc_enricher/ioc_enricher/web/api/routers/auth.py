@@ -67,6 +67,7 @@ from ..security.user_auth import (
     JwtConfig,
     account_for_token,
     account_store,
+    admin_level,
     authenticate_user,
     decode_access_from_request,
     fingerprint_for,
@@ -98,20 +99,23 @@ class UserInfo(BaseModel):
     username: str
     role: str
     # Registered accounts only. Omitted (not null) for the env bootstrap
-    # admin, whose response shape stays exactly as before.
+    # admin.
     email: Optional[str] = None
     email_verified: Optional[bool] = None
     # Pending SOC request ("analyst"); omitted when there is none.
     role_request: Optional[str] = None
+    # Administrators only ("system" | "manager"); omitted for everyone else.
+    admin_level: Optional[Literal["system", "manager"]] = None
 
     @classmethod
-    def of(cls, user: AuthenticatedUser) -> "UserInfo":
+    def of(cls, user: AuthenticatedUser, settings: WebSettings) -> "UserInfo":
         return cls(
             username=user.username,
             role=user.role,
             email=user.email,
             email_verified=user.email_verified,
             role_request=user.role_request,
+            admin_level=admin_level(settings, user),
         )
 
 
@@ -287,7 +291,7 @@ def _issue_tokens(
         access_token=access_token,
         token_type="bearer",
         expires_in=settings.access_token_ttl_minutes * 60,
-        user=UserInfo.of(user),
+        user=UserInfo.of(user, settings),
     )
 
 
@@ -564,4 +568,4 @@ def me(
 ) -> UserInfo:
     _ensure_user_auth_enabled(settings)
     user = require_user(request, settings)
-    return UserInfo.of(user)
+    return UserInfo.of(user, settings)

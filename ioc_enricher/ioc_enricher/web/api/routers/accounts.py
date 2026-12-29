@@ -43,9 +43,15 @@ from ..security.account_store import (
     AccountStore,
     AccountStoreUnavailable,
     EmailTaken,
+    RegistrationClosed,
     UsernameTaken,
 )
-from ..security.auth import AuthUnavailableError, InvalidCodeError, UsernameTakenError
+from ..security.auth import (
+    AuthUnavailableError,
+    InvalidCodeError,
+    RegistrationClosedError,
+    UsernameTakenError,
+)
 from ..security.mailer import Mailer
 from ..security.password import hash_password
 from ..security.password_policy import common_password_problem
@@ -257,6 +263,33 @@ def _deliver(mailer: Mailer, kind: str, to: str, subject: str, body: str) -> Non
         log.warning("account-email-failed kind=%s error=%s", kind, type(exc).__name__)
 
 
+def _code_ttl_minutes(settings: WebSettings, purpose: str) -> int:
+    if purpose == PURPOSE_EMAIL_VERIFICATION:
+        return settings.email_verification_ttl_minutes
+    return settings.password_reset_ttl_minutes
+
+
+def _queue_code(
+    background: BackgroundTasks, mailer: Mailer, settings: WebSettings,
+    record: AccountRecord, purpose: str, code: str,
+) -> None:
+    """Queue the e-mail that carries an issued *code* to the account."""
+    if purpose == PURPOSE_EMAIL_VERIFICATION:
+        subject = "IOC Enricher — e-posta doğrulama kodu"
+        intro = "IOC Enricher hesabınızı doğrulamak için bu kodu kullanın"
+    else:
+        subject = "IOC Enricher — parola sıfırlama kodu"
+        intro = "IOC Enricher parolanızı sıfırlamak için bu kodu kullanın"
+    body = (
+        f"Merhaba {record.username},\n\n"
+        f"{intro}:\n\n    {code}\n\n"
+        f"Kod {_code_ttl_minutes(settings, purpose)} dakika geçerlidir ve yalnızca "
+        "bir kez kullanılabilir.\n"
+        "Bu isteği siz yapmadıysanız bu e-postayı yok sayabilirsiniz.\n"
+    )
+    background.add_task(_deliver, mailer, purpose, record.email, subject, body)
+
+
 def _send_code(
     background: BackgroundTasks,
     mailer: Mailer,
@@ -271,14 +304,7 @@ def _send_code(
     issued when delivery is not configured — an unsendable code is useless."""
     if not mailer.configured:
         return
-    if purpose == PURPOSE_EMAIL_VERIFICATION:
-        ttl_minutes = settings.email_verification_ttl_minutes
-        subject = "IOC Enricher — e-posta doğrulama kodu"
-        intro = "IOC Enricher hesabınızı doğrulamak için bu kodu kullanın"
-    else:
-        ttl_minutes = settings.password_reset_ttl_minutes
-        subject = "IOC Enricher — parola sıfırlama kodu"
-        intro = "IOC Enricher parolanızı sıfırlamak için bu kodu kullanın"
+    ttl_minutes = _code_ttl_minutes(settings, purpose)
     code = _new_code()
     issued = store.issue_code(
         record.id,
@@ -287,15 +313,8 @@ def _send_code(
         ttl_seconds=ttl_minutes * 60,
         cooldown_seconds=cooldown_seconds,
     )
-    if not issued:
-        return
-    body = (
-        f"Merhaba {record.username},\n\n"
-        f"{intro}:\n\n    {code}\n\n"
-        f"Kod {ttl_minutes} dakika geçerlidir ve yalnızca bir kez kullanılabilir.\n"
-        "Bu isteği siz yapmadıysanız bu e-postayı yok sayabilirsiniz.\n"
-    )
-    background.add_task(_deliver, mailer, purpose, record.email, subject, body)
+    if issued:
+        _queue_code(background, mailer, settings, record, purpose, code)
 
 
 DUPLICATE_NOTICE_COOLDOWN_SECONDS = 86_400
@@ -319,6 +338,22 @@ def _unavailable(exc: AccountStoreUnavailable) -> AuthUnavailableError:
     return AuthUnavailableError("Hesap işlemleri geçici olarak kullanılamıyor.")
 
 
+def _registration_enabled(request: Request, settings: WebSettings) -> bool:
+    """Would ``POST /auth/register`` accept an account now? Both the
+    environment and the administrators' switch must allow it."""
+    store = account_store(request)
+    if not settings.registration_enabled or store is None:
+        return False
+    try:
+        return store.registration_open()
+    except AccountStoreUnavailable:
+        return False
+
+
+def _registration_closed() -> RegistrationClosedError:
+    return RegistrationClosedError("Yeni kayıtlar yönetici tarafından geçici olarak kapatıldı.")
+
+
 # ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
@@ -331,8 +366,7 @@ def registration_status(
 ) -> RegistrationStatus:
     _ensure_user_auth_enabled(settings)
     return RegistrationStatus(
-        registration_enabled=settings.registration_enabled
-        and account_store(request) is not None,
+        registration_enabled=_registration_enabled(request, settings),
         email_delivery=_delivery(_mailer(request)),
     )
 
@@ -350,6 +384,11 @@ def register(
     if not settings.registration_enabled:
         raise HTTPException(status_code=404, detail="Bulunamadı")
     store = _require_store(request)
+    try:
+        if not store.registration_open():
+            raise _registration_closed()
+    except AccountStoreUnavailable as exc:
+        raise _unavailable(exc) from exc
     _code_key(settings)  # fail closed (503) before creating anything
     mailer = _mailer(request)
 
@@ -365,11 +404,14 @@ def register(
             email=payload.email,
             password_hash=password_hash,
             requested_role="analyst" if payload.requested_role == "analyst" else None,
+            require_open=True,
         )
         _send_code(
             background, mailer, settings, store, record, PURPOSE_EMAIL_VERIFICATION,
             cooldown_seconds=0,
         )
+    except RegistrationClosed as exc:  # closed since the check above
+        raise _registration_closed() from exc
     except UsernameTaken as exc:
         raise UsernameTakenError("Bu kullanıcı adı kullanılamıyor.") from exc
     except EmailTaken:

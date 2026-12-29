@@ -9,7 +9,13 @@ JWT'si ile):
 - ``POST /admin/users/{id}/role``               — rol atar (``user`` | ``analyst`` | ``admin``).
 - ``POST /admin/users/{id}/role-request``       — bekleyen SOC talebini onaylar / reddeder.
 - ``POST /admin/users/{id}/status``             — hesabı etkinleştirir / pasifleştirir.
-- ``DELETE /admin/users/{id}``                   — hesabı siler (kullanıcı adı 24 saat ayrılır).
+- ``DELETE /admin/users/{id}``                   — hesabı siler (yalnızca system).
+- ``POST /admin/users/{id}/sessions/revoke``    — hesabın tüm oturumlarını kapatır.
+- ``POST /admin/users/{id}/password-reset``     — parola sıfırlama e-postası gönderir.
+- ``POST /admin/users/{id}/mfa/reset``          — ikinci adımı kaldırır, sahibine haber verir.
+
+İki yönetici seviyesi vardır: ``system`` (env tabanlı bootstrap admin) ve
+``manager`` (veritabanındaki ``admin`` hesapları).
 
 Yetki kuralları (sunucu tarafında zorlanır):
 
@@ -26,31 +32,55 @@ işlem, kısa ayrıntı); e-posta, parola, kod veya token yazılmaz.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timezone
-from typing import List, Literal, Optional
+from typing import List, Literal, Optional, Union
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
-from pydantic import BaseModel, ConfigDict
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ....web.settings import WebSettings
 from ..deps import get_settings
+from ..middleware.rate_limit import too_many_requests
 from ..security.account_store import (
+    PURPOSE_PASSWORD_RESET,
     AccountRecord,
     AccountStore,
     AccountStoreUnavailable,
     AuditEntry,
+    CodeThrottled,
 )
 from ..security.auth import (
     AdminProtectedError,
+    AuthForbiddenError,
     AuthUnavailableError,
+    EmailNotConfiguredError,
+    MfaStateError,
     NoPendingRequestError,
+    PasswordResetNotAllowedError,
     SelfActionForbiddenError,
 )
 from ..security.user_auth import (
     ROLE_ADMIN,
     AuthenticatedUser,
     account_store,
+    is_reserved_username,
+    is_system_admin,
     require_admin_user,
+    require_system_admin,
+)
+from .accounts import (
+    CODE_RESEND_COOLDOWN_SECONDS,
+    EmailDelivery,
+    _code_hash,
+    _code_key,
+    _code_ttl_minutes,
+    _deliver,
+    _delivery,
+    _mailer,
+    _new_code,
+    _queue_code,
 )
 
 log = logging.getLogger("ioc_enricher.web.auth")
@@ -90,8 +120,40 @@ class RoleRequestDecision(_Strict):
     decision: Literal["approve", "reject"]
 
 
+REASON_MAX = 120
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 class StatusUpdate(_Strict):
     is_active: bool
+    # One line for the audit record; blank counts as absent.
+    reason: Optional[str] = Field(None, max_length=REASON_MAX)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        if _CONTROL_RE.search(value):
+            raise ValueError("neden tek satır olmalıdır")
+        return value.strip() or None
+
+
+class SessionsRevoked(_Strict):
+    revoked: bool = True
+    id: int
+
+
+class PasswordResetSent(_Strict):
+    status: Literal["accepted"] = "accepted"
+    id: int
+
+
+class MfaReset(_Strict):
+    mfa_reset: bool = True
+    id: int
+    # "not_configured": the owner could not be told by e-mail.
+    email_delivery: EmailDelivery
 
 
 class Deleted(_Strict):
@@ -128,22 +190,21 @@ def _admin_actor(
     return require_admin_user(request, settings)
 
 
+def _system_actor(
+    request: Request, settings: WebSettings = Depends(get_settings)
+) -> AuthenticatedUser:
+    """Like :func:`_admin_actor`, for the bootstrap ("system") admin only."""
+    actor = _admin_actor(request, settings)
+    require_system_admin(settings, actor)
+    return actor
+
+
 def _store(request: Request) -> AccountStore:
     store = account_store(request)
     if store is None:
         log.error("account-store-unavailable: no accounts database is configured")
         raise AuthUnavailableError("Hesap işlemleri geçici olarak kullanılamıyor.")
     return store
-
-
-def _is_bootstrap(settings: WebSettings, actor: AuthenticatedUser) -> bool:
-    # The bootstrap admin lives in the environment, never in the database
-    # (its name is reserved there), and is the only account without an e-mail.
-    return (
-        bool(settings.bootstrap_admin_username)
-        and actor.username == settings.bootstrap_admin_username
-        and actor.email is None
-    )
 
 
 def _target(store: AccountStore, user_id: int) -> AccountRecord:
@@ -162,7 +223,7 @@ def _guard(
 ) -> None:
     if target.username == actor.username:
         raise SelfActionForbiddenError("Kendi hesabınızı buradan değiştiremezsiniz.")
-    if (target.role == ROLE_ADMIN or grants_admin) and not _is_bootstrap(settings, actor):
+    if (target.role == ROLE_ADMIN or grants_admin) and not is_system_admin(settings, actor):
         raise AdminProtectedError(
             "Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir."
         )
@@ -170,11 +231,23 @@ def _guard(
 
 def _guards(settings: WebSettings, actor: AuthenticatedUser) -> dict:
     """The same rules as :func:`_guard`, enforced inside the UPDATE itself so a
-    concurrent change between the check and the write cannot slip through."""
+    concurrent change between the check and the write cannot slip through. A
+    stored admin must also still be an active admin at that moment."""
     return {
-        "protect_admin": not _is_bootstrap(settings, actor),
+        "protect_admin": not is_system_admin(settings, actor),
         "not_username": actor.username,
+        "actor_id": actor.account_id,
     }
+
+
+def _still_admin(store: AccountStore, actor: AuthenticatedUser) -> None:
+    """403 when the acting stored admin was demoted, disabled or deleted
+    while the request ran."""
+    if actor.account_id is None:
+        return
+    record = store.get_by_id(actor.account_id)
+    if record is None or record.role != ROLE_ADMIN or not record.is_active:
+        raise AuthForbiddenError("Administrator privileges are required.")
 
 
 def _refused(
@@ -182,6 +255,7 @@ def _refused(
     *, pending_required: bool = False,
 ) -> None:
     """An atomic update matched no row: re-read and raise the reason."""
+    _still_admin(store, actor)
     current = _target(store, user_id)  # 404 if it disappeared
     _guard(settings, actor, current)
     if pending_required and not current.requested_role:
@@ -189,7 +263,7 @@ def _refused(
     raise HTTPException(status_code=409, detail="Hesap bu sırada değişti; yeniden deneyin.")
 
 
-def _entry(actor: AuthenticatedUser, action: str, detail: str) -> AuditEntry:
+def _entry(actor: AuthenticatedUser, action: str, detail: Optional[str]) -> AuditEntry:
     """The persistent audit record of a change (written with the change)."""
     return AuditEntry(
         actor=actor.username, actor_account_id=actor.account_id, action=action, detail=detail
@@ -301,11 +375,12 @@ def set_status(
     try:
         target = _target(store, user_id)
         _guard(settings, actor, target)
+        change = f"{_activity(target.is_active)}->{_activity(payload.is_active)}"
         updated = store.set_active(
             target.id, payload.is_active, **_guards(settings, actor),
             audit=_entry(
                 actor, "status",
-                f"{_activity(target.is_active)}->{_activity(payload.is_active)}",
+                f"{change}; reason={payload.reason}" if payload.reason else change,
             ),
         )
         if updated is None:
@@ -320,11 +395,11 @@ def set_status(
 def delete_user(
     request: Request,
     user_id: int = UserId,
-    actor: AuthenticatedUser = Depends(_admin_actor),
+    actor: AuthenticatedUser = Depends(_system_actor),
     settings: WebSettings = Depends(get_settings),
 ) -> Deleted:
-    """Delete an account (its codes, provider keys and MFA go with it). The
-    same rules as any other change; the username is held for a day so nobody
+    """Delete an account (its codes, provider keys and MFA go with it). For
+    the system administrator only; the username is held for a day so nobody
     can take it over at once."""
     store = _store(request)
     try:
@@ -341,3 +416,133 @@ def delete_user(
     _audit(request, actor, deleted, "deleted")
     return Deleted(id=deleted.id)
 
+
+@router.post(
+    "/{user_id}/sessions/revoke", response_model=SessionsRevoked,
+    summary="Hesabın tüm oturumlarını kapat",
+)
+def revoke_sessions(
+    request: Request,
+    user_id: int = UserId,
+    actor: AuthenticatedUser = Depends(_admin_actor),
+    settings: WebSettings = Depends(get_settings),
+) -> SessionsRevoked:
+    store = _store(request)
+    try:
+        target = _target(store, user_id)
+        _guard(settings, actor, target)
+        updated = store.admin_revoke_sessions(
+            target.id, **_guards(settings, actor), audit=_entry(actor, "sessions-revoke", None)
+        )
+        if updated is None:
+            _refused(store, settings, actor, user_id)
+    except AccountStoreUnavailable as exc:
+        raise _unavailable(exc) from exc
+    _audit(request, actor, updated, "sessions-revoked")
+    return SessionsRevoked(id=updated.id)
+
+
+def _check_reset_allowed(settings: WebSettings, target: AccountRecord) -> None:
+    if not target.is_active:
+        raise PasswordResetNotAllowedError(
+            "Hesap pasif: parola sıfırlama e-postası gönderilmedi. Önce hesabı etkinleştirin."
+        )
+    if not target.email_verified:
+        raise PasswordResetNotAllowedError(
+            "Hesabın e-posta adresi doğrulanmamış: parola sıfırlama e-postası gönderilmedi."
+        )
+    if is_reserved_username(settings, target.username):
+        raise PasswordResetNotAllowedError("Bu hesap için parola sıfırlanamaz.")
+
+
+@router.post(
+    "/{user_id}/password-reset", status_code=202, response_model=PasswordResetSent,
+    summary="Parola sıfırlama e-postası gönder",
+)
+def send_password_reset(
+    request: Request,
+    background: BackgroundTasks,
+    user_id: int = UserId,
+    actor: AuthenticatedUser = Depends(_admin_actor),
+    settings: WebSettings = Depends(get_settings),
+) -> Union[PasswordResetSent, JSONResponse]:
+    """The same mail as "forgot password", with the same per-account limits.
+    The code goes only into that mail: never the response, log or audit."""
+    store, mailer = _store(request), _mailer(request)
+    key = _code_key(settings)
+    code = _new_code()
+    try:
+        target = _target(store, user_id)
+        _guard(settings, actor, target)
+        _check_reset_allowed(settings, target)
+        if not mailer.configured:
+            raise EmailNotConfiguredError(
+                "E-posta gönderimi yapılandırılmamış; parola sıfırlama e-postası gönderilemedi."
+            )
+        updated = store.admin_issue_reset_code(
+            target.id, _code_hash(key, PURPOSE_PASSWORD_RESET, target.id, code),
+            ttl_seconds=_code_ttl_minutes(settings, PURPOSE_PASSWORD_RESET) * 60,
+            cooldown_seconds=CODE_RESEND_COOLDOWN_SECONDS,
+            **_guards(settings, actor), audit=_entry(actor, "password-reset-email", None),
+        )
+        if updated is None:
+            current = store.get_by_id(user_id)
+            if current is not None:
+                _guard(settings, actor, current)
+                _check_reset_allowed(settings, current)
+            _refused(store, settings, actor, user_id)
+    except CodeThrottled:
+        return too_many_requests(
+            request, CODE_RESEND_COOLDOWN_SECONDS,
+            "Bu hesaba kısa süre önce kod gönderildi veya günlük kod hakkı doldu; "
+            "daha sonra yeniden deneyin.",
+        )
+    except AccountStoreUnavailable as exc:
+        raise _unavailable(exc) from exc
+    # To the address the account has now (read in the same transaction).
+    _queue_code(background, mailer, settings, updated, PURPOSE_PASSWORD_RESET, code)
+    _audit(request, actor, updated, "password-reset-email")
+    return PasswordResetSent(id=updated.id)
+
+
+@router.post(
+    "/{user_id}/mfa/reset", response_model=MfaReset,
+    summary="İki aşamalı doğrulamayı sıfırla",
+)
+def reset_mfa(
+    request: Request,
+    background: BackgroundTasks,
+    user_id: int = UserId,
+    actor: AuthenticatedUser = Depends(_admin_actor),
+    settings: WebSettings = Depends(get_settings),
+) -> MfaReset:
+    """Remove the second factor and recovery codes, end every session, and
+    tell the owner by e-mail (when delivery is configured)."""
+    store, mailer = _store(request), _mailer(request)
+    try:
+        target = _target(store, user_id)
+        _guard(settings, actor, target)
+        updated = store.admin_reset_mfa(
+            target.id, **_guards(settings, actor), audit=_entry(actor, "mfa-reset", None)
+        )
+        if updated is None:
+            current = _target(store, user_id)
+            _guard(settings, actor, current)
+            _still_admin(store, actor)
+            if not current.mfa_enabled:
+                raise MfaStateError("Bu hesapta iki aşamalı doğrulama etkin değil.")
+            _refused(store, settings, actor, user_id)
+    except AccountStoreUnavailable as exc:
+        raise _unavailable(exc) from exc
+    if mailer.configured:
+        background.add_task(
+            _deliver, mailer, "mfa_reset", updated.email,
+            "IOC Enricher — iki aşamalı doğrulama kaldırıldı",
+            f"Merhaba {updated.username},\n\n"
+            "Bir yönetici hesabınızdaki iki aşamalı doğrulamayı sıfırladı. Kurtarma "
+            "kodlarınız geçersiz oldu ve tüm oturumlarınız kapatıldı.\n"
+            "Parolanızla giriş yapıp iki aşamalı doğrulamayı yeniden kurun. Bu işlemi "
+            "siz istemediyseniz parolanızı değiştirin ve yöneticinize başvurun.\n",
+        )
+    _audit(request, actor, updated, "mfa-reset")
+    return MfaReset(id=updated.id, email_delivery=_delivery(mailer))

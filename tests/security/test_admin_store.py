@@ -69,7 +69,7 @@ def test_a_guarded_change_writes_its_audit_row(store, clock):
 
 def test_a_refused_change_writes_no_audit_row(store):
     admin = _user(store, "boss", "boss@example.com", role="admin")
-    assert store.set_role(admin.id, "user", protect_admin=True, audit=_BY_ROOT) is None
+    assert store.set_role(admin.id, "user", target_roles=("user", "analyst"), audit=_BY_ROOT) is None
     assert store.list_audit() == ([], 0)
 
 
@@ -140,7 +140,7 @@ def test_deleted_username_is_held_for_a_day(store, clock):
 
 def test_delete_guards_are_atomic(store):
     admin = _user(store, "boss", "boss@example.com", role="admin")
-    assert store.delete_user(admin.id, protect_admin=True) is None
+    assert store.delete_user(admin.id, target_roles=("user", "analyst")) is None
     me = _user(store, "me", "me@example.com")
     assert store.delete_user(me.id, not_username="me") is None
     assert store.get_by_id(admin.id) and store.get_by_id(me.id)

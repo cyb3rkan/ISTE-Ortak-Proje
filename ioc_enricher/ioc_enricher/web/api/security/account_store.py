@@ -351,6 +351,19 @@ AuditAction = Literal[
     "cache-clear", "audit-export",
 ]
 
+#: What a stored administrator ("manager") may see of the audit log: changes
+#: to user / analyst accounts, what those accounts did themselves, and the
+#: announcement. An action in none of these lists stays hidden from managers.
+_AUDIT_ON_ACCOUNT = (
+    "role", "role-request", "status", "delete",
+    "sessions-revoke", "password-reset-email", "mfa-reset",
+)
+_AUDIT_BY_ACCOUNT = (
+    "role-request-submitted", "account-self-delete",
+    "mfa-enable", "mfa-disable", "mfa-throttled", "provider-key-duplicate",
+)
+_AUDIT_ANNOUNCEMENT = ("announcement-set", "announcement-clear")
+
 #: Rows of one audit export at most (the newest ones).
 AUDIT_EXPORT_MAX = 10_000
 
@@ -430,27 +443,84 @@ _ACTOR_IS_ADMIN = (
     "EXISTS (SELECT 1 FROM users actor WHERE actor.id = ? "
     "AND actor.role = 'admin' AND actor.is_active = 1)"
 )
+#: The owner of a ``provider_keys`` row may use keys (administrators may not).
+_OWNER_NOT_ADMIN = (
+    "EXISTS (SELECT 1 FROM users o WHERE o.id = provider_keys.user_id AND o.role != 'admin')"
+)
 #: Moves the timestamp every token's credential fingerprint includes.
 _REVOKE_SESSIONS = "sessions_valid_after = MAX(?, COALESCE(sessions_valid_after, 0) + 1)"
 
 
-def _actor_clause(actor_id: Optional[int]) -> tuple[str, list]:
-    """Condition on the acting account (none for the env bootstrap admin)."""
-    return ("1 = 1", []) if actor_id is None else (_ACTOR_IS_ADMIN, [actor_id])
+def _in(values: Sequence[str]) -> str:
+    """``('a', 'b')`` from this module's own constants (never from input)."""
+    return "(" + ", ".join(f"'{v}'" for v in values) + ")"
+
+
+#: Ids whose account is, or was when it was deleted, an administrator.
+_ADMIN_IDS = (
+    "SELECT id FROM users WHERE role = 'admin' UNION ALL "
+    "SELECT target_id FROM admin_audit WHERE action = 'delete' AND target_id IS NOT NULL "
+    "AND (detail LIKE '% role=admin' OR detail LIKE '% role=admin %')"
+)
+#: Ids whose account is, or was when it was deleted, a user or an analyst.
+_MEMBER_IDS = (
+    "SELECT id FROM users WHERE role != 'admin' UNION ALL "
+    "SELECT target_id FROM admin_audit WHERE target_id IS NOT NULL "
+    "AND (action = 'account-self-delete' OR (action = 'delete' "
+    "AND (detail LIKE '% role=user' OR detail LIKE '% role=user %' "
+    "OR detail LIKE '% role=analyst' OR detail LIKE '% role=analyst %')))"
+)
+#: Audit id ranges in which an account was an administrator, read from its
+#: recorded role changes (both changes included).
+_ADMIN_SPANS = (
+    "WITH changes AS (SELECT target_id, id, detail, "
+    "LAG(id, 1, 0) OVER w AS before, LEAD(id, 1, 9223372036854775807) OVER w AS after "
+    "FROM admin_audit WHERE action = 'role' AND target_id IS NOT NULL "
+    "WINDOW w AS (PARTITION BY target_id ORDER BY id)) "
+    "SELECT target_id, id AS first, after - 1 AS last FROM changes WHERE detail LIKE '%->admin' "
+    "UNION ALL "
+    "SELECT target_id, before + 1, id FROM changes WHERE detail LIKE 'admin->%'"
+)
+
+
+def _never_admin(column: str) -> str:
+    """The account in *column* is no administrator, nor was one at the row."""
+    return (
+        f"{column} NOT IN ({_ADMIN_IDS}) AND NOT EXISTS (SELECT 1 FROM ({_ADMIN_SPANS}) s "
+        f"WHERE s.target_id = {column} AND a.id BETWEEN s.first AND s.last)"
+    )
+
+
+#: The rows of ``admin_audit a`` a manager may see. What cannot be told apart
+#: from an administrator's row stays hidden. A change made *by* a stored
+#: administrator needs no proof of the target's role once the account is gone:
+#: managers could never change administrators. Something an account did itself
+#: is judged by who did it (the env administrator has no account id).
+_MANAGER_AUDIT = (
+    f"(a.action IN {_in(_AUDIT_ANNOUNCEMENT)}"
+    f" OR (a.action IN {_in(_AUDIT_ON_ACCOUNT)} AND a.target_id IS NOT NULL"
+    f" AND (a.actor_account_id IS NOT NULL OR a.target_id IN ({_MEMBER_IDS}))"
+    f" AND {_never_admin('a.target_id')})"
+    f" OR (a.action IN {_in(_AUDIT_BY_ACCOUNT)} AND a.actor_account_id IS NOT NULL"
+    f" AND COALESCE(a.target_id, a.actor_account_id) = a.actor_account_id"
+    f" AND a.actor_account_id IN ({_MEMBER_IDS})"
+    f" AND {_never_admin('a.actor_account_id')}))"
+)
 
 
 def _guarded_where(
     user_id: int,
     *,
-    protect_admin: bool = False,
+    target_roles: Optional[Sequence[str]] = None,
     not_username: Optional[str] = None,
     require_pending: bool = False,
     actor_id: Optional[int] = None,
 ) -> tuple[str, list]:
     """The ``WHERE`` clause (fixed SQL, bound values) of a guarded change."""
     where, params = "id = ?", [user_id]
-    if protect_admin:
-        where += " AND role != 'admin'"
+    if target_roles is not None:
+        where += f" AND role IN ({', '.join('?' * len(target_roles))})"
+        params.extend(target_roles)
     if not_username is not None:
         where += " AND username != ?"
         params.append(not_username)
@@ -726,7 +796,7 @@ class AccountStore:
         assignments: str,
         params: tuple,
         *,
-        protect_admin: bool = False,
+        target_roles: Optional[Sequence[str]] = None,
         not_username: Optional[str] = None,
         require_pending: bool = False,
         actor_id: Optional[int] = None,
@@ -737,14 +807,15 @@ class AccountStore:
 
         The guards are part of the same ``UPDATE`` statement, so a check
         cannot be raced by a concurrent change (no read-then-write gap):
-        ``protect_admin`` skips admin accounts, ``not_username`` skips the
-        acting account, ``require_pending`` needs an open role request,
+        ``target_roles`` needs the account to hold one of these roles,
+        ``not_username`` skips the acting account,
+        ``require_pending`` needs an open role request,
         ``actor_id`` needs that account to be an active admin still.
         *audit* is recorded in the same transaction, only if a row changed.
         Returns ``None`` when no row matched (missing or guarded).
         """
         where, guard_params = _guarded_where(
-            user_id, protect_admin=protect_admin, not_username=not_username,
+            user_id, target_roles=target_roles, not_username=not_username,
             require_pending=require_pending, actor_id=actor_id,
         )
 
@@ -944,21 +1015,20 @@ class AccountStore:
 
     def set_announcement(
         self, message: str, level: str, expires_at: Optional[int], *,
-        actor_id: Optional[int], audit: AuditEntry,
+        actor_id: int, audit: AuditEntry,
     ) -> Optional[Announcement]:
         """Replace the announcement (the last write wins). ``None``: the
-        acting account is no longer an active admin."""
-        where, params = _actor_clause(actor_id)
+        acting account is not (or no longer) an active stored admin."""
 
         def op(conn: sqlite3.Connection) -> Optional[Announcement]:
             now = self._now()
             if not conn.execute(
                 "INSERT INTO announcement (id, message, level, expires_at, updated_at) "
-                f"SELECT 1, ?, ?, ?, ? WHERE {where} "
+                f"SELECT 1, ?, ?, ?, ? WHERE {_ACTOR_IS_ADMIN} "
                 "ON CONFLICT (id) DO UPDATE SET message = excluded.message, "
                 "level = excluded.level, expires_at = excluded.expires_at, "
                 "updated_at = excluded.updated_at",
-                (message, level, expires_at, now, *params),
+                (message, level, expires_at, now, actor_id),
             ).rowcount:
                 return None
             self._write_audit(conn, audit, None, now)
@@ -966,12 +1036,14 @@ class AccountStore:
 
         return self._run(op, create=True)
 
-    def clear_announcement(self, *, actor_id: Optional[int], audit: AuditEntry) -> bool:
-        """Remove the announcement; ``False`` when nothing was removed."""
-        where, params = _actor_clause(actor_id)
+    def clear_announcement(self, *, actor_id: int, audit: AuditEntry) -> bool:
+        """Remove the announcement; ``False`` when nothing was removed (also
+        when the acting account is no active stored admin)."""
 
         def op(conn: sqlite3.Connection) -> bool:
-            if not conn.execute(f"DELETE FROM announcement WHERE {where}", params).rowcount:
+            if not conn.execute(
+                f"DELETE FROM announcement WHERE {_ACTOR_IS_ADMIN}", (actor_id,)
+            ).rowcount:
                 return False
             self._write_audit(conn, audit, None, self._now())
             return True
@@ -1144,15 +1216,19 @@ class AccountStore:
         account_id: Optional[int] = None,
         since: Optional[int] = None,
         until: Optional[int] = None,
+        manager_view: bool = False,
     ) -> tuple[list[AuditRecord], int]:
         """
         A page of the audit log, newest first, and the number of rows that
         match the filters: any of *actions*, *account_id* as target or actor,
-        and ``since <= at < until`` (epoch seconds).
+        and ``since <= at < until`` (epoch seconds). *manager_view* leaves out
+        what a manager may not see, from the page and the number alike.
         """
         limit = min(max(int(limit), 1), 200)
         offset = max(int(offset), 0)
         where, params = self._audit_where(actions, account_id, since, until)
+        if manager_view:
+            where = f"{_MANAGER_AUDIT} AND {where}"
         return self._run(
             lambda conn: self._audit_rows(conn, where, params, limit, offset),
             default=([], 0),
@@ -1223,20 +1299,23 @@ class AccountStore:
         self,
         user_id: int,
         *,
-        protect_admin: bool = False,
+        target_roles: Optional[Sequence[str]] = None,
         not_username: Optional[str] = None,
         actor_id: Optional[int] = None,
         audit: Optional[AuditEntry] = None,
+        release_username: bool = False,
     ) -> Optional[AccountRecord]:
         """
         Delete an account (its codes, provider keys and MFA rows cascade) and
-        hold its username for a day, so nobody can take the name over at once.
+        hold its username for a day, so nobody can take the name over at once;
+        with *release_username* the name is free immediately. The record's
+        detail is written here: the name and role the account really had.
         The guards are part of the ``DELETE`` itself (as in :meth:`_update`);
         *audit* is written in the same transaction. Returns the deleted
         account, or ``None`` when no row matched (missing or guarded).
         """
         where, params = _guarded_where(
-            user_id, protect_admin=protect_admin, not_username=not_username,
+            user_id, target_roles=target_roles, not_username=not_username,
             actor_id=actor_id,
         )
 
@@ -1247,9 +1326,20 @@ class AccountStore:
             if not conn.execute(f"DELETE FROM users WHERE {where}", params).rowcount:
                 return None
             now = self._now()
-            self._reserve_username(conn, record.username, now)
+            if release_username:
+                conn.execute(
+                    "DELETE FROM username_reservations WHERE username = ?", (record.username,)
+                )
+            else:
+                self._reserve_username(conn, record.username, now)
             if audit is not None:
-                self._write_audit(conn, audit, user_id, now, target_username=record.username)
+                detail = f"username={record.username} role={record.role}"
+                if release_username:
+                    detail += " username_released=true"
+                self._write_audit(
+                    conn, dataclasses.replace(audit, detail=detail), user_id, now,
+                    target_username=record.username,
+                )
             return record
 
         return self._run(op)
@@ -1463,8 +1553,9 @@ class AccountStore:
         Store a key its provider has just accepted, in place of *replaces*
         (``None``: there was no key). ``False``, and nothing stored, when the
         account's key is no longer that one: the check takes seconds, and a
-        key saved or deleted meanwhile wins. Raises :class:`ProviderKeyInUse`
-        when another account stores the key.
+        key saved or deleted meanwhile wins. Neither is anything stored for an
+        administrator (they cannot analyse), promoted meanwhile or not. Raises
+        :class:`ProviderKeyInUse` when another account stores the key.
         """
         self._check_provider(provider)
 
@@ -1474,14 +1565,16 @@ class AccountStore:
                 return bool(conn.execute(
                     "INSERT INTO provider_keys (user_id, provider, nonce, ciphertext, last4, "
                     "fingerprint, status, checked_at, updated_at) "
-                    "SELECT id, ?, ?, ?, ?, ?, 'verified', ?, ? FROM users WHERE id = ? "
+                    "SELECT id, ?, ?, ?, ?, ?, 'verified', ?, ? FROM users "
+                    "WHERE id = ? AND role != 'admin' "
                     "ON CONFLICT (user_id, provider) DO NOTHING",
                     (provider, nonce, ciphertext, last4, fingerprint, now, now, user_id),
                 ).rowcount)
             return bool(conn.execute(
                 "UPDATE provider_keys SET nonce = ?, ciphertext = ?, last4 = ?, "
                 "fingerprint = ?, status = 'verified', checked_at = ?, updated_at = ? "
-                "WHERE user_id = ? AND provider = ? AND nonce = ? AND ciphertext = ?",
+                "WHERE user_id = ? AND provider = ? AND nonce = ? AND ciphertext = ? "
+                f"AND {_OWNER_NOT_ADMIN}",
                 (nonce, ciphertext, last4, fingerprint, now, now,
                  user_id, provider, replaces.nonce, replaces.ciphertext),
             ).rowcount)
@@ -1525,14 +1618,16 @@ class AccountStore:
     ) -> bool:
         """Record a check's result. With *tried* only while exactly that key
         is still stored (checked in the ``UPDATE``), so the result of an old
-        key never lands on its replacement."""
+        key never lands on its replacement. Never for an administrator's key:
+        it stays as it is until the account may analyse again."""
         self._check_provider(provider)
         if status not in PROVIDER_KEY_STATUSES:
             raise ValueError("unsupported key status")
         return bool(self._run(
             lambda conn: conn.execute(
                 "UPDATE provider_keys SET status = ?, checked_at = ? "
-                "WHERE user_id = ? AND provider = ? AND (? OR (nonce = ? AND ciphertext = ?))",
+                "WHERE user_id = ? AND provider = ? AND (? OR (nonce = ? AND ciphertext = ?)) "
+                f"AND {_OWNER_NOT_ADMIN}",
                 (status, self._now(), user_id, provider, tried is None,
                  tried and tried.nonce, tried and tried.ciphertext),
             ).rowcount,

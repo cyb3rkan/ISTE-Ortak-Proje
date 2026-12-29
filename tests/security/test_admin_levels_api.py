@@ -136,7 +136,7 @@ def _actions(env):
 
 
 #: name -> (method, path, JSON body, who may use it, success status)
-_MANAGERS, _SYSTEM, _SIGNED_IN = {"boss", "root"}, {"root"}, {"member", "soc", "boss", "root"}
+_MANAGERS, _SYSTEM, _SIGNED_IN = {"boss"}, {"root"}, {"member", "soc", "boss", "root"}
 ENDPOINTS = {
     "delete": ("DELETE", "/admin/users/{id}", None, _SYSTEM, 200),
     "cache": ("DELETE", "/cache?confirm=true", None, _SYSTEM, 200),
@@ -186,19 +186,24 @@ def test_access_matrix(env, name):
         assert resp.status_code == (401 if who is None else 403), (who, resp.text)
         if who == "boss":
             assert _err(resp) == "system-admin-required"
+        if who == "root":
+            assert _err(resp) == "manager-admin-required"
     assert _snapshot(env) == before and env.service.clear_cache_calls == 0
     assert env.mailer.sent == []
     for who in sorted(allowed):
-        if name in ("mfa", "password") and who == "root" and len(allowed) > 1:
-            continue  # once per account; the system admin has its own test below
         resp = _call(env, name, headers[who])
         assert resp.status_code == success, (who, resp.text)
 
 
 @pytest.mark.parametrize("name", ["mfa", "password"])
 def test_system_admin_may_also(env, name):
+    """The same operation, but on an administrator's account only."""
     _enable_mfa(env, env.ids["target"])
-    assert _call(env, name, _as(env, "root")).status_code == ENDPOINTS[name][4]
+    _enable_mfa(env, env.ids["boss2"])
+    root = _as(env, "root")
+    refused = _call(env, name, root)
+    assert refused.status_code == 403 and _err(refused) == "manager-admin-required"
+    assert _call(env, name, root, env.ids["boss2"]).status_code == ENDPOINTS[name][4]
 
 
 @pytest.mark.parametrize("name", list(ENDPOINTS))
@@ -368,7 +373,7 @@ def test_writes_by_a_former_admin_match_no_row(env):
     env.store.set_role(boss, "user")
     entry = AuditEntry("boss", boss, "status")
     before = _snapshot(env)
-    guards = dict(protect_admin=True, not_username="boss", actor_id=boss, audit=entry)
+    guards = dict(target_roles=("user", "analyst"), not_username="boss", actor_id=boss, audit=entry)
     assert env.store.admin_revoke_sessions(target, **guards) is None
     assert env.store.admin_reset_mfa(target, **guards) is None
     assert env.store.admin_issue_reset_code(target, "h", ttl_seconds=60, cooldown_seconds=0, **guards) is None
@@ -410,7 +415,7 @@ def test_concurrent_resets_act_once(env):
 def test_failed_audit_write_undoes_the_change(env, monkeypatch):
     target = env.ids["target"]
     _enable_mfa(env, target)
-    headers = _as(env, "root")
+    headers = {who: _as(env, who) for who in ("root", "boss")}
     before = _snapshot(env)
 
     def broken(*args, **kwargs):
@@ -419,7 +424,7 @@ def test_failed_audit_write_undoes_the_change(env, monkeypatch):
     for name in _ADMIN_ENDPOINTS:
         if name in ("system", "unannounce"):  # nothing to write
             continue
-        assert _call(env, name, headers).status_code == 503, name
+        assert _call(env, name, headers["boss" if "boss" in ENDPOINTS[name][3] else "root"]).status_code == 503, name
     assert _snapshot(env) == before
     assert env.mailer.sent == [] and env.service.clear_cache_calls == 0
 
@@ -455,7 +460,7 @@ def test_password_reset_mail_works_and_the_code_stays_in_it(env, caplog):
 
 
 def test_password_reset_is_limited_per_account(env):
-    headers = _as(env, "root")
+    headers = _as(env, "boss")
     assert _call(env, "password", headers).status_code == 202
     again = _call(env, "password", headers)
     assert again.status_code == 429 and int(again.headers["Retry-After"]) > 0
@@ -493,7 +498,7 @@ def test_reset_mail_goes_to_the_address_of_the_moment(env, monkeypatch):
 
 def test_password_reset_without_mail_delivery(env):
     env.app.state.mailer = FakeMailer(configured=False)
-    resp = _call(env, "password", _as(env, "root"))
+    resp = _call(env, "password", _as(env, "boss"))
     assert resp.status_code == 503 and _err(resp) == "email-not-configured"
     assert _actions(env) == [] and _sql(env, "SELECT * FROM account_codes") == []
 
@@ -658,7 +663,7 @@ def test_announcement_lifecycle(env):
     assert (shown["message"], shown["level"], shown["expires_at"]) == (text, "warning", until)
     assert set(shown) == {"message", "level", "expires_at", "updated_at"}
     # One at a time: a new one replaces it.
-    assert _announce(env, _as(env, "root"), message="Yeni").status_code == 200
+    assert _announce(env, _as(env, "boss2"), message="Yeni").status_code == 200
     assert env.client.get(url, headers=member).json()["announcement"]["message"] == "Yeni"
     assert _sql(env, "SELECT COUNT(*) FROM announcement") == [(1,)]
     remove = f"{_API}/admin/announcement"

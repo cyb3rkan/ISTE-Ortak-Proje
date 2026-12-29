@@ -82,6 +82,12 @@ def _root(client) -> Dict[str, str]:
     return _bearer(client, "admin", _ADMIN_PASS)
 
 
+def _boss(client, app) -> Dict[str, str]:
+    """A stored admin ("manager"), who changes user and analyst accounts."""
+    _register(client, app, "boss", role="admin")
+    return _bearer(client, "boss", _PASSWORD)
+
+
 def _register(client, app, username="ayse", role=None) -> int:
     email = f"{username}@example.com"
     client.post(f"{_AUTH}/register",
@@ -108,10 +114,11 @@ def test_role_change_is_recorded(env):
     client, app = env
     user_id = _register(client, app)
     root = _root(client)
-    assert client.post(f"{_USERS}/{user_id}/role", headers=root,
+    assert client.post(f"{_USERS}/{user_id}/role", headers=_boss(client, app),
                        json={"role": "analyst"}).status_code == 200
     entry = _audit(client, root)["entries"][0]
-    assert entry["actor"] == "admin" and entry["actor_account_id"] is None
+    boss = app.state.account_store.get_by_username("boss")
+    assert entry["actor"] == "boss" and entry["actor_account_id"] == boss.id
     assert (entry["target_id"], entry["action"], entry["detail"]) == (
         user_id, "role", "user->analyst")
     assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", entry["at"])
@@ -128,7 +135,7 @@ def test_soc_decisions_are_recorded(env, decision, detail):
     store._run(lambda c: c.execute(
         "UPDATE users SET requested_role = 'analyst' WHERE id = ?", (user_id,)))
     root = _root(client)
-    client.post(f"{_USERS}/{user_id}/role-request", headers=root, json={"decision": decision})
+    client.post(f"{_USERS}/{user_id}/role-request", headers=_boss(client, app), json={"decision": decision})
     entry = _audit(client, root)["entries"][0]
     assert (entry["action"], entry["detail"]) == ("role-request", detail)
 
@@ -137,7 +144,7 @@ def test_status_change_is_recorded(env):
     client, app = env
     user_id = _register(client, app)
     root = _root(client)
-    client.post(f"{_USERS}/{user_id}/status", headers=root, json={"is_active": False})
+    client.post(f"{_USERS}/{user_id}/status", headers=_boss(client, app), json={"is_active": False})
     entry = _audit(client, root)["entries"][0]
     assert (entry["action"], entry["detail"]) == ("status", "active->inactive")
 
@@ -157,7 +164,7 @@ def test_the_log_never_holds_emails_or_passwords(env):
     client, app = env
     user_id = _register(client, app)
     root = _root(client)
-    client.post(f"{_USERS}/{user_id}/role", headers=root, json={"role": "analyst"})
+    client.post(f"{_USERS}/{user_id}/role", headers=_boss(client, app), json={"role": "analyst"})
     client.delete(f"{_USERS}/{user_id}", headers=root)
     text = str(_audit(client, root))
     assert "@" not in text and _PASSWORD not in text and _ADMIN_PASS not in text
@@ -168,9 +175,9 @@ def test_the_log_never_holds_emails_or_passwords(env):
 def test_log_is_newest_first_and_paged(env):
     client, app = env
     user_id = _register(client, app)
-    root = _root(client)
+    root, boss = _root(client), _boss(client, app)
     for role in ("analyst", "user", "analyst"):
-        client.post(f"{_USERS}/{user_id}/role", headers=root, json={"role": role})
+        client.post(f"{_USERS}/{user_id}/role", headers=boss, json={"role": role})
     page1 = _audit(client, root, limit=2, offset=0)
     page2 = _audit(client, root, limit=2, offset=2)
     assert page1["total"] == page2["total"] == 3

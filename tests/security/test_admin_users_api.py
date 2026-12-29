@@ -3,8 +3,9 @@ SOC role requests and the admin user-management API.
 
 A registration may *request* the SOC (``analyst``) role; the account still
 starts as ``user`` and only an administrator's approval changes that. Only
-admins reach ``/admin/users``; nobody changes their own account, and admin
-accounts (and granting the admin role) are reserved for the bootstrap admin.
+admins reach ``/admin/users``; nobody changes their own account. Stored admins
+manage user and analyst accounts; admin accounts (and granting the admin role)
+are reserved for the bootstrap admin.
 """
 from __future__ import annotations
 
@@ -92,6 +93,12 @@ def _bootstrap(client) -> dict:
     return _token(client, _ADMIN_USER, _ADMIN_PASS)
 
 
+def _manager(client, app, username="manager1") -> dict:
+    """A stored admin: user and analyst accounts are theirs to manage."""
+    app.state.account_store.set_role(_verified(client, app, username), "admin")
+    return _token(client, username)
+
+
 # --- registration: a request, never a grant -------------------------------------
 
 def test_soc_request_starts_as_user_with_pending_request(env):
@@ -173,7 +180,7 @@ def test_approve_soc_request(env):
     uid = _verified(client, app, "soc1", requested_role="analyst")
     old = _token(client, "soc1")
     resp = client.post(f"{_ADMIN}/{uid}/role-request", json={"decision": "approve"},
-                       headers=_bootstrap(client))
+                       headers=_manager(client, app))
     assert resp.status_code == 200
     assert resp.json()["role"] == "analyst" and resp.json()["requested_role"] is None
     # The change applies to the existing session at once.
@@ -185,7 +192,7 @@ def test_reject_soc_request(env):
     client, app = env
     uid = _verified(client, app, "soc1", requested_role="analyst")
     resp = client.post(f"{_ADMIN}/{uid}/role-request", json={"decision": "reject"},
-                       headers=_bootstrap(client))
+                       headers=_manager(client, app))
     assert resp.status_code == 200
     assert resp.json()["role"] == "user" and resp.json()["requested_role"] is None
 
@@ -194,7 +201,7 @@ def test_decision_without_pending_request_is_409(env):
     client, app = env
     uid = _verified(client, app, "plain1")
     resp = client.post(f"{_ADMIN}/{uid}/role-request", json={"decision": "approve"},
-                       headers=_bootstrap(client))
+                       headers=_manager(client, app))
     assert resp.status_code == 409
     assert _err(resp) == "no-pending-request"
     assert app.state.account_store.get_by_id(uid).role == "user"
@@ -266,7 +273,7 @@ def test_deactivate_ends_sessions_and_blocks_login(env):
     client, app = env
     uid = _verified(client, app, "member1")
     session = _token(client, "member1")
-    headers = _bootstrap(client)
+    headers = _manager(client, app)
     resp = client.post(f"{_ADMIN}/{uid}/status", json={"is_active": False}, headers=headers)
     assert resp.status_code == 200 and resp.json()["is_active"] is False
     assert client.get(f"{_AUTH}/me", headers=session).status_code == 401
@@ -282,7 +289,7 @@ def test_admin_changes_are_audited_without_secrets(env, caplog):
     client, app = env
     caplog.set_level(logging.INFO, logger="ioc_enricher.web.auth")
     uid = _verified(client, app, "member1")
-    client.post(f"{_ADMIN}/{uid}/role", json={"role": "analyst"}, headers=_bootstrap(client))
+    client.post(f"{_ADMIN}/{uid}/role", json={"role": "analyst"}, headers=_manager(client, app))
     lines = [r.getMessage() for r in caplog.records if "account-admin-change" in r.getMessage()]
     assert lines and "role=analyst" in lines[-1] and f"target_id={uid}" in lines[-1]
     assert "member1@example.com" not in caplog.text and _PASSWORD not in caplog.text

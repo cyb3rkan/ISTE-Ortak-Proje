@@ -92,6 +92,14 @@ def _admin(client) -> Dict[str, str]:
     return _login(client, "admin", _ADMIN_PASS)
 
 
+def _manager(client, app) -> Dict[str, str]:
+    """A stored admin: SOC requests are decided by managers only."""
+    _user(client, app, "manager1")
+    store = app.state.account_store
+    store.set_role(store.get_by_username("manager1").id, "admin")
+    return _login(client, "manager1", _PASSWORD)
+
+
 def _listed(client, username) -> dict:
     users = client.get(_ADMIN, headers=_admin(client)).json()["users"]
     return next(u for u in users if u["username"] == username)
@@ -116,7 +124,7 @@ def test_the_request_appears_for_the_admin_and_can_be_approved(env):
     listed = _listed(client, "ayse")
     assert listed["role"] == "user" and listed["requested_role"] == "analyst"
 
-    resp = client.post(f"{_ADMIN}/{listed['id']}/role-request", json={"decision": "approve"}, headers=_admin(client))
+    resp = client.post(f"{_ADMIN}/{listed['id']}/role-request", json={"decision": "approve"}, headers=_manager(client, app))
     assert resp.status_code == 200 and resp.json()["role"] == "analyst"
     assert client.get(f"{_AUTH}/me", headers=_login(client, "ayse", _PASSWORD)).json()["role"] == "analyst"
 
@@ -126,7 +134,7 @@ def test_the_request_can_be_rejected_and_asked_again(env):
     headers = _user(client, app)
     client.post(_REQUEST, json={"role": "analyst"}, headers=headers)
     user_id = _listed(client, "ayse")["id"]
-    client.post(f"{_ADMIN}/{user_id}/role-request", json={"decision": "reject"}, headers=_admin(client))
+    client.post(f"{_ADMIN}/{user_id}/role-request", json={"decision": "reject"}, headers=_manager(client, app))
     assert _listed(client, "ayse")["requested_role"] is None
 
     again = client.post(_REQUEST, json={"role": "analyst"}, headers=headers)
@@ -161,7 +169,7 @@ def test_an_analyst_cannot_request(env):
     client, app, _ = env
     headers = _user(client, app, "soc", requested_role="analyst")
     user_id = _listed(client, "soc")["id"]
-    client.post(f"{_ADMIN}/{user_id}/role-request", json={"decision": "approve"}, headers=_admin(client))
+    client.post(f"{_ADMIN}/{user_id}/role-request", json={"decision": "approve"}, headers=_manager(client, app))
     headers = _login(client, "soc", _PASSWORD)
     resp = client.post(_REQUEST, json={"role": "analyst"}, headers=headers)
     assert resp.status_code == 409 and _type(resp) == "role-request-not-allowed"

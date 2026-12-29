@@ -40,8 +40,10 @@ from ..conftest import set_stored_key
 _PASSWORD = "Correct-Horse-Battery-9"
 _AUTH = "/api/v1/auth"
 _KEYS = "/api/v1/me/provider-keys"
-_OLD = "old" + secrets.token_hex(30)
-_NEW = "new" + secrets.token_hex(30)
+# Fixed fakes without digits or the letters a-f: a random hex key now and then
+# shares four characters with the (hex) request id of a response.
+_OLD = "ZQXJKVWZ" + "QJXVZKWQ" * 6 + "XZVQJ"
+_NEW = "HWYQMXGK" + "YWHXQGMK" * 6 + "GQYMH"
 
 
 class _Mailer:

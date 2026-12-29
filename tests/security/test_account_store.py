@@ -503,8 +503,8 @@ def test_guarded_updates_are_atomic(store):
     """The admin guard is part of the UPDATE, not a separate earlier read."""
     target = _user(store, username="target1", email="t@example.com")
     store.set_role(target.id, "admin")            # promoted concurrently
-    assert store.set_role(target.id, "user", protect_admin=True) is None
-    assert store.set_active(target.id, False, protect_admin=True) is None
+    assert store.set_role(target.id, "user", target_roles=("user", "analyst")) is None
+    assert store.set_active(target.id, False, target_roles=("user", "analyst")) is None
     assert store.get_by_id(target.id).role == "admin"
     assert store.get_by_id(target.id).is_active is True
     # Self-protection and pending-request checks are atomic too.

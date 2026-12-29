@@ -8,6 +8,10 @@ değişikliklerini (rol, SOC kararı, durum, silme), hesap sahibinin kendi
 hesabını silmesini, MFA ve güvenlik olaylarını tutar; e-posta, parola, kod
 veya secret içermez.
 
+``system`` bütün kayıtları görür. ``manager`` yalnızca user / analyst
+hesaplarıyla ilgili kayıtları ve duyuruları görür; süzgeç sorgunun içindedir,
+gizli kayıtlar ``total`` değerine de girmez.
+
 ``GET {api_prefix}/admin/audit/export`` aynı süzgeçlerle CSV indirir (yalnızca
 ``system`` yönetici).
 """
@@ -36,6 +40,7 @@ from ..security.auth import AuthUnavailableError
 from ..security.user_auth import (
     AuthenticatedUser,
     account_store,
+    is_system_admin,
     require_admin_user,
     require_system_admin,
 )
@@ -130,8 +135,11 @@ def list_audit(
     ),
     since: Optional[str] = Query(None, pattern=_UTC_PATTERN, description="UTC, dahil"),
     until: Optional[str] = Query(None, pattern=_UTC_PATTERN, description="UTC, hariç"),
-    _actor: AuthenticatedUser = Depends(_admin),
+    actor: AuthenticatedUser = Depends(_admin),
+    settings: WebSettings = Depends(get_settings),
 ) -> AuditPage:
+    """The system administrator sees every record; a manager those about user
+    and analyst accounts and the announcement (rows and ``total`` alike)."""
     start, end = _range(since, until)
     store = account_store(request)
     if store is None:
@@ -139,7 +147,7 @@ def list_audit(
     try:
         records, total = store.list_audit(
             limit=limit, offset=offset, actions=action, account_id=account_id,
-            since=start, until=end,
+            since=start, until=end, manager_view=not is_system_admin(settings, actor),
         )
     except AccountStoreUnavailable as exc:
         raise AuthUnavailableError("Hesap işlemleri geçici olarak kullanılamıyor.") from exc

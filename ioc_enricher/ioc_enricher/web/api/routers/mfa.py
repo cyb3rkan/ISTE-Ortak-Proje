@@ -108,7 +108,7 @@ def _user(request: Request, settings: WebSettings = Depends(get_settings)) -> Au
 def _stored(user: AuthenticatedUser) -> int:
     if user.account_id is None:
         raise StoredAccountRequiredError(
-            "Başlangıç yöneticisinin ikinci adımı ortam değişkeniyle "
+            "Sistem Yöneticisinin ikinci adımı ortam değişkeniyle "
             "(IOC_WEB_BOOTSTRAP_ADMIN_TOTP_SECRET) yapılandırılır."
         )
     return user.account_id

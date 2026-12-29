@@ -25,6 +25,8 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 | 401  | `authentication-required`     | Geçersiz kullanıcı adı/e-posta veya parola (genel mesaj). |
 | 403  | `email-not-verified`          | Parola doğru ama e-posta doğrulanmamış. Giriş yapılamaz. |
 | 403  | `system-admin-required`       | İşlem yalnızca `system` seviyesindeki yöneticiye açık. |
+| 403  | `manager-admin-required`      | İşlem yalnızca `manager` seviyesindeki yöneticiye açık: SOC kararı, `user` ↔ `analyst` değişimi, `user` / `analyst` hesap işlemleri, duyuru yazma. `system` alır. |
+| 403  | `admin-analysis-not-allowed`  | `admin` rolündeki oturum (iki seviye de) analiz başlatamaz, provider key kaydedemez ve doğrulayamaz. |
 | 403  | `registration-closed`         | Yeni kayıtlar yönetici panelinden kapatılmış. |
 | 404  | `http-404`                    | Kullanıcı auth'u kapalı; `POST /register` için ayrıca kayıt sunucu yapılandırmasında (env) kapalı. Doğrulama/sıfırlama uçları kayıt kapalıyken de mevcut hesaplar için çalışır. |
 | 403  | `stored-account-required`     | İşlem kayıtlı (veritabanındaki) bir hesap ister; env başlangıç yöneticisi alır. |
@@ -55,7 +57,7 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 |-----------|--------------------|-------|
 | `user`    | Normal Kullanıcı   | Korumalı rotalar (enrich, toplu analiz, raporlar, sağlayıcılar); sade rapor görünümü. |
 | `analyst` | SOC Ekip Üyesi     | `user` ile aynı API yetkileri; teknik rapor görünümü. |
-| `admin`   | Yönetici           | Yukarıdakiler + yönetim uçları; kapsamı `admin_level` belirler (bkz. [Yönetici seviyeleri](#yönetici-seviyeleri)). |
+| `admin`   | Yönetici           | Yönetim uçları; kapsamı `admin_level` belirler (bkz. [Yönetici seviyeleri](#yönetici-seviyeleri)). **Analiz yapamaz**, provider key kaydedemez ve doğrulayamaz (403 `admin-analysis-not-allowed`). Kendi eski raporlarını okuyabilir. |
 
 Public kayıt **her zaman** `user` rolü verir. Kayıtta SOC (`analyst`)
 seçilirse bu yalnızca **talep** olarak kaydedilir; yönetici onaylayana kadar
@@ -281,21 +283,28 @@ iptal edilir.
 
 | İşlem | Uç nokta | `manager` | `system` |
 |-------|----------|:---------:|:--------:|
-| Hesapları listeleme | `GET /admin/users` | ✓ | ✓ |
-| `user` / `analyst` rolü verme, SOC talebi kararı | `POST /admin/users/{id}/role`, `/role-request` | ✓ (admin hesabı hariç) | ✓ |
-| `admin` rolü verme, admin hesaplarını değiştirme | aynı uçlar | 403 `admin-protected` | ✓ |
-| Durum değiştirme (isteğe bağlı neden) | `POST /admin/users/{id}/status` | ✓ (admin hesabı hariç) | ✓ |
-| Oturumları kapatma | `POST /admin/users/{id}/sessions/revoke` | ✓ (admin hesabı hariç) | ✓ |
-| Parola sıfırlama e-postası | `POST /admin/users/{id}/password-reset` | ✓ (admin hesabı hariç) | ✓ |
-| MFA sıfırlama | `POST /admin/users/{id}/mfa/reset` | ✓ (admin hesabı hariç) | ✓ |
-| Duyuru yazma / kaldırma | `PUT`, `DELETE /admin/announcement` | ✓ | ✓ |
-| Denetim kaydını okuma | `GET /admin/audit` | ✓ | ✓ |
+| Hesapları listeleme (tüm hesaplar) | `GET /admin/users` | ✓ | ✓ |
+| SOC talebi kararı | `POST /admin/users/{id}/role-request` | ✓ | 403 `manager-admin-required` |
+| `user` ↔ `analyst` değişimi | `POST /admin/users/{id}/role` | ✓ | 403 `manager-admin-required` |
+| Hesabı `admin` yapma, admin'i `user` / `analyst`'e döndürme | `POST /admin/users/{id}/role` | 403 `admin-protected` | ✓ |
+| `user` / `analyst` hesabında durum, oturum kapatma, parola sıfırlama, MFA sıfırlama | `POST /admin/users/{id}/status`, `/sessions/revoke`, `/password-reset`, `/mfa/reset` | ✓ | 403 `manager-admin-required` |
+| `admin` hesabında aynı işlemler | aynı uçlar | 403 `admin-protected` | ✓ |
+| Hesap silme (her rol) | `DELETE /admin/users/{id}` | 403 `system-admin-required` | ✓ |
+| Duyuru yazma / kaldırma | `PUT`, `DELETE /admin/announcement` | ✓ | 403 `manager-admin-required` |
+| Denetim kaydını okuma | `GET /admin/audit` | yalnızca `user` / `analyst` işlemleri ve duyurular | tamamı |
 | Denetim kaydını CSV indirme | `GET /admin/audit/export` | 403 `system-admin-required` | ✓ |
-| Hesap silme | `DELETE /admin/users/{id}` | 403 `system-admin-required` | ✓ |
 | Önbelleği temizleme | `DELETE /cache?confirm=true` | 403 `system-admin-required` | ✓ |
 | Sistem özeti | `GET /admin/system` | 403 `system-admin-required` | ✓ |
 | Kayıtları aç / kapat | `PUT /admin/settings/registration` | 403 `system-admin-required` | ✓ |
+| Analiz, provider key kaydetme / doğrulama | `POST /enrich`, `/enrich/batch`, `/me/provider-keys/…` | 403 `admin-analysis-not-allowed` | 403 `admin-analysis-not-allowed` |
 | Duyuruyu okuma | `GET /announcement` | ✓ | ✓ (oturum açmış herkes) |
+
+Hedefin rolü `UPDATE` ifadesinin içinde de denetlenir: rol istek sürerken
+değişirse işlem yapılmaz ve yeni role uygun 403 döner.
+
+SOC taleplerini karara bağlayacak ve duyuru yazacak en az bir `manager`
+gerekir (MFA zorunluyken MFA'sı açık olmalıdır). Yeni kurulumda `system`,
+kayıtlı bir hesabı `admin` yapar.
 
 `DELETE /cache` için admin API key (`X-Admin-API-Key`) yolu değişmedi.
 Kimse kendi hesabına işlem yapamaz (403 `self-action-forbidden`). Seviye
@@ -327,13 +336,13 @@ Env tabanlı başlangıç (bootstrap) admin listede yer almaz.
 | Uç nokta | İstek | Yanıt |
 |----------|-------|-------|
 | `GET /admin/users` | — | **200** `{ "users": AdminUser[] }` |
-| `POST /admin/users/{id}/role` | `{ "role": "user" \| "analyst" \| "admin" }` | **200** `AdminUser` (bekleyen talep kapanır) |
+| `POST /admin/users/{id}/role` | `{ "role": "user" \| "analyst" \| "admin" }` | **200** `AdminUser` (`admin` yapma dahil, bekleyen talep kapanır) |
 | `POST /admin/users/{id}/role-request` | `{ "decision": "approve" \| "reject" }` | **200** `AdminUser` |
 | `POST /admin/users/{id}/status` | `{ "is_active": bool, "reason"?: str }` | **200** `AdminUser` |
 | `POST /admin/users/{id}/sessions/revoke` | — | **200** `{ "revoked": true, "id": 7 }` |
 | `POST /admin/users/{id}/password-reset` | — | **202** `{ "status": "accepted", "id": 7 }` |
 | `POST /admin/users/{id}/mfa/reset` | — | **200** `{ "mfa_reset": true, "id": 7, "email_delivery": "configured" \| "not_configured" }` |
-| `DELETE /admin/users/{id}` (yalnızca `system`) | — | **200** `{ "deleted": true, "id": 7 }` |
+| `DELETE /admin/users/{id}?release_username=false` (yalnızca `system`) | — | **200** `{ "deleted": true, "id": 7 }` |
 | `GET /admin/audit?limit=50&offset=0` | — | **200** `{ "entries": [...], "total", "limit", "offset" }` (en yeni önce; `limit` 1–200) |
 
 **Durum nedeni (`reason`).** İsteğe bağlı, en fazla 120 karakter, tek satır
@@ -372,13 +381,37 @@ Silme: yalnızca `system` (manager 403 `system-admin-required`; kontrol
 `DELETE` ifadesinin içinde). Kodlar, provider key'leri ve
 MFA kayıtları da silinir; oturumlar sona erer; kullanıcı adı 24 saat ayrılır
 (başkası hemen aynı adla kayıt olup hesabı taklit edemez).
+İsteğe bağlı `release_username` sorgu parametresi (`true` | `false`, varsayılan
+`false`, geçersiz değer 422) `true` ise ad beklemeden açılır ve denetim kaydının
+`detail` alanına `username_released=true` eklenir. Aynı adla açılan hesap yeni
+bir `id` alır; eski hesabın oturumlarına, raporlarına, önbelleğine ve
+key'lerine erişemez.
+
+**`manager` görünümü.** `manager` yalnızca şu kayıtları görür; diğerleri ne
+`entries` ne de `total` içinde yer alır, hiçbir filtre (`account_id` dahil)
+onları ele vermez:
+
+- `user` / `analyst` hesaplarında yapılan işlemler: `role`, `role-request`,
+  `status`, `delete`, `sessions-revoke`, `password-reset-email`, `mfa-reset`.
+- Bu hesapların kendi işlemleri: `role-request-submitted`,
+  `account-self-delete`, `mfa-enable`, `mfa-disable`, `mfa-throttled`,
+  `provider-key-duplicate`. İşlemi yapana göre karar verilir; yapan admin veya
+  env yöneticisiyse ya da belirlenemiyorsa kayıt gizlidir.
+- `announcement-set` ve `announcement-clear`.
+
+Şu an admin olan veya admin iken silinen hesabın bütün kayıtları gizlidir.
+Rolü geri alınmış bir hesabın admin olduğu döneme ait kayıtları ile admin
+yapma / geri alma kayıtları da gizli kalır; önceki ve sonraki kayıtları görünür.
+`registration`, `cache-clear`, `audit-export` ve ileride eklenecek yeni işlem
+türleri de gizlidir. Kayıt `id`'leri ortak sayaçtan gelir: aradaki
+boşluklar başka kayıtların varlığını gösterir, içeriğini göstermez.
 
 Denetim kaydı satırı: `{ "id", "at", "actor", "actor_account_id" (bootstrap için
 null), "target_id", "target_username", "target_exists", "action", "detail" }`.
 `target_username` olay anındaki addır; adı saklanmamış eski kayıtlarda mevcut
 hesabın adı, hesap da yoksa null (hesabı hedeflemeyen kayıtlarda da null). `target_exists` hesabın hâlâ var olduğunu söyler. `action`: `role` (`user->analyst`),
 `role-request` (`approve: user->analyst` | `reject`), `status`
-(`active->inactive`, varsa `; reason=…`), `delete` (`username=… role=…`), `mfa-enable`,
+(`active->inactive`, varsa `; reason=…`), `delete` (`username=… role=…`, varsa ` username_released=true`), `mfa-enable`,
 `mfa-disable`, `sessions-revoke`, `password-reset-email`, `mfa-reset`,
 `registration` (`open->closed`), `announcement-set` (`level=… until=…`, metin
 yazılmaz), `announcement-clear`, `cache-clear` ve `audit-export`
@@ -396,6 +429,7 @@ Hatalar:
 - 403 `self-action-forbidden` — yönetici kendi hesabını değiştiremez.
 - 403 `admin-protected` — admin hesaplarını değiştirmek ve `admin` rolünü vermek yalnızca bootstrap admin'e açık.
 - 403 `system-admin-required` — işlem yalnızca `system` yöneticiye açık.
+- 403 `manager-admin-required` — işlem yalnızca `manager` yöneticiye açık (`system`, `user` / `analyst` hesabını yönetemez).
 - 403 `authentication-forbidden` — işlemi yapan yönetici, istek sürerken rolünü kaybetti veya pasifleştirildi.
 - 404 `http-404` — kullanıcı bulunamadı. 409 `no-pending-request` — bekleyen talep yok. 422 — geçersiz gövde veya `id`.
 
@@ -447,8 +481,8 @@ En fazla bir duyuru vardır; yenisi eskisinin yerine geçer.
 | Uç nokta | Yetki | İstek | Yanıt |
 |----------|-------|-------|-------|
 | `GET /announcement` | oturum açmış herkes | — | **200** `{ "announcement": Announcement \| null }` |
-| `PUT /admin/announcement` | `system`, `manager` | `{ "message": str, "level": "info" \| "warning", "expires_at"?: str \| null }` | **200** `{ "announcement": Announcement }` |
-| `DELETE /admin/announcement` | `system`, `manager` | — | **200** `{ "cleared": bool }` (`false`: duyuru yoktu) |
+| `PUT /admin/announcement` | `manager` | `{ "message": str, "level": "info" \| "warning", "expires_at"?: str \| null }` | **200** `{ "announcement": Announcement }` |
+| `DELETE /admin/announcement` | `manager` | — | **200** `{ "cleared": bool }` (`false`: duyuru yoktu) |
 
 `Announcement`:
 ```json
@@ -461,8 +495,14 @@ En fazla bir duyuru vardır; yenisi eskisinin yerine geçer.
 
 ## Kullanıcının kendi provider API key'leri — `/me/provider-keys`
 
-Oturum açmış **kayıtlı** hesap (her rol) yalnızca kendi key'lerini yönetir.
-Env tabanlı başlangıç yöneticisi için 403 `stored-account-required`; token
+Oturum açmış **kayıtlı** hesap yalnızca kendi key'lerini yönetir. `admin`
+rolündeki hesap key kaydedemez ve doğrulayamaz (403
+`admin-analysis-not-allowed`); kayıtlı key'leri silinmez, onları listeleyebilir
+ve silebilir, rolü `user` / `analyst`'e dönünce yeniden kullanabilir. Doğrulama
+sürerken hesap admin yapılırsa sonuç yazılmaz.
+Env tabanlı başlangıç yöneticisi listeleme ve silmede 403
+`stored-account-required`, kaydetme ve doğrulamada 403
+`admin-analysis-not-allowed` alır; token
 yoksa (veya yalnızca `X-API-Key` varsa) 401. Kullanıcı auth'u kapalıysa 404.
 
 `ProviderKey`:
@@ -482,8 +522,9 @@ Ham key **hiçbir yanıtta dönmez**; `last4` yalnızca 16+ karakterli key'lerde
 | `POST /me/provider-keys/{provider}/check` | — | **200** `ProviderKey` (gerçek provider sonucu) |
 | `DELETE /me/provider-keys/{provider}` | — | **200** `ProviderKey` (`not_configured`) |
 
-Hatalar: 422 (biçim / bilinmeyen provider), 403 `stored-account-required`
-(env başlangıç yöneticisi), 409 `provider-key-in-use` (key başka bir hesapta
+Hatalar: 422 (biçim / bilinmeyen provider), 403 `admin-analysis-not-allowed`
+(kaydetme ve `/check`; admin rolü), 403 `stored-account-required` (listeleme ve
+silme; env başlangıç yöneticisi), 409 `provider-key-in-use` (key başka bir hesapta
 kayıtlı — yalnızca kaydetmede), 409 `provider-key-not-configured` (kayıtlı key
 yokken doğrulama), 503 `authentication-unavailable` (şifreleme anahtarı
 yapılandırılmamış — key kaydedilmez), 429 `rate-limit` (aşağıya bakın).
@@ -542,8 +583,8 @@ yalnızca provider, süre ve hatanın türü yer alır (`timeout`, `dns`, `tls`,
 `provider_unreachable`, `unexpected_error`) `verified` kalır; yalnızca
 provider'ın reddi (`invalid`, `permission_denied`) bu durumu kaldırır.
 
-**Analizde kullanım (sıkı mod).** Oturum açmış bir kullanıcı (yöneticiler
-dahil) analizi **yalnızca kendi doğrulanmış (`verified`) key'leriyle** yapar.
+**Analizde kullanım (sıkı mod).** Oturum açmış bir `user` veya
+`analyst` analizi **yalnızca kendi doğrulanmış (`verified`) key'leriyle** yapar.
 Sunucu (`.env`) key'i yedek değildir: key'i olmayan provider o analizde
 sorgulanmaz. Kaydedilmiş ama doğrulanmamış, doğrulaması başarısız olmuş veya
 çözülemeyen key'ler kullanılmaz.
@@ -551,8 +592,11 @@ sorgulanmaz. Kaydedilmiş ama doğrulanmamış, doğrulaması başarısız olmu�
 - Hiç doğrulanmış key yoksa `/enrich` ve `/enrich/batch` **403**
   `provider-key-required` döner. Kontrol rota çalışmadan önce yapılır: IOC
   kotasından birim düşülmez, hiçbir provider çağrılmaz.
-- Env başlangıç yöneticisi key saklayamadığı için analizde **403**
-  `stored-account-required` alır.
+- `admin` rolündeki oturum (iki seviye de) her durumda **403**
+  `admin-analysis-not-allowed` alır; kota düşülmez, provider çağrılmaz.
+- Rol, istek kabul edilirken okunur. Hesap bir analiz (toplu analiz dahil)
+  sürerken admin yapılırsa başlamış istek tamamlanabilir ve sonucu döner;
+  sonraki her analiz isteği 403 alır.
 - Doğrulanmış key'ler var ama hiçbiri bu IOC türünü desteklemiyorsa (örneğin
   yalnızca ZeroBounce key'i olan bir kullanıcının IP analizi) **422** `validation` döner; mesaj, türü
   destekleyen provider'ları sayar. Toplu analizde bu, ilgili öğenin

@@ -9,7 +9,8 @@ JWT'si ile):
 - ``POST /admin/users/{id}/role``               — rol atar (``user`` | ``analyst`` | ``admin``).
 - ``POST /admin/users/{id}/role-request``       — bekleyen SOC talebini onaylar / reddeder.
 - ``POST /admin/users/{id}/status``             — hesabı etkinleştirir / pasifleştirir.
-- ``DELETE /admin/users/{id}``                   — hesabı siler (yalnızca system).
+- ``DELETE /admin/users/{id}``                   — hesabı siler (yalnızca system;
+  ``release_username=true`` kullanıcı adını hemen serbest bırakır).
 - ``POST /admin/users/{id}/sessions/revoke``    — hesabın tüm oturumlarını kapatır.
 - ``POST /admin/users/{id}/password-reset``     — parola sıfırlama e-postası gönderir.
 - ``POST /admin/users/{id}/mfa/reset``          — ikinci adımı kaldırır, sahibine haber verir.
@@ -20,8 +21,12 @@ JWT'si ile):
 Yetki kuralları (sunucu tarafında zorlanır):
 
 - Yönetici kendi hesabını değiştiremez (``self-action-forbidden``).
-- Admin hesaplarını değiştirmek ve ``admin`` rolünü vermek yalnızca env tabanlı
-  bootstrap admin'e açıktır (``admin-protected``).
+- ``manager`` yalnızca ``user`` / ``analyst`` hesaplarını yönetir: SOC talebi,
+  bu iki rol arasında değişim, durum, oturum, parola ve MFA sıfırlama. Admin
+  hesabına dokunamaz, ``admin`` rolü veremez (``admin-protected``).
+- ``system`` bir hesabı admin yapar, admin'i geri döndürür ve aynı hesap
+  işlemlerini yalnızca admin hesaplarında yapar; ``user`` / ``analyst``
+  hesaplarında ``manager-admin-required`` alır. Silme her hesapta ona aittir.
 - Rol ve durum değişiklikleri mevcut oturumlara hemen yansır: her istek hesabın
   güncel rolünü / durumunu okur.
 
@@ -34,9 +39,9 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
-from typing import List, Literal, Optional, Union
+from typing import List, Literal, Optional, Tuple, Union
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -45,6 +50,7 @@ from ..deps import get_settings
 from ..middleware.rate_limit import too_many_requests
 from ..security.account_store import (
     PURPOSE_PASSWORD_RESET,
+    STORED_ROLES,
     AccountRecord,
     AccountStore,
     AccountStoreUnavailable,
@@ -56,6 +62,7 @@ from ..security.auth import (
     AuthForbiddenError,
     AuthUnavailableError,
     EmailNotConfiguredError,
+    ManagerAdminRequiredError,
     MfaStateError,
     NoPendingRequestError,
     PasswordResetNotAllowedError,
@@ -68,6 +75,7 @@ from ..security.user_auth import (
     is_reserved_username,
     is_system_admin,
     require_admin_user,
+    require_manager_admin,
     require_system_admin,
 )
 from .accounts import (
@@ -199,6 +207,15 @@ def _system_actor(
     return actor
 
 
+def _manager_actor(
+    request: Request, settings: WebSettings = Depends(get_settings)
+) -> AuthenticatedUser:
+    """Like :func:`_admin_actor`, for stored admins ("manager") only."""
+    actor = _admin_actor(request, settings)
+    require_manager_admin(settings, actor)
+    return actor
+
+
 def _store(request: Request) -> AccountStore:
     store = account_store(request)
     if store is None:
@@ -214,27 +231,54 @@ def _target(store: AccountStore, user_id: int) -> AccountRecord:
     return record
 
 
+_MEMBER_ROLES = tuple(role for role in STORED_ROLES if role != ROLE_ADMIN)
+
+
+def _target_roles(
+    settings: WebSettings, actor: AuthenticatedUser, new_role: Optional[str] = None
+) -> Tuple[str, ...]:
+    """The roles of the accounts *actor* may change: managers user / analyst
+    accounts, the system admin admin accounts — and any account, to make it
+    an admin (*new_role*)."""
+    if not is_system_admin(settings, actor):
+        return _MEMBER_ROLES
+    return STORED_ROLES if new_role == ROLE_ADMIN else (ROLE_ADMIN,)
+
+
+def _not_self(actor: AuthenticatedUser, target: AccountRecord) -> None:
+    if target.username == actor.username:
+        raise SelfActionForbiddenError("Kendi hesabınızı buradan değiştiremezsiniz.")
+
+
 def _guard(
     settings: WebSettings,
     actor: AuthenticatedUser,
     target: AccountRecord,
     *,
-    grants_admin: bool = False,
+    new_role: Optional[str] = None,
 ) -> None:
-    if target.username == actor.username:
-        raise SelfActionForbiddenError("Kendi hesabınızı buradan değiştiremezsiniz.")
-    if (target.role == ROLE_ADMIN or grants_admin) and not is_system_admin(settings, actor):
+    _not_self(actor, target)
+    allowed = target.role in _target_roles(settings, actor, new_role)
+    if is_system_admin(settings, actor):
+        if not allowed:
+            raise ManagerAdminRequiredError(
+                "Kullanıcı ve SOC analisti hesaplarını yalnızca Yönetici hesapları "
+                "yönetir; Sistem Yöneticisi bu işlemi yapamaz."
+            )
+    elif not allowed or new_role == ROLE_ADMIN:
         raise AdminProtectedError(
-            "Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir."
+            "Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir."
         )
 
 
-def _guards(settings: WebSettings, actor: AuthenticatedUser) -> dict:
+def _guards(
+    settings: WebSettings, actor: AuthenticatedUser, new_role: Optional[str] = None
+) -> dict:
     """The same rules as :func:`_guard`, enforced inside the UPDATE itself so a
     concurrent change between the check and the write cannot slip through. A
     stored admin must also still be an active admin at that moment."""
     return {
-        "protect_admin": not is_system_admin(settings, actor),
+        "target_roles": _target_roles(settings, actor, new_role),
         "not_username": actor.username,
         "actor_id": actor.account_id,
     }
@@ -252,12 +296,12 @@ def _still_admin(store: AccountStore, actor: AuthenticatedUser) -> None:
 
 def _refused(
     store: AccountStore, settings: WebSettings, actor: AuthenticatedUser, user_id: int,
-    *, pending_required: bool = False,
+    *, pending_required: bool = False, new_role: Optional[str] = None,
 ) -> None:
     """An atomic update matched no row: re-read and raise the reason."""
     _still_admin(store, actor)
     current = _target(store, user_id)  # 404 if it disappeared
-    _guard(settings, actor, current)
+    _guard(settings, actor, current, new_role=new_role)
     if pending_required and not current.requested_role:
         raise NoPendingRequestError("Bu hesap için bekleyen bir rol talebi yok.")
     raise HTTPException(status_code=409, detail="Hesap bu sırada değişti; yeniden deneyin.")
@@ -311,13 +355,13 @@ def set_role(
     store = _store(request)
     try:
         target = _target(store, user_id)
-        _guard(settings, actor, target, grants_admin=payload.role == ROLE_ADMIN)
+        _guard(settings, actor, target, new_role=payload.role)
         updated = store.set_role(
-            target.id, payload.role, **_guards(settings, actor),
+            target.id, payload.role, **_guards(settings, actor, payload.role),
             audit=_entry(actor, "role", f"{target.role}->{payload.role}"),
         )
         if updated is None:
-            _refused(store, settings, actor, user_id)
+            _refused(store, settings, actor, user_id, new_role=payload.role)
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
     _audit(request, actor, updated, f"role={payload.role}")
@@ -332,7 +376,7 @@ def decide_role_request(
     payload: RoleRequestDecision,
     request: Request,
     user_id: int = UserId,
-    actor: AuthenticatedUser = Depends(_admin_actor),
+    actor: AuthenticatedUser = Depends(_manager_actor),
     settings: WebSettings = Depends(get_settings),
 ) -> AdminUser:
     store = _store(request)
@@ -395,25 +439,33 @@ def set_status(
 def delete_user(
     request: Request,
     user_id: int = UserId,
+    release_username: bool = Query(
+        False, description="Kullanıcı adını 24 saat beklemeden yeniden kullanıma aç"
+    ),
     actor: AuthenticatedUser = Depends(_system_actor),
-    settings: WebSettings = Depends(get_settings),
 ) -> Deleted:
-    """Delete an account (its codes, provider keys and MFA go with it). For
-    the system administrator only; the username is held for a day so nobody
-    can take it over at once."""
+    """Delete an account of any role (its codes, provider keys and MFA go with
+    it). For the system administrator only; the username is held for a day so
+    nobody can take it over at once, unless ``release_username`` is set."""
     store = _store(request)
     try:
         target = _target(store, user_id)
-        _guard(settings, actor, target)
+        _not_self(actor, target)
         deleted = store.delete_user(
-            target.id, **_guards(settings, actor),
-            audit=_entry(actor, "delete", f"username={target.username} role={target.role}"),
+            target.id, not_username=actor.username, release_username=release_username,
+            audit=_entry(actor, "delete", None),  # the store adds name and role
         )
         if deleted is None:
-            _refused(store, settings, actor, user_id)
+            _target(store, user_id)  # 404: deleted by another request
+            raise HTTPException(
+                status_code=409, detail="Hesap bu sırada değişti; yeniden deneyin."
+            )
     except AccountStoreUnavailable as exc:
         raise _unavailable(exc) from exc
-    _audit(request, actor, deleted, "deleted")
+    _audit(
+        request, actor, deleted,
+        "deleted username_released=true" if release_username else "deleted",
+    )
     return Deleted(id=deleted.id)
 
 

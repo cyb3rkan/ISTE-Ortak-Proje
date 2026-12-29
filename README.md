@@ -139,7 +139,8 @@ OpenAPI docs (`/docs`, `/redoc`, `/openapi.json`) are served at
 - Report detail follows the account role and is applied by the API itself
   (`/enrich`, `/enrich/batch`, `/reports/{id}`): `user` accounts receive the
   plain report (technical fields are not sent), `analyst` (SOC) accounts and
-  API-key integrations the full technical report, and `admin` accounts the
+  API-key integrations the full technical report. `admin` accounts cannot
+  analyse; reports they saved before becoming an administrator are served as the
   technical report plus an operations block (`meta.admin`: timings, provider
   outcomes, cache state, which providers ran on the account's own keys — never
   key material). `meta.audience` names the view. A markdown report saved for
@@ -314,7 +315,23 @@ a JS bundle is public. Instead the backend provides a proper user-auth flow:
   readable by JS. Used to transparently mint new access tokens.
 - **CSRF protection** — a readable CSRF cookie is echoed back in an
   `X-CSRF-Token` header on `refresh`/`logout` (double-submit pattern).
-- **Roles** — `admin` and `analyst`; admin endpoints require the admin role.
+- **Roles** — `user`, `analyst` (SOC) and `admin`. Administrators have two
+  levels, and neither may analyse IOCs or save / check provider keys (403
+  `admin-analysis-not-allowed`):
+  - *Manager* (`manager`, a stored account with the admin role) — `user` and
+    `analyst` accounts only: SOC requests, switching between these two roles,
+    enable / disable, end sessions, password-reset e-mail, MFA reset; the
+    announcement; audit records about those accounts and the announcement.
+  - *System Administrator* (`system`, the env bootstrap admin) — makes an
+    account an administrator and reverts it, runs the same account operations
+    on administrator accounts only, deletes any account
+    (`?release_username=true` frees the name at once instead of after 24 h),
+    and has the system status, registration switch, cache and the full audit
+    log with CSV export. Manager operations return 403
+    `manager-admin-required`.
+
+  SOC requests and announcements therefore need at least one manager, with MFA
+  enabled unless `IOC_WEB_REQUIRE_ADMIN_MFA=false`.
 - The existing API-key auth is **unchanged** and still works for
   server-to-server callers.
 

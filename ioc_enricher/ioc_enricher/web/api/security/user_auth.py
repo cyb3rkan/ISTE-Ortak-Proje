@@ -36,11 +36,13 @@ from ...settings import WebSettings
 from ..deps import get_settings
 from . import totp
 from .auth import (
+    AdminAnalysisNotAllowedError,
     AuthForbiddenError,
     AuthRequiredError,
     AuthUnavailableError,
     MfaRequiredError,
     Principal,
+    ManagerAdminRequiredError,
     SystemAdminRequiredError,
     anonymous,
 )
@@ -632,7 +634,25 @@ def admin_level(settings: WebSettings, user: AuthenticatedUser) -> Optional[str]
 def require_system_admin(settings: WebSettings, user: AuthenticatedUser) -> None:
     if not is_system_admin(settings, user):
         raise SystemAdminRequiredError(
-            "Bu işlem yalnızca başlangıç (sistem) yöneticisine açıktır."
+            "Bu işlem yalnızca Sistem Yöneticisine açıktır."
+        )
+
+
+def require_manager_admin(settings: WebSettings, user: AuthenticatedUser) -> None:
+    """For a user who already passed :func:`require_admin_user`."""
+    if admin_level(settings, user) != ADMIN_LEVEL_MANAGER:
+        raise ManagerAdminRequiredError(
+            "Bu işlem yalnızca Yönetici hesaplarına açıktır; Sistem Yöneticisi yapamaz."
+        )
+
+
+def refuse_admin_analysis(user: AuthenticatedUser) -> None:
+    """Administrators of either level do not analyse, nor store or check
+    provider keys (keys saved before stay, unused, for when the role ends)."""
+    if user.role == ROLE_ADMIN:
+        raise AdminAnalysisNotAllowedError(
+            "Yönetici hesapları IOC analizi yapamaz, provider key kaydedemez ve "
+            "doğrulayamaz. Bunun için kullanıcı veya SOC analisti hesabı kullanın."
         )
 
 

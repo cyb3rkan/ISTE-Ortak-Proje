@@ -379,7 +379,7 @@ def delete_account(
     _check_current(record, payload.current_password)
     if record.role == "admin":
         raise AdminProtectedError(
-            "Yönetici hesabı kendini silemez; önce başlangıç yöneticisi rolünü değiştirmelidir."
+            "Yönetici hesabı kendini silemez; önce Sistem Yöneticisi rolünü değiştirmelidir."
         )
     try:
         deleted = store.delete_own_account(

@@ -136,6 +136,18 @@ class SystemAdminRequiredError(AuthForbiddenError):
     err_type = "system-admin-required"
 
 
+class ManagerAdminRequiredError(AuthForbiddenError):
+    """The operation is reserved for managers (stored administrators)."""
+
+    err_type = "manager-admin-required"
+
+
+class AdminAnalysisNotAllowedError(AuthForbiddenError):
+    """Administrators neither analyse IOCs nor store or check provider keys."""
+
+    err_type = "admin-analysis-not-allowed"
+
+
 class PasswordResetNotAllowedError(AuthError):
     """No reset mail for an inactive account or an unverified address."""
 

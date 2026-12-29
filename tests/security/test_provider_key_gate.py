@@ -7,8 +7,8 @@ docs: "kullanıcı kendi doğrulanmış key'i olmadan analiz yaptıramaz").
   server keys are never a fallback.
 * Without a usable key the request is refused (403 provider-key-required)
   before any provider is called and before any IOC unit is charged.
-* The bootstrap admin cannot store keys, so it is refused with a message that
-  points to a registered account.
+* Administrators (the bootstrap admin included) do not analyse at all: 403
+  admin-analysis-not-allowed (see test_admin_separation).
 * API-key (server-to-server) clients are exempt and keep the server keys.
 * The cache namespace changes with the set of verified providers, so a result
   produced with fewer providers is not served after a key is added.
@@ -152,8 +152,8 @@ def test_a_key_that_is_not_verified_is_not_enough(env, status):
 def test_bootstrap_admin_is_told_to_use_a_registered_account(env):
     client, _, fake = env
     resp = client.post(_ENRICH, json={"ioc": "8.8.8.8"}, headers=_admin(client))
-    assert resp.status_code == 403 and _type(resp) == "provider-key-required"
-    assert "kayıtlı bir hesap" in resp.json()["detail"]
+    assert resp.status_code == 403 and _type(resp) == "admin-analysis-not-allowed"
+    assert "analisti hesabı" in resp.json()["detail"]
     assert fake.enrich_contexts == []
 
 

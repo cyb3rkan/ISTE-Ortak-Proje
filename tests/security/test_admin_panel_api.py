@@ -21,7 +21,7 @@ from ioc_enricher.web.api.security.account_store import (
 
 from .test_admin_mfa_api import _build as _build_with_mfa
 from .test_admin_audit_api import (  # noqa: F401  (fixtures)
-    _AUDIT, _AUTH, _PASSWORD, _USERS, _audit, _bearer, _register, _root, admin_hash, env,
+    _AUDIT, _AUTH, _PASSWORD, _USERS, _audit, _bearer, _boss, _register, _root, admin_hash, env,
 )
 
 
@@ -88,7 +88,7 @@ def test_a_deleted_account_keeps_its_name_in_the_log(env):
     client, app = env
     user_id = _register(client, app)
     root = _root(client)
-    client.post(f"{_USERS}/{user_id}/role", headers=root, json={"role": "analyst"})
+    client.post(f"{_USERS}/{user_id}/role", headers=_boss(client, app), json={"role": "analyst"})
     before = _audit(client, root)["entries"][0]
     assert (before["target_username"], before["target_exists"]) == ("ayse", True)
     client.delete(f"{_USERS}/{user_id}", headers=root)

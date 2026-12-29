@@ -10,6 +10,10 @@ oturum açmış, kayıtlı hesap; her kullanıcı yalnızca kendi key'lerini gö
 - ``POST   /me/provider-keys/{provider}/check``  — key'i provider'da doğrula.
 - ``DELETE /me/provider-keys/{provider}``        — key'i sil.
 
+Yöneticiler (iki seviye de) analiz yapmaz: key kaydetme ve doğrulama 403
+``admin-analysis-not-allowed`` döner. Daha önce kaydedilmiş key'ler silinmez;
+listelenebilir, silinebilir ve rol geri dönünce yeniden kullanılır.
+
 Güvenlik:
 
 - Ham key yalnızca kaydetme isteğinde alınır; AES-256-GCM ile şifrelenip
@@ -24,6 +28,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Dict, List, Literal, Optional, Tuple, Type, Union
 
@@ -63,7 +68,13 @@ from ..security.provider_key_check import (
     server_key_configured,
 )
 from ..security.provider_key_vault import ProviderKeyVault, VaultError
-from ..security.user_auth import AuthenticatedUser, account_store, require_user
+from ..security.user_auth import (
+    ROLE_ADMIN,
+    AuthenticatedUser,
+    account_store,
+    refuse_admin_analysis,
+    require_user,
+)
 
 log = logging.getLogger("ioc_enricher.web.auth")
 
@@ -163,19 +174,36 @@ def _view(provider: str, record: Optional[ProviderKeyRecord]) -> ProviderKey:
     )
 
 
-def _owner(
+def _signed_in(
     request: Request, settings: WebSettings = Depends(get_settings)
 ) -> AuthenticatedUser:
-    """404 when user auth is off; a signed-in *stored* account otherwise."""
     if not settings.user_auth_enabled:
         raise HTTPException(status_code=404, detail="Bulunamadı")
-    user = require_user(request, settings)
+    return require_user(request, settings)
+
+
+def _owner(user: AuthenticatedUser = Depends(_signed_in)) -> AuthenticatedUser:
+    """404 when user auth is off; a signed-in *stored* account otherwise."""
     if user.account_id is None:
         raise StoredAccountRequiredError(
             "Kendi provider key'lerinizi yalnızca kayıtlı bir hesapla yönetebilirsiniz; "
-            "başlangıç yöneticisi sunucu key'lerini kullanır."
+            "Sistem Yöneticisi sunucu key'lerini kullanır."
         )
     return user
+
+
+def _analyst(user: AuthenticatedUser = Depends(_signed_in)) -> AuthenticatedUser:
+    """Like :func:`_owner`, but no administrator of either level."""
+    refuse_admin_analysis(user)
+    return _owner(user)
+
+
+def _refuse_if_promoted(store: AccountStore, user: AuthenticatedUser) -> None:
+    """403 when the account became an administrator while its key was tried
+    (the check takes seconds). The store refuses the write on its own."""
+    record = store.get_by_id(user.account_id)
+    if record is not None and record.role == ROLE_ADMIN:
+        refuse_admin_analysis(replace(user, role=ROLE_ADMIN))
 
 
 def _store(request: Request) -> AccountStore:
@@ -249,7 +277,7 @@ def save_key(
     provider: ProviderId,
     payload: SaveProviderKey,
     request: Request,
-    user: AuthenticatedUser = Depends(_owner),
+    user: AuthenticatedUser = Depends(_analyst),
 ) -> Union[ProviderKey, JSONResponse]:
     """Try the key at its provider first; only an accepted key is stored (as
     ``verified``). Otherwise the key stored before stays as it is."""
@@ -292,6 +320,8 @@ def save_key(
             user.account_id, provider, nonce, ciphertext, last4=last4,
             fingerprint=fingerprint, replaces=before,
         )
+        if not saved:
+            _refuse_if_promoted(store, user)
         record = _record(store, user.account_id, provider)
     except ProviderKeyInUse as exc:  # saved elsewhere during the check
         raise _in_use(store, user, provider) from exc
@@ -310,7 +340,7 @@ def save_key(
 def check_key(
     provider: ProviderId,
     request: Request,
-    user: AuthenticatedUser = Depends(_owner),
+    user: AuthenticatedUser = Depends(_analyst),
 ) -> Union[ProviderKey, JSONResponse]:
     store = _store(request)
     try:
@@ -342,9 +372,10 @@ def check_key(
     # error) says nothing about the key: a verified key stays verified and
     # usable, with the time it was really verified; only the provider's
     # rejection takes it away.
-    if record.status == "verified" and status != "verified" and status not in _KEY_REJECTED:
-        return _view(provider, record)
     try:
+        _refuse_if_promoted(store, user)
+        if record.status == "verified" and status != "verified" and status not in _KEY_REJECTED:
+            return _view(provider, record)
         if not store.set_provider_key_status(
             user.account_id, provider, status, tried=record
         ):
@@ -352,6 +383,7 @@ def check_key(
                 "provider-key-check-discarded user_id=%s provider=%s: the key changed",
                 user.account_id, provider,
             )
+            _refuse_if_promoted(store, user)
         record = _record(store, user.account_id, provider)
     except AccountStoreUnavailable as exc:
         raise _unavailable() from exc

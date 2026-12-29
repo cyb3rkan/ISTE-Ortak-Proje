@@ -1,8 +1,10 @@
 """
 Which provider credentials one enrichment request runs with.
 
-Strict own-key mode (product decision): a signed-in user — administrators
-included — enriches only with their own *verified* provider keys. Keys that
+Administrators (both levels) do not analyse: ``403 admin-analysis-not-allowed``.
+
+Strict own-key mode (product decision): any other signed-in user enriches
+only with their own *verified* provider keys. Keys that
 were saved but never verified, failed their check or no longer decrypt are not
 used, and the server keys are never a fallback. Without a usable key the
 request is refused with ``403 provider-key-required``.
@@ -28,7 +30,12 @@ from .deps import get_settings
 from .security.account_store import AccountStoreUnavailable
 from .security.auth import AuthForbiddenError, AuthUnavailableError, Principal
 from .security.provider_key_vault import VaultError
-from .security.user_auth import account_store, get_current_user, require_api_key_or_user
+from .security.user_auth import (
+    account_store,
+    get_current_user,
+    refuse_admin_analysis,
+    require_api_key_or_user,
+)
 
 log = logging.getLogger("ioc_enricher.web.auth")
 
@@ -77,6 +84,7 @@ def enrichment_credentials(
     user = get_current_user(request, settings)
     if user is None:  # pragma: no cover - the principal was just authenticated
         raise ProviderKeyRequiredError(_NO_VERIFIED_KEY)
+    refuse_admin_analysis(user)
     if user.account_id is None:
         raise ProviderKeyRequiredError(_NO_STORED_ACCOUNT)
 

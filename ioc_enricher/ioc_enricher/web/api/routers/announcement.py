@@ -2,8 +2,8 @@
 Tek aktif duyuru.
 
 - ``GET    /announcement``       — oturum açmış herkes okur.
-- ``PUT    /admin/announcement`` — duyuruyu yazar / değiştirir (system, manager).
-- ``DELETE /admin/announcement`` — duyuruyu kaldırır (system, manager).
+- ``PUT    /admin/announcement`` — duyuruyu yazar / değiştirir (yalnızca manager).
+- ``DELETE /admin/announcement`` — duyuruyu kaldırır (yalnızca manager).
 
 Metin düz metindir; istemci onu HTML olarak yorumlamamalıdır.
 """
@@ -22,7 +22,7 @@ from ..security.account_store import AccountStoreUnavailable, Announcement
 from ..security.auth import AuthForbiddenError
 from ..security.user_auth import AuthenticatedUser, require_user
 from .admin_audit import _UTC_PATTERN, _epoch, _invalid
-from .admin_users import _admin_actor, _entry, _still_admin, _store, _unavailable, _utc
+from .admin_users import _entry, _manager_actor, _still_admin, _store, _unavailable, _utc
 
 router = APIRouter(tags=["announcement"])
 
@@ -105,7 +105,7 @@ def read_announcement(
 def set_announcement(
     payload: AnnouncementUpdate,
     request: Request,
-    actor: AuthenticatedUser = Depends(_admin_actor),
+    actor: AuthenticatedUser = Depends(_manager_actor),
 ) -> AnnouncementResponse:
     expires_at = _epoch("expires_at", payload.expires_at, source="body")
     if expires_at is not None and expires_at <= time.time():
@@ -128,7 +128,7 @@ def set_announcement(
     "/admin/announcement", response_model=AnnouncementCleared, summary="Duyuruyu kaldır"
 )
 def clear_announcement(
-    request: Request, actor: AuthenticatedUser = Depends(_admin_actor)
+    request: Request, actor: AuthenticatedUser = Depends(_manager_actor)
 ) -> AnnouncementCleared:
     store = _store(request)
     try:

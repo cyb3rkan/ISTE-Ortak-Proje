@@ -421,7 +421,7 @@ hesabın adı, hesap da yoksa null (hesabı hedeflemeyen kayıtlarda da null). `
 (`active->inactive`, varsa `; reason=…`), `delete` (`username=… role=…`, varsa ` username_released=true`), `mfa-enable`,
 `mfa-disable`, `sessions-revoke`, `password-reset-email`, `mfa-reset`,
 `registration` (`open->closed`), `announcement-set` (`level=… until=…`, metin
-yazılmaz), `announcement-clear`, `cache-clear` ve `audit-export`
+yazılmaz), `announcement-clear`, `announcement-delete` (`id=…`), `cache-clear` ve `audit-export`
 (`rows=… total=…`). Değişiklikle aynı transaction'da yazılır; reddedilen değişiklik
 yazılmaz. Tek istisna `cache-clear`: önbellek veritabanında olmadığı için kayıt
 temizlemeden hemen önce yazılır, yazılamazsa önbellek temizlenmez (503). Ayrıca kullanıcının kendi eylemleri: `role-request-submitted`

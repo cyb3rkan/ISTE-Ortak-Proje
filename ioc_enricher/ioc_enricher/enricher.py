@@ -384,7 +384,9 @@ class IOCEnricher:
                     "AI analysis raised %s — using the deterministic analysis.",
                     type(exc).__name__,
                 )
-                ai_analysis = self._ai.offline_analysis(risk, ioc_type=ioc.ioc_type)
+                ai_analysis = self._ai.offline_analysis(
+                    risk, ioc_type=ioc.ioc_type, ai_failed=True
+                )
 
         elapsed = time.monotonic() - start
 

@@ -439,7 +439,7 @@ class _StubAI:
             raise self._outcome
         return self._outcome
 
-    def offline_analysis(self, risk_score, ioc_type=None):
+    def offline_analysis(self, risk_score, ioc_type=None, ai_failed=False):
         return AIAnalysis(summary="deterministic", ai_provider="none")
 
 

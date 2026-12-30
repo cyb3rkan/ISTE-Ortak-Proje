@@ -375,7 +375,9 @@ class TestAIDisabled:
         assert analyzer.enabled is False
         assert transport.calls == []
         assert out.ai_provider == "none"
-        assert "AI analizi kullanılamadı" in out.summary
+        # Nothing was asked, so nothing failed: the text does not mention the AI.
+        assert out.summary.startswith("Deterministic skor: ")
+        assert "AI" not in out.summary + out.analyst_note
 
 
 # ---------------------------------------------------------------------------

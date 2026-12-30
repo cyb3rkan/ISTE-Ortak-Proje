@@ -197,13 +197,13 @@ class TestOfflineFallbackTurkish:
         )
         assert result is not None
         # Turkish summary phrasing.
-        assert "AI analizi kullanılamadı" in result.summary
         assert "Deterministic skor" in result.summary
         # Analyst note also Turkish.
-        assert "AI layer" in result.analyst_note
         assert "manuel" in result.analyst_note.lower()
-        # why_benign is the Turkish "no alternative explanation" sentinel.
-        assert any("AI analizi mevcut değil" in line for line in result.why_benign)
+        # why_benign is one Turkish sentence about the evidence.
+        assert any("benign kanıt" in line for line in result.why_benign)
+        # The AI was not asked, so the text does not mention it.
+        assert "AI" not in " ".join([result.summary, result.analyst_note, *result.why_benign])
         # No leftover English boilerplate.
         joined = " ".join(
             [result.summary, result.analyst_note, *result.why_benign,

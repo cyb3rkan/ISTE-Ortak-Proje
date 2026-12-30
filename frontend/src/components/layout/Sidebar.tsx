@@ -1,5 +1,6 @@
 import { NavLink } from "react-router";
 
+import { UnreadBadge } from "@/components/announcement/Announcement";
 import { Icon } from "@/components/common/Icon";
 
 import { useNavItems, type NavItem } from "./navigation";
@@ -9,6 +10,8 @@ function RailLink({ item }: { item: NavItem }) {
     <NavLink to={item.to} end={item.end} className="rail-item">
       <Icon name={item.icon} />
       <span className="rail-label">{item.label}</span>
+      {/* On the icon, so it also shows while the rail is narrow. */}
+      {item.unread ? <UnreadBadge className="absolute left-5 top-0.5" /> : null}
     </NavLink>
   );
 }

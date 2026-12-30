@@ -15,6 +15,13 @@ A SOC-style threat-intelligence dashboard:
   to attack.mitre.org (`rel="noopener noreferrer"`).
 - **Report export** — copy or download reports as JSON / Markdown / TXT via a
   client-side Blob. Markdown is shown verbatim, never converted to HTML.
+  Every analysis is saved as a JSON report, so the result on screen always has
+  its own `report_id`; older markdown reports still open.
+- **AI comment on request** — an analysis brings the rule-based summary;
+  "Yapay zekâ yorumu al" asks for one comment on the saved report and never
+  runs the analysis again. Comments are kept in memory only.
+- **Provider usage** — used / limit / remaining per key on "API Key'lerim", a
+  short strip on the analysis page and a non-blocking estimate before a batch.
 - **AI analysis panel** — human-review banner, priority-badged
   recommendations, a weak-signals section, and a collapsible audit trail.
 - **Authentication** — optional JWT login flow (see below).
@@ -74,11 +81,13 @@ Run the backend with `IOC_WEB_USER_AUTH_ENABLED=true` plus a JWT secret and a
 bootstrap admin (see the root README).
 
 Administrators get their own screens instead of the analysis pages: the
-**manager** ("Kullanıcı Yönetimi": `/`, `/admin/users`, `/admin/announcement`,
+**manager** ("Kullanıcı Yönetimi": `/`, `/admin/users`, `/announcements`,
 `/admin/audit`) and the **system administrator** ("Sistem Yönetimi": `/`,
 `/admin/managers`, `/admin/accounts`, `/admin/audit`). Menus live in
 `src/components/layout/navigation.ts`, route rules in `RoleRoute.tsx`; the
-server enforces the role on every request. A role change reaches an open
+server enforces the role on every request. `/announcements` is open to every
+role (only the manager publishes, takes down and deletes there);
+`/admin/announcement` redirects to it. A role change reaches an open
 session without a new sign-in.
 
 ## Commands
@@ -103,10 +112,8 @@ clean verdict (`tests/result-semantics.test.tsx`):
   değerlendirme yapılamadı" with a note that the low score reflects missing
   evidence, not safety; `partial` lists the providers that did not answer.
   The batch table marks such rows "Yetersiz veri" / "Kısmi".
-- **AI source** — the analysis card is titled "AI Analizi" with the badge
-  "AI anlatısı" for a validated model reply, or "Deterministik Analiz" with
-  "Deterministik özet — AI kullanılmadı" when the AI layer was off, skipped
-  or its reply was unusable. Neither changes the score or the evidence.
+- **AI source** — only a validated model reply is titled "Yapay zekâ yorumu";
+  everything else is shown as "Kural tabanlı özet". Neither changes the score or the evidence.
 - **Missing values** — a provider field the provider did not report (`null`
   in the API) is shown as "—", never as `0` or "clean".
 - **Invisible characters** — control, bidi and zero-width characters in

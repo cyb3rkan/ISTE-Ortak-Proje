@@ -1,19 +1,17 @@
 /**
- * Duyuru sayfası (yalnızca Yönetici): yaz, önizle, yayınla, kaldır.
- * Tek duyuru vardır; yenisi öncekinin yerine geçer. Önizleme, üst bantla aynı
+ * Duyurular sayfasının Yönetici bölümü: yaz, önizle, yayınla, yayından kaldır.
+ * Tek aktif duyuru vardır; yenisi öncekinin yerine geçer. Önizleme, üst bantla aynı
  * bileşendir ve metni düz yazı olarak basar.
  */
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent } from "react";
 
-import { clearAnnouncement, getAnnouncement, publishAnnouncement } from "@/auth/adminSystemApi";
+import { clearAnnouncement, publishAnnouncement } from "@/auth/adminSystemApi";
 import { describeAdminError } from "@/auth/adminUsersApi";
-import type { Announcement, AnnouncementLevel } from "@/auth/authTypes";
-import { AnnouncementView, useAnnouncement } from "@/components/announcement/Announcement";
-import { ErrorState } from "@/components/common/ErrorState";
-import { LoadingState } from "@/components/common/LoadingState";
+import type { AnnouncementLevel } from "@/auth/authTypes";
+import { AnnouncementView, useAnnouncements } from "@/components/announcement/Announcement";
 
 import { ConfirmedAction } from "./ConfirmedAction";
-import { BTN_PRIMARY, formatDateTime } from "./adminShared";
+import { BTN_PRIMARY } from "./adminShared";
 
 const MESSAGE_MAX = 300;
 const LEVELS: ReadonlyArray<{ value: AnnouncementLevel; label: string }> = [
@@ -22,39 +20,15 @@ const LEVELS: ReadonlyArray<{ value: AnnouncementLevel; label: string }> = [
 ];
 const FIELD = "w-full rounded-lg border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100";
 
-type Current = { kind: "loading" } | { kind: "error"; message: string } | { kind: "ready"; value: Announcement | null };
-
 export function AnnouncementTab() {
-  const { setAnnouncement } = useAnnouncement();
+  const { announcement: active, change, refresh } = useAnnouncements();
   const id = useId();
-  const [current, setCurrent] = useState<Current>({ kind: "loading" });
   const [message, setMessage] = useState("");
   const [level, setLevel] = useState<AnnouncementLevel>("info");
   const [until, setUntil] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
-
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setCurrent({ kind: "loading" });
-    try {
-      const value = await getAnnouncement({ signal });
-      if (!signal?.aborted) setCurrent({ kind: "ready", value });
-    } catch (err) {
-      if (!signal?.aborted) setCurrent({ kind: "error", message: describeAdminError(err) });
-    }
-  }, []);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void load(controller.signal);
-    return () => controller.abort();
-  }, [load]);
-
-  function show(value: Announcement | null) {
-    setCurrent({ kind: "ready", value });
-    setAnnouncement(value);
-  }
 
   async function publish(event: FormEvent) {
     event.preventDefault();
@@ -70,7 +44,9 @@ export function AnnouncementTab() {
     }
     setBusy(true);
     try {
-      show(await publishAnnouncement({ message: text, level, expires_at: end ? end.toISOString() : null }));
+      const saved = await publishAnnouncement({ message: text, level, expires_at: end ? end.toISOString() : null });
+      change((prev) => ({ ...prev, announcement: saved }));
+      void refresh().catch(() => undefined); // the history; the banner already shows it
       setMessage("");
       setUntil("");
       setNotice("Duyuru yayınlandı.");
@@ -81,14 +57,12 @@ export function AnnouncementTab() {
     }
   }
 
-  const active = current.kind === "ready" ? current.value : null;
-
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-2">
+    <div className="space-y-4">
       <section aria-labelledby={`${id}-new`} className="glass rounded-2xl p-5">
         <h2 id={`${id}-new`} className="font-semibold text-slate-100">Yeni duyuru</h2>
         <p className="mt-0.5 text-xs text-slate-400">
-          Oturum açmış herkes sayfanın üstünde görür. Yayınlanan duyuru, öncekinin yerine geçer.
+          Oturum açmış herkes sayfanın üstünde görür. Yayınlanan duyuru öncekinin yerine geçer; önceki geçmişte kalır.
         </p>
         <form onSubmit={(e) => void publish(e)} noValidate className="mt-4 space-y-4">
           <div>
@@ -164,36 +138,26 @@ export function AnnouncementTab() {
       <section aria-labelledby={`${id}-now`} data-testid="announcement-current" className="glass rounded-2xl p-5">
         <h2 id={`${id}-now`} className="font-semibold text-slate-100">Yayındaki duyuru</h2>
         <div className="mt-3 space-y-4">
-          {current.kind === "loading" ? <LoadingState label="Duyuru yükleniyor…" /> : null}
-          {current.kind === "error" ? <ErrorState message={current.message} onRetry={() => void load()} /> : null}
-          {active ? (
-            <div className="space-y-2">
-              <div className="overflow-hidden rounded-lg border border-surface-border">
-                <AnnouncementView testId="announcement-active" message={active.message} level={active.level} />
-              </div>
-              <p className="text-xs text-slate-400">
-                Yayın: {formatDateTime(active.updated_at)} ·{" "}
-                {active.expires_at ? `Bitiş: ${formatDateTime(active.expires_at)}` : "Bitiş yok"}
-              </p>
-            </div>
-          ) : null}
-          {current.kind === "ready" ? (
-            // Stays mounted after the removal so that its result can be read.
-            <ConfirmedAction
-              title="Yayından kaldır"
-              description="Bant herkes için kalkar."
-              unavailable={active ? null : "Yayında duyuru yok."}
-              buttonLabel="Duyuruyu kaldır"
-              question="Yayındaki duyuru kaldırılsın mı?"
-              confirmLabel="Evet, kaldır"
-              run={async () => {
-                const cleared = await clearAnnouncement();
-                setNotice("");
-                show(null);
-                return { text: cleared ? "Duyuru kaldırıldı." : "Yayında duyuru yoktu." };
-              }}
-            />
-          ) : null}
+          {/* Stays mounted after the removal so that its result can be read. */}
+          <ConfirmedAction
+            title="Yayından kaldır"
+            description="Üst bant herkes için kalkar. Duyuru silinmez, geçmişte görünmeye devam eder."
+            unavailable={active ? null : "Yayında duyuru yok."}
+            buttonLabel="Duyuruyu kaldır"
+            question="Yayındaki duyuru kaldırılsın mı? Üst banttan kalkar, geçmişte kalır."
+            confirmLabel="Evet, kaldır"
+            run={async () => {
+              const cleared = await clearAnnouncement();
+              setNotice("");
+              change((prev) => ({
+                ...prev,
+                announcement: null,
+                items: prev.items?.map((i) => (i.status === "active" ? { ...i, status: "removed" } : i)) ?? null,
+              }));
+              void refresh().catch(() => undefined);
+              return { text: cleared ? "Duyuru kaldırıldı." : "Yayında duyuru yoktu." };
+            }}
+          />
         </div>
       </section>
     </div>

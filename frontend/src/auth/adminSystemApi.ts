@@ -3,7 +3,9 @@
  * Sözleşme: docs/tr/security/accounts-api-contract.md. Yetki backend'dedir.
  */
 import { ApiError, apiRequest } from "@/lib/api";
-import type { Announcement, AnnouncementInput, EmailDelivery, RegistrationSetting, SystemStatus } from "./authTypes";
+import type {
+  Announcement, AnnouncementInput, AnnouncementItem, AnnouncementList, EmailDelivery, RegistrationSetting, SystemStatus,
+} from "./authTypes";
 
 type Rec = Record<string, unknown>;
 
@@ -72,16 +74,50 @@ function readAnnouncement(result: unknown): Announcement | null {
   return { message: v.message, level: v.level, updated_at: v.updated_at, expires_at: v.expires_at };
 }
 
+const ANNOUNCEMENT_STATUSES: ReadonlySet<unknown> = new Set(["active", "expired", "removed", "replaced"]);
+
+function readUnread(value: unknown): number | null {
+  if (value === null || (typeof value === "number" && Number.isInteger(value) && value >= 0)) return value;
+  throw unexpected("duyuru");
+}
+
+function readItem(value: unknown): AnnouncementItem {
+  const v = record(value);
+  const optionalText = (x: unknown) => x === null || typeof x === "string";
+  if (
+    !Number.isInteger(v.id) || typeof v.message !== "string" || typeof v.level !== "string" ||
+    typeof v.published_at !== "string" || !optionalText(v.expires_at) || !optionalText(v.ended_at) ||
+    !ANNOUNCEMENT_STATUSES.has(v.status) || !(v.read === null || typeof v.read === "boolean")
+  ) {
+    throw unexpected("duyuru");
+  }
+  return value as AnnouncementItem;
+}
+
 /**
- * GET /announcement — `background`: 401 alınırsa oturum yenilenmez. Başarısız
- * bir yenileme oturumu düşürür; arka plan sorgusu bunu tetiklememelidir.
+ * GET /announcements — son 50 duyuru ve okunmamış sayısı; üst bant da bundan
+ * türetilir. `background`: 401 alınırsa oturum yenilenmez. Başarısız bir
+ * yenileme oturumu düşürür; arka plan sorgusu bunu tetiklememelidir.
  */
-export async function getAnnouncement(
+export async function listAnnouncements(
   opts: { signal?: AbortSignal; background?: boolean } = {},
-): Promise<Announcement | null> {
-  return readAnnouncement(
-    await apiRequest<unknown>("/announcement", { signal: opts.signal, skipAuthRefresh: opts.background }),
-  );
+): Promise<AnnouncementList> {
+  const body = record(await apiRequest<unknown>("/announcements", { signal: opts.signal, skipAuthRefresh: opts.background }));
+  if (!Array.isArray(body.announcements)) throw unexpected("duyuru");
+  return { announcements: body.announcements.map(readItem), unread_count: readUnread(body.unread_count) };
+}
+
+/** POST /announcements/read — bu id'ye kadar okundu; kalan okunmamış sayısını döner. Arka plan isteğidir. */
+export async function markAnnouncementsRead(upToId: number): Promise<number | null> {
+  const body = await apiRequest<unknown>("/announcements/read", {
+    method: "POST", body: { up_to_id: upToId }, skipAuthRefresh: true,
+  });
+  return readUnread(record(body).unread_count);
+}
+
+/** DELETE /admin/announcements/{id} — geçmişten de kalıcı siler. */
+export async function deleteAnnouncement(id: number): Promise<void> {
+  await apiRequest<unknown>(`/admin/announcements/${id}`, { method: "DELETE" });
 }
 
 /** PUT /admin/announcement — önceki duyurunun yerine geçer. */

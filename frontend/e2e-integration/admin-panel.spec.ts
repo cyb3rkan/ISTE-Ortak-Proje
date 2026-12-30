@@ -151,12 +151,23 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await page.getByRole("button", { name: "Duyuruyu kaldır" }).click();
     await page.getByRole("button", { name: "Evet, kaldır" }).click();
     await expect(page.getByTestId("announcement-banner")).toHaveCount(0);
+    // Still in the history until it is deleted for good.
+    const entry = page.getByRole("listitem").filter({ hasText: "Deneme <b>duyurusu</b>" });
+    await expect(entry).toContainText("Yayından kaldırıldı");
+    await entry.getByRole("button", { name: /^Kalıcı sil/ }).click();
+    await entry.getByRole("button", { name: "Evet, kalıcı sil" }).click();
+    await expect(entry).toHaveCount(0);
+    // Left for the unread badge (the last test below reads it as another account).
+    await page.getByLabel("Duyuru metni").fill("Okunacak duyuru");
+    await page.getByRole("button", { name: "Yayınla" }).click();
+    await expect(page.getByTestId("announcement-banner")).toContainText("Okunacak duyuru");
 
     for (const group of ["access", "system"]) {
       const { entries } = await openAudit(page, `group=${group}`);
       expect(entries.length, group).toBeGreaterThan(0);
     }
-    await expect(main.getByText("Duyuru yayınlandı")).toBeVisible();
+    await expect(main.getByText("Duyuru yayınlandı").first()).toBeVisible();
+    await expect(main.getByText("Duyuru kalıcı silindi")).toBeVisible();
     await page.goto("/admin/users?tab=system");
     await expect(page.getByTestId("admin-tiles")).toBeVisible();
     await expect(page).toHaveURL(/:\d+\/$/);
@@ -184,4 +195,16 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await expect(main.getByTestId("audit-entry").first()).toBeVisible();
     await check("3-audit");
   });
+});
+
+test("another account sees the announcement as unread, then as read", async ({ page }) => {
+  await submitPassword(page, "e2e-analyst");
+  await expect(signOut(page)).toBeVisible();
+  const menu = page.getByRole("navigation", { name: "Primary" });
+  await menu.getByRole("link", { name: /^Duyurular\s*, 1 okunmamış duyuru$/ }).click();
+  await expect(page.getByRole("listitem").filter({ hasText: "Okunacak duyuru" })).toContainText("Yayında");
+  await expect(page.getByTestId("unread-badge")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("listitem").filter({ hasText: "Okunacak duyuru" })).toBeVisible();
+  await expect(page.getByTestId("unread-badge")).toHaveCount(0);
 });

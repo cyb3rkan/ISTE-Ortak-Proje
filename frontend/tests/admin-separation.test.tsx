@@ -57,9 +57,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const USER_MENU = ["Kontrol Paneli", "Analiz", "Toplu", "Provider'lar", "Cache", "API Key'lerim", "Hesabım", "Güvenlik"];
-const MANAGER_MENU = ["Genel bakış", "Kullanıcılar", "Duyuru", "Denetim kaydı", "Hesabım", "Güvenlik"];
-const SYSTEM_MENU = ["Sistem", "Yöneticiler", "Hesaplar", "Denetim kaydı", "Güvenlik"];
+const USER_MENU = ["Kontrol Paneli", "Analiz", "Toplu", "Provider'lar", "Cache", "Duyurular", "API Key'lerim", "Hesabım", "Güvenlik"];
+const MANAGER_MENU = ["Genel bakış", "Kullanıcılar", "Duyurular", "Denetim kaydı", "Hesabım", "Güvenlik"];
+const SYSTEM_MENU = ["Sistem", "Yöneticiler", "Hesaplar", "Denetim kaydı", "Duyurular", "Güvenlik"];
 
 describe("menü", () => {
   it.each([
@@ -120,7 +120,7 @@ describe("ana sayfa", () => {
     api([account({ requested_role: "analyst" }), BOSS]);
     renderApp(SYSTEM);
     expect(await screen.findByTestId("system-summary")).toBeInTheDocument();
-    for (const gone of [/Bir göstergeyi araştırın/, /SOC talebi/, /Onayla/, /Duyuru/]) {
+    for (const gone of [/Bir göstergeyi araştırın/, /SOC talebi/, /Onayla/, /Duyuru metni/, /Yayınla/]) {
       expect(screen.queryByText(gone)).not.toBeInTheDocument();
     }
   });
@@ -132,7 +132,7 @@ describe("adresler", () => {
   ];
   it.each([
     ...[...FORBIDDEN, "/admin/managers", "/admin/accounts"].map((p) => [p, MANAGER] as const),
-    ...[...FORBIDDEN, "/admin/announcement", "/settings/account"].map((p) => [p, SYSTEM] as const),
+    ...[...FORBIDDEN, "/settings/account"].map((p) => [p, SYSTEM] as const),
   ])("%s %o için ana sayfaya döner, o sayfanın isteği gitmez", async (path, user) => {
     const { mock } = api();
     renderApp(user, path);
@@ -154,7 +154,7 @@ describe("adresler", () => {
     [MANAGER, "?tab=system", "/"],
     [MANAGER, "?tab=bilinmeyen", "/"],
     [MANAGER, "?tab=users&status=pending&user=3", "/admin/users?status=pending&user=3"],
-    [MANAGER, "?tab=announcement", "/admin/announcement"],
+    [MANAGER, "?tab=announcement", "/announcements"],
     [MANAGER, "?tab=audit&group=mfa&page=2", "/admin/audit?group=mfa&page=2"],
     [MANAGER, "", "/admin/users"],
     [SYSTEM, "?tab=overview", "/"],
@@ -287,6 +287,7 @@ describe("Yönetici sayfaları", () => {
     for (const g of groups) await userEvent.click(g);
     const sent = calls("GET /admin/audit").flatMap(({ url }) => url.searchParams.getAll("action"));
     expect(sent).toContain("announcement-set");
+    expect(sent).toContain("announcement-delete");
     for (const hidden of ["registration", "ai-settings", "cache-clear", "audit-export"]) expect(sent).not.toContain(hidden);
     // Yönetici hesaplarının kayıtları Yönetici'ye gösterilmez.
     expect(within(within(log).getByLabelText("Hesap")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Tüm hesaplar", "plain1"]);

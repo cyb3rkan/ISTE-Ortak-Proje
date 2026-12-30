@@ -30,13 +30,15 @@ export const AUDIT_GROUPS: readonly AuditGroup[] = [
   {
     key: "system",
     label: "Sistem ve duyuru",
-    actions: ["registration", "ai-settings", "announcement-set", "announcement-clear", "cache-clear", "audit-export"],
+    actions: [
+      "registration", "ai-settings", "announcement-set", "announcement-clear", "announcement-delete", "cache-clear", "audit-export",
+    ],
   },
 ];
 
 /** Kayıt, yapay zekâ, önbellek ve CSV işlemlerini yalnızca Sistem Yöneticisi görür. */
 const MANAGER_GROUPS: readonly AuditGroup[] = AUDIT_GROUPS.map((g) =>
-  g.key === "system" ? { ...g, label: "Duyuru", actions: ["announcement-set", "announcement-clear"] } : g,
+  g.key === "system" ? { ...g, label: "Duyuru", actions: ["announcement-set", "announcement-clear", "announcement-delete"] } : g,
 );
 
 export function auditGroups(level: AdminLevel): readonly AuditGroup[] {
@@ -59,7 +61,8 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   "password-reset-email": "Parola sıfırlama e-postası",
   registration: "Yeni kayıt ayarı değişti",
   "announcement-set": "Duyuru yayınlandı",
-  "announcement-clear": "Duyuru kaldırıldı",
+  "announcement-clear": "Duyuru yayından kaldırıldı",
+  "announcement-delete": "Duyuru kalıcı silindi",
   "ai-settings": "Yapay zekâ ayarı değişti",
   "cache-clear": "Önbellek temizlendi",
   "audit-export": "Denetim kaydı indirildi",
@@ -335,6 +338,10 @@ function translateDetail(action: string, detail: string): string | null {
       const until = new Date(m[2]);
       if (Number.isNaN(until.getTime())) return null;
       return `${level} · Bitiş: ${until.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}`;
+    }
+    case "announcement-delete": {
+      const m = /^id=(\d+)$/.exec(detail);
+      return m ? `Duyuru no: ${m[1]}` : null;
     }
     case "ai-settings": {
       const parts = detail.split(" ").map(aiSettingChange);

@@ -193,7 +193,7 @@ export async function installApiMock(
     }
 
     // --- data endpoints ---
-    if (path.endsWith("/announcement") && method === "GET") return json(route, { announcement: null });
+    if (path.endsWith("/announcements") && method === "GET") return json(route, { announcements: [], unread_count: 0 });
     if (path.endsWith("/me/ai-quota")) return json(route, { available: true, quota: AI_QUOTA });
     if (path.endsWith("/me/provider-usage")) return json(route, { providers: providerUsage(verifiedKeys) });
     if (/\/me\/provider-usage\/[a-z]+\/refresh$/.test(path)) {

@@ -10,6 +10,10 @@ const SHOTS = process.env.ADMIN_SHOTS;
 const NOW = new Date("2026-12-29T09:00:00Z"); // İstanbul 12:00
 export type Level = "system" | "manager";
 export interface Announcement { message: string; level: string; expires_at: string | null; updated_at: string }
+export interface HistoryItem {
+  id: number; message: string; level: string; published_at: string; expires_at: string | null;
+  ended_at: string | null; status: string; read: boolean | null;
+}
 const AI = {
   key_configured: true, enabled: true, available: true, model: "llama-3.3-70b-versatile",
   last_call: { result: "ok", at: "2026-12-29T08:30:00Z" },
@@ -20,6 +24,8 @@ type AiStatus = typeof AI;
 export interface AdminMock {
   requests: Array<{ method: string; path: string; query: URLSearchParams; body: unknown }>;
   announcement: Announcement | null;
+  /** Ended announcements, newest first (GET /announcements shows them below the active one). */
+  history: HistoryItem[];
   ai: AiStatus;
   /** Error code every /admin request is refused with. */
   refuse: string | null;
@@ -37,7 +43,8 @@ function refuse(route: Route, code: string, status = 403) {
 }
 
 export async function installAdminApi(page: Page, level: Level): Promise<AdminMock> {
-  const mock: AdminMock = { requests: [], announcement: null, ai: AI, refuse: null, truncated: true };
+  const mock: AdminMock = { requests: [], announcement: null, history: [], ai: AI, refuse: null, truncated: true };
+  const ACTIVE_ID = 100;
   const account = (o: { id: number; [key: string]: unknown }): Record<string, unknown> & { id: number } => ({
     email: "kisi@ornek.com", role: "user", email_verified: true, is_active: true, requested_role: null,
     created_at: "2026-11-02T10:00:00Z", mfa_enabled: false, last_login_at: "2026-12-28T08:15:00Z", ...o,
@@ -70,15 +77,22 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
     const path = url.pathname.replace(/^.*\/api\/v1/, "");
     const method = request.method();
     mock.requests.push({ method, path, query: url.searchParams, body: request.postData() ? request.postDataJSON() : null });
-    if (path === "/announcement") return reply(route, { announcement: mock.announcement });
+    if (path === "/announcements") {
+      const read = level === "system" ? null : true;
+      const a = mock.announcement;
+      const active = a
+        ? [{ id: ACTIVE_ID, message: a.message, level: a.level, published_at: a.updated_at, expires_at: a.expires_at, ended_at: null, status: "active", read }]
+        : [];
+      return reply(route, { announcements: [...active, ...mock.history], unread_count: level === "system" ? null : 0 });
+    }
     if (mock.refuse) return refuse(route, mock.refuse);
     const systemOnly =
       path === "/admin/system" || path === "/admin/settings/registration" || path === "/admin/audit/export" || path === "/admin/ai" || path === "/admin/settings/ai" ||
-      method === "DELETE" && path !== "/admin/announcement";
+      method === "DELETE" && !path.startsWith("/admin/announcement");
     if (systemOnly && level !== "system") return refuse(route, "system-admin-required");
 
     // The manager decides requests and writes announcements; the system level cannot.
-    if (level === "system" && (path === "/admin/announcement" || path.endsWith("/role-request") || path.endsWith("/usage"))) return refuse(route, "manager-admin-required");
+    if (level === "system" && (path.startsWith("/admin/announcement") || path.endsWith("/role-request") || path.endsWith("/usage"))) return refuse(route, "manager-admin-required");
 
     if (path === "/admin/users") return reply(route, { users });
     if (path === "/admin/audit") {
@@ -121,8 +135,22 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
       };
       return reply(route, mock.ai);
     }
+    const gone = /^\/admin\/announcements\/(\d+)$/.exec(path);
+    if (gone && method === "DELETE") {
+      const id = Number(gone[1]);
+      if (id === ACTIVE_ID) mock.announcement = null;
+      mock.history = mock.history.filter((h) => h.id !== id);
+      return reply(route, { deleted: true, id });
+    }
     if (path === "/admin/announcement") {
       if (method === "DELETE") {
+        const a = mock.announcement;
+        if (a) {
+          mock.history = [{
+            id: 99, message: a.message, level: a.level, published_at: a.updated_at, expires_at: a.expires_at,
+            ended_at: "2026-12-29T09:00:00Z", status: "removed", read: true,
+          }, ...mock.history];
+        }
         mock.announcement = null;
         return reply(route, { cleared: true });
       }
@@ -164,7 +192,7 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
     return reply(route, { detail: "Not mocked." }, 404);
   };
   await page.route("**/api/v1/admin/**", handle);
-  await page.route("**/api/v1/announcement", handle);
+  await page.route("**/api/v1/announcements", handle);
   return mock;
 }
 

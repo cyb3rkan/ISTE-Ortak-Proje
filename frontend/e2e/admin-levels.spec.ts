@@ -116,7 +116,7 @@ for (const { level, label, own } of LEVELS) {
       const pages: Array<[string, string]> =
         level === "system"
           ? [["/", "sistem"], ["/admin/managers", "yoneticiler"], ["/admin/accounts", "hesaplar"], ["/admin/audit", "denetim-kaydi"]]
-          : [["/", "genel-bakis"], ["/admin/users", "kullanicilar"], ["/admin/announcement", "duyuru"], ["/admin/audit", "denetim-kaydi"]];
+          : [["/", "genel-bakis"], ["/admin/users", "kullanicilar"], ["/announcements", "duyurular"], ["/admin/audit", "denetim-kaydi"]];
       for (const [path, name] of pages) {
         await page.goto(path);
         await expect(page.getByTestId("announcement-banner")).toBeVisible();
@@ -173,6 +173,7 @@ test.describe("yalnızca bir seviye", () => {
     await page.getByRole("button", { name: "Evet, kaldır" }).click();
     await expect(page.getByText("Duyuru kaldırıldı.")).toBeVisible();
     await expect(banner).toHaveCount(0);
+    await expect(page.getByText("Yayından kaldırıldı")).toBeVisible();
   });
 
   test("Sistem Yöneticisi: özet, kaydı kapatıp açma", async ({ page }) => {

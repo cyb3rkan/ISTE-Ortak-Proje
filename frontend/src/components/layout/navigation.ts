@@ -14,6 +14,8 @@ export interface NavItem {
   mobileLabel?: string;
   end: boolean;
   icon: IconName;
+  /** Shows the number of unread announcements. */
+  unread?: boolean;
 }
 
 export interface NavItems {
@@ -24,6 +26,7 @@ export interface NavItems {
 const ACCOUNT: NavItem = { to: "/settings/account", label: "Hesabım", end: false, icon: "user" };
 /** İki aşamalı doğrulama (TOTP) kurulumu. */
 const SECURITY: NavItem = { to: "/settings/mfa", label: "Güvenlik", end: false, icon: "shield" };
+const ANNOUNCEMENTS: NavItem = { to: "/announcements", label: "Duyurular", end: false, icon: "announcement", unread: true };
 const AUDIT: NavItem = { to: "/admin/audit", label: "Denetim kaydı", end: false, icon: "report" };
 
 const USER_MAIN: readonly NavItem[] = [
@@ -36,7 +39,7 @@ const USER_MAIN: readonly NavItem[] = [
 /** Oturum açmış her kullanıcının kendi provider API key'leri. */
 export const API_KEYS_NAV_ITEM: NavItem = { to: "/settings/api-keys", label: "API Key'lerim", end: false, icon: "key" };
 const USER_ACCOUNT: readonly NavItem[] = [
-  API_KEYS_NAV_ITEM, ACCOUNT, SECURITY,
+  ANNOUNCEMENTS, API_KEYS_NAV_ITEM, ACCOUNT, SECURITY,
 ];
 
 const PANEL_NAV: Readonly<Record<AdminLevel, NavItems>> = {
@@ -44,7 +47,7 @@ const PANEL_NAV: Readonly<Record<AdminLevel, NavItems>> = {
     main: [
       { to: "/", label: "Genel bakış", end: true, icon: "dashboard" },
       { to: "/admin/users", label: "Kullanıcılar", end: false, icon: "users" },
-      { to: "/admin/announcement", label: "Duyuru", end: false, icon: "announcement" },
+      ANNOUNCEMENTS,
       AUDIT,
     ],
     account: [ACCOUNT, SECURITY],
@@ -57,7 +60,7 @@ const PANEL_NAV: Readonly<Record<AdminLevel, NavItems>> = {
       AUDIT,
     ],
     // The env-based system administrator has no stored account to manage.
-    account: [SECURITY],
+    account: [ANNOUNCEMENTS, SECURITY],
   },
 };
 

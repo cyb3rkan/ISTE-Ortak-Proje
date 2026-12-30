@@ -235,6 +235,26 @@ export interface Announcement {
   updated_at: string;
 }
 
+export type AnnouncementStatus = "active" | "expired" | "removed" | "replaced";
+
+/** One of the last 50 announcements. `published_at` is the active one's `updated_at`. */
+export interface AnnouncementItem {
+  id: number;
+  message: string;
+  level: string;
+  published_at: string;
+  expires_at: string | null;
+  ended_at: string | null;
+  status: AnnouncementStatus;
+  /** Null for the system administrator, who has no stored account. */
+  read: boolean | null;
+}
+
+export interface AnnouncementList {
+  announcements: AnnouncementItem[];
+  unread_count: number | null;
+}
+
 export interface AnnouncementInput {
   message: string;
   level: AnnouncementLevel;

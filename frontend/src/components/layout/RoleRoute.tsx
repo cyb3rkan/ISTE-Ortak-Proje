@@ -48,7 +48,7 @@ export function AdminRoute({ only, children }: { only?: AdminLevel; children: Re
 }
 
 /** Pages every role has: a role change does not have to leave them. */
-const SHARED_PAGES = /^\/(settings\/(account|mfa)|reports\/[^/]+)\/?$/;
+const SHARED_PAGES = /^\/(announcements|settings\/(account|mfa)|reports\/[^/]+)\/?$/;
 
 /** When an open session moves between a panel and the user screens, leave the old role's page. */
 export function useLeaveOldRolePage(): void {

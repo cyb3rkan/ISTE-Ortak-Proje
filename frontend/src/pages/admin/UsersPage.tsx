@@ -30,7 +30,7 @@ export function legacyTarget(level: AdminLevel, params: URLSearchParams): string
     rest.delete("role");
     return to("/admin/managers");
   }
-  return tab === "announcement" && level === "manager" ? "/admin/announcement" : "/";
+  return tab === "announcement" && level === "manager" ? "/announcements" : "/";
 }
 
 export function withoutUser(params: URLSearchParams): URLSearchParams {

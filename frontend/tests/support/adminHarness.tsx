@@ -107,7 +107,7 @@ export const AI_STATUS = {
 /** What the shell itself asks for on every page. */
 export const SHELL_ROUTES: Record<string, Reply> = {
   "GET /health": json({ status: "ok", service: "ioc-enricher", version: "2.0.0", providers_configured: 1, ai_enabled: false }),
-  "GET /announcement": json({ announcement: null }),
+  "GET /announcements": json({ announcements: [], unread_count: 0 }),
   // The system administrator's home page.
   "GET /admin/ai": json(AI_STATUS),
 };

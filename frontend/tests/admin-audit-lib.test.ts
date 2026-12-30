@@ -106,13 +106,14 @@ describe("işlem türleri", () => {
   it("yeni yönetim işlemlerini adlandırır, süzer ve ayrıntısını çevirir", () => {
     const grouped = new Set(AUDIT_GROUPS.flatMap((g) => g.actions));
     for (const action of ["sessions-revoke", "password-reset-email", "mfa-reset", "registration",
-      "announcement-set", "announcement-clear", "ai-settings", "cache-clear", "audit-export"]) {
+      "announcement-set", "announcement-clear", "announcement-delete", "ai-settings", "cache-clear", "audit-export"]) {
       expect(auditActionLabel(action)).not.toBe(action);
       expect(grouped.has(action)).toBe(true);
     }
     expect(auditDetailText("status", "active->inactive; reason=uzun süre yok; bitti")).toEqual({
       text: "Etkin → Pasif · Sebep: uzun süre yok; bitti", raw: false });
     expect(auditDetailText("registration", "open->closed")).toEqual({ text: "Açık → Kapalı", raw: false });
+    expect(auditDetailText("announcement-delete", "id=7")).toEqual({ text: "Duyuru no: 7", raw: false });
     expect(auditDetailText("ai-settings", "enabled=on->off user=10->20 server=40->50")).toEqual({
       text: "Açık → Kapalı · Kullanıcı limiti: 10 → 20 · Sunucu limiti: 40 → 50", raw: false,
     });

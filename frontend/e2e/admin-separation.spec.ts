@@ -18,17 +18,17 @@ interface RoleCase {
   menu: readonly string[];
 }
 
-const USER_MENU = ["Kontrol Paneli", "Analiz", "Toplu", "Provider'lar", "Cache", "API Key'lerim", "Hesabım", "Güvenlik"];
+const USER_MENU = ["Kontrol Paneli", "Analiz", "Toplu", "Provider'lar", "Cache", "Duyurular", "API Key'lerim", "Hesabım", "Güvenlik"];
 const ROLES: readonly RoleCase[] = [
   { name: "normal", role: "user", label: "Normal Kullanıcı", title: "Threat Intelligence Konsolu", home: "Şüphelendiğin şeyi kontrol et", menu: USER_MENU },
   { name: "soc", role: "analyst", label: "SOC Ekip Üyesi", title: "Threat Intelligence Konsolu", home: "Bir göstergeyi araştırın", menu: USER_MENU },
   {
     name: "yonetici", role: "manager", label: "Yönetici", title: "Kullanıcı Yönetimi", home: "Genel bakış",
-    menu: ["Genel bakış", "Kullanıcılar", "Duyuru", "Denetim kaydı", "Hesabım", "Güvenlik"],
+    menu: ["Genel bakış", "Kullanıcılar", "Duyurular", "Denetim kaydı", "Hesabım", "Güvenlik"],
   },
   {
     name: "sistem", role: "system", label: "Sistem Yöneticisi", title: "Sistem Yönetimi", home: "Sistem",
-    menu: ["Sistem", "Yöneticiler", "Hesaplar", "Denetim kaydı", "Güvenlik"],
+    menu: ["Sistem", "Yöneticiler", "Hesaplar", "Denetim kaydı", "Duyurular", "Güvenlik"],
   },
 ];
 const LEVELS: readonly Level[] = ["manager", "system"];
@@ -91,7 +91,7 @@ test.describe("masaüstü", () => {
       const requests: string[] = [];
       page.on("request", (r) => requests.push(new URL(r.url()).pathname));
       await open(page, level);
-      const other = level === "manager" ? ["/admin/managers", "/admin/accounts"] : ["/admin/announcement", "/settings/account"];
+      const other = level === "manager" ? ["/admin/managers", "/admin/accounts"] : ["/settings/account"];
       for (const path of [...USER_PAGES, ...other]) {
         await page.goto(path);
         await expect(page, path).toHaveURL(HOME);
@@ -122,7 +122,7 @@ test.describe("masaüstü", () => {
   const LEGACY: ReadonlyArray<[Level, string, RegExp]> = [
     ["manager", "tab=overview", HOME],
     ["manager", "tab=users&status=pending", /\/admin\/users\?status=pending$/],
-    ["manager", "tab=announcement", /\/admin\/announcement$/],
+    ["manager", "tab=announcement", /\/announcements$/],
     ["manager", "tab=audit&group=mfa&page=2", /\/admin\/audit\?group=mfa&page=2$/],
     ["manager", "tab=system", HOME],
     ["system", "tab=system", HOME],

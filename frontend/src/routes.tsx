@@ -1,4 +1,4 @@
-import { Outlet, Route, Routes } from "react-router";
+import { Navigate, Outlet, Route, Routes } from "react-router";
 
 import { AuthProvider } from "@/auth/AuthProvider";
 import { ProtectedRoute } from "@/auth/ProtectedRoute";
@@ -7,6 +7,7 @@ import { AdminRoute, StoredAccountRoute, UserRoute } from "@/components/layout/R
 import { AccountSettingsPage } from "@/pages/AccountSettingsPage";
 import { MfaSettingsPage } from "@/pages/MfaSettingsPage";
 import { AnalyzePage } from "@/pages/AnalyzePage";
+import { AnnouncementsPage } from "@/pages/AnnouncementsPage";
 import { ApiKeysPage } from "@/pages/ApiKeysPage";
 import { BatchAnalyzePage } from "@/pages/BatchAnalyzePage";
 import { CachePage } from "@/pages/CachePage";
@@ -21,7 +22,6 @@ import { ReportPage } from "@/pages/ReportPage";
 import { ResetPasswordPage } from "@/pages/ResetPasswordPage";
 import { VerifyEmailPage } from "@/pages/VerifyEmailPage";
 import { AccountsPage } from "@/pages/admin/AccountsPage";
-import { AnnouncementPage } from "@/pages/admin/AnnouncementPage";
 import { AuditPage } from "@/pages/admin/AuditPage";
 import { UsersPage } from "@/pages/admin/UsersPage";
 
@@ -41,7 +41,7 @@ import { UsersPage } from "@/pages/admin/UsersPage";
  *
  * Pages by role (components/layout/RoleRoute.tsx): `UserRoute` pages send both
  * administrator levels to their home page, `AdminRoute only=…` pages belong to
- * one level. `/reports/:reportId` stays open to everyone for old reports.
+ * one level. `/announcements` belongs to every role; `/reports/:reportId` stays open to everyone for old reports.
  *
  * The former mock `/demo/*` prototype has been removed; `/demo` is an
  * ordinary unknown path (404).
@@ -145,13 +145,15 @@ export const pageRoutes = (
       }
     />
     <Route
-      path="/admin/announcement"
+      path="/announcements"
       element={
         <ProtectedRoute>
-          <AdminRoute only="manager"><AnnouncementPage /></AdminRoute>
+          <AnnouncementsPage />
         </ProtectedRoute>
       }
     />
+    {/* The former address of the manager's announcement page. */}
+    <Route path="/admin/announcement" element={<Navigate to="/announcements" replace />} />
     <Route
       path="/admin/managers"
       element={

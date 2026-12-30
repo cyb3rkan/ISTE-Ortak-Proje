@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
 
-import { AnnouncementBanner, AnnouncementProvider } from "@/components/announcement/Announcement";
+import { AnnouncementBanner, AnnouncementProvider, UnreadBadge } from "@/components/announcement/Announcement";
 import { CommandPaletteProvider } from "@/components/command/CommandPalette";
 import { useNavItems, usePanel } from "./navigation";
 import { useLeaveOldRolePage } from "./RoleRoute";
@@ -43,12 +43,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
-                  `flex min-h-11 items-center whitespace-nowrap rounded-md px-3 text-xs ${
+                  `flex min-h-11 items-center whitespace-nowrap rounded-md px-1.5 text-[11px] min-[360px]:px-2.5 min-[360px]:text-xs ${
                     isActive ? "text-accent font-medium" : "text-slate-400"
                   }`
                 }
               >
                 {item.label}
+                {item.unread ? <UnreadBadge className="ml-1" /> : null}
               </NavLink>
             ))}
           </nav>
@@ -71,6 +72,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 }
               >
                 {item.mobileLabel ?? item.label}
+                {item.unread ? <UnreadBadge className="ml-0.5" /> : null}
               </NavLink>
             ))}
           </nav>

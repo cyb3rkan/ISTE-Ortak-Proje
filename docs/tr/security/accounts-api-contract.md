@@ -259,7 +259,7 @@ iptal edilir.
 - `register`, `resend-verification`, `forgot-password`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 - `verify-email`, `reset-password`: 10 (`IOC_WEB_CODE_RATE_LIMIT_PER_MIN`)
 - `login`: mevcut 10.
-- `/reports/{id}/ai-comment`: 5 (sabit).
+- `/reports/{id}/ai-comment`: 5 (sabit); ayrıca **hesap başına** 5, adres veya tarayıcı değişse de.
 - `/me/provider-usage/{provider}/refresh`: hesap ve provider başına 10 dakikada bir dış istek.
 - `/admin/users/{id}/sessions/revoke`, `/password-reset` ve `/mfa/reset` (toplam): 5; `/admin/audit/export`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 
@@ -566,7 +566,9 @@ bir skor üretebilir.
 - Aynı rapor için aynı anda gelen istekler tek çağrıyı bekler. Bekleme üst
   sınırı dolarsa 409 `ai-in-progress` döner (`Retry-After`).
 - Haklar UTC gününe göredir (varsayılan: kullanıcı 10, sunucu 40). Hak çağrıdan
-  önce ayrılır, başarısız çağrıda ayrıldığı güne geri verilir.
+  önce ayrılır. Groq iş yapmadıysa (limiti dolu, key geçersiz, ulaşılamadı,
+  istek gönderilmeden oluşan hata) ayrıldığı güne geri verilir. Groq HTTP 200 ile
+  yanıt verdiyse, yanıt kullanılamasa bile hak **harcanmış sayılır**.
 
 Hatalarda rapordaki kural tabanlı yorum yerinde kalır ve gövdede `quota` bulunur:
 
@@ -578,13 +580,14 @@ Hatalarda rapordaki kural tabanlı yorum yerinde kalır ve gövdede `quota` bulu
 | 503 | `ai-provider-rate-limited` | Groq'un limiti dolu (Groq bildirirse `Retry-After`). |
 | 503 | `ai-key-invalid` | Groq sunucunun key'ini kabul etmedi. |
 | 503 | `ai-unreachable` | Groq'a ulaşılamadı (bağlantı, zaman aşımı, 5xx). |
-| 502 | `ai-answer-invalid` | Groq'un yanıtı kullanılamadı. |
+| 502 | `ai-answer-invalid` | Groq'un yanıtı kullanılamadı. Groq yanıt verdiyse **bir hak kullanılmıştır**; `detail` bunu söyler, `quota` güncel kalan hakkı gösterir. |
 | 409 | `ai-in-progress` | Bu rapor için yorum hazırlanıyor. |
 | 409 | `ai-report-format` | Rapor markdown; yorum yalnızca JSON rapora eklenir. |
 | 409 | `ai-insufficient-data` | Raporda yorumlanacak provider verisi yok. |
 
 Bu tablo dışında: 404 (rapor yok veya başkasının), 403 `admin-analysis-not-allowed`,
-429 `rate-limit` (dakikada 5 istek).
+429 `rate-limit` (istemci başına ve hesap başına dakikada 5 istek; kayıtlı yorumu
+yeniden okumak da sayılır ama günlük hak harcamaz).
 
 ## Kullanıcının kendi provider API key'leri — `/me/provider-keys`
 

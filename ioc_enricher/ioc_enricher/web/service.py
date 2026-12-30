@@ -17,6 +17,7 @@ from typing import AbstractSet, Any, Callable, Dict, List, Optional, Set, Tuple
 
 from pydantic import ValidationError as SchemaValidationError
 
+from ..core import analyzer as ai_layer
 from ..core import completion
 from ..enricher import _PROVIDER_NAMES, EntryBusyError, IOCEnricher, LookupNotAllowedError
 from ..models.ioc import IOCType
@@ -485,7 +486,17 @@ class EnrichmentService:
         """
         dto = EnrichmentDTO.model_validate(content)
         ioc_type, results, risk = comment_input(dto)
-        return ai_analysis_dto(self.enricher.ai.comment(dto.ioc, ioc_type, results, risk))
+        analysis = self.enricher.ai.comment(dto.ioc, ioc_type, results, risk)
+        try:
+            return ai_analysis_dto(analysis)
+        except Exception as exc:  # noqa: BLE001 — the call was made and paid for
+            log.warning("AI comment not usable (%s).", type(exc).__name__)
+            trail = analysis.audit_trail
+            raise ai_layer.AICommentError(
+                "bad_answer", answered=True,
+                prompt_tokens=trail.prompt_tokens if trail else 0,
+                completion_tokens=trail.completion_tokens if trail else 0,
+            ) from None
 
     def save_ai_comment(self, report_id: str, comment: AIAnalysisDTO) -> bool:
         """Keep *comment* in the report; ``False`` when it could not be saved."""

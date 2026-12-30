@@ -35,6 +35,7 @@ from ....web.service import ValidationError as AdapterValidationError
 from ....web.settings import WebSettings
 from ..deps import get_enrichment_service, get_settings
 from ..errors import _problem_response
+from ..middleware.rate_limit import charge_ai_comment
 from ..security.account_store import AccountStoreUnavailable
 from ..security.ai_usage import (
     SERVER_DAILY_MAX,
@@ -199,6 +200,11 @@ _FAILURES: Dict[str, Tuple[int, str, str]] = {
     "ai-insufficient-data": (
         409, "Yorumlanacak veri yok", "Raporda yorumlanacak provider verisi yok."),
 }
+#: The service answered and was paid, but the answer could not be used.
+_SPENT_DETAIL = (
+    "Yapay zekâ servisi yanıt verdi ama yanıtı kullanılamadı. Bu deneme günlük "
+    "yorum haklarınızdan birini kullandı."
+)
 _FROM_REFUSAL = {
     "disabled": "ai-disabled", "user_limit": "ai-user-limit",
     "server_limit": "ai-server-limit", "in_progress": "ai-in-progress",
@@ -213,6 +219,7 @@ _FROM_FAILURE: Dict[str, str] = {
 class _Failed:
     problem: str
     retry_after: Optional[int] = None
+    spent: bool = False  # it cost a daily right
 
 
 @dataclass(frozen=True)
@@ -331,6 +338,7 @@ def _write(
     result: CallResult = "bad_answer"
     prompt_tokens = completion_tokens = 0
     retry_after: Optional[float] = None
+    spent = False
     comment: Optional[AIAnalysisDTO] = None
     try:
         comment = service.write_ai_comment(report["content"])
@@ -340,14 +348,16 @@ def _write(
         result = "ok"
     except ai_layer.AICommentError as exc:
         result, retry_after = exc.failure, exc.retry_after  # type: ignore[assignment]
-        prompt_tokens, completion_tokens = exc.prompt_tokens, exc.completion_tokens
-    except Exception as exc:  # noqa: BLE001 — the report keeps its own analysis
+        prompt_tokens, completion_tokens, spent = (
+            exc.prompt_tokens, exc.completion_tokens, exc.answered)
+    except Exception as exc:  # noqa: BLE001 — our own error, before the call
         log.warning("ai-comment-error user_id=%s error=%s", user.account_id, type(exc).__name__)
     # Saved before the reservation ends: whoever comes next finds it.
     saved = comment is not None and service.save_ai_comment(report_id, comment)
     try:
         usage.finish(
-            reservation, result, prompt_tokens=prompt_tokens, completion_tokens=completion_tokens
+            reservation, result, spent=spent,
+            prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
         )
     except AccountStoreUnavailable:
         # The reservation stays until it is swept, which gives the right back.
@@ -355,7 +365,8 @@ def _write(
     log.info("ai-comment user_id=%s result=%s saved=%s", user.account_id, result, saved)
     if comment is None:
         return _Failed(
-            _FROM_FAILURE[result], None if retry_after is None else max(1, int(retry_after))
+            _FROM_FAILURE[result], None if retry_after is None else max(1, int(retry_after)),
+            spent=spent,
         )
     return _Written(comment, saved=saved)
 
@@ -364,6 +375,8 @@ def _failure(
     request: Request, usage: AiUsageStore, user: AuthenticatedUser, failed: _Failed
 ) -> JSONResponse:
     status, title, detail = _FAILURES[failed.problem]
+    if failed.spent:
+        detail = _SPENT_DETAIL
     quota = usage.quota(user.account_id)  # type: ignore[arg-type]
     retry_after = failed.retry_after
     if status == 429:
@@ -390,6 +403,9 @@ def write_comment(
     user: AuthenticatedUser = Depends(_member),
     service: EnrichmentService = Depends(get_enrichment_service),
 ) -> Union[AiComment, JSONResponse]:
+    refused = charge_ai_comment(request, user.account_id)  # type: ignore[arg-type]
+    if refused is not None:
+        return refused
     report_id = report_id.lower()
     usage = ai_usage(request)
     try:

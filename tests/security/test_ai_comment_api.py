@@ -50,6 +50,7 @@ class Groq:
     def __init__(self):
         self.calls, self.status, self.headers, self.error = [], 200, {}, None
         self.content = json.dumps(_REPLY)
+        self.body = None  # the whole answer, or what reading it raises
         self.gate = None  # an Event the call waits for
         self.entered = threading.Event()
 
@@ -60,9 +61,14 @@ class Groq:
             assert self.gate.wait(20)
         if self.error is not None:
             raise self.error
-        return SimpleNamespace(status_code=self.status, headers=self.headers, json=lambda: {
-            "choices": [{"message": {"content": self.content}}],
-            "usage": {"prompt_tokens": 100, "completion_tokens": 20}})
+        body = {"choices": [{"message": {"content": self.content}}],
+                "usage": {"prompt_tokens": 100, "completion_tokens": 20}}
+
+        def read():
+            if isinstance(self.body, Exception):
+                raise self.body
+            return body if self.body is None else self.body
+        return SimpleNamespace(status_code=self.status, headers=self.headers, json=read)
 
 
 class Lookup:
@@ -282,7 +288,6 @@ _BAD = "not json"
     ({"error": requests.exceptions.ReadTimeout()}, 503, "ai-unreachable", "unreachable", 0),
     ({"error": requests.exceptions.ConnectionError()}, 503, "ai-unreachable", "unreachable", 0),
     ({"status": 400}, 502, "ai-answer-invalid", "bad_answer", 0),
-    ({"content": _BAD}, 502, "ai-answer-invalid", "bad_answer", 120),
     ({"error": RuntimeError("beklenmeyen")}, 502, "ai-answer-invalid", "bad_answer", 0),
 ])
 def test_a_failed_call_gives_the_right_back(env, caplog, change, status, problem, result, tokens):
@@ -305,6 +310,61 @@ def test_a_failed_call_gives_the_right_back(env, caplog, change, status, problem
     # It works again as soon as the service does.
     env.groq.__init__()
     assert _comment(env, member, report_id).status_code == 200
+
+
+@pytest.mark.parametrize("change, tokens", [
+    ({"content": _BAD}, 120),                     # outside the schema
+    ({"body": {"choices": []}}, 0),               # HTTP 200, no token count
+    ({"body": []}, 0), ({"body": ValueError("not json")}, 0), ({"body": RecursionError()}, 0),
+])
+def test_an_answered_call_costs_a_right_even_if_unusable(env, change, tokens):
+    env.usage.update(enabled=None, user_daily=2, server_daily=3, audit=AuditEntry("root", None, "ai-settings"))
+    member = _as(env, "member")
+    report_id = _save(env, member)["report_id"]
+    before = _content(env, report_id)
+    for name, value in change.items():
+        setattr(env.groq, name, value)
+    for used in (1, 2):
+        resp = _comment(env, member, report_id)
+        assert (resp.status_code, _err(resp)) == (502, "ai-answer-invalid")
+        assert (resp.json()["quota"]["used"], resp.json()["quota"]["remaining"]) == (used, 2 - used)
+        assert "haklarınızdan birini kullandı" in resp.json()["detail"]
+        assert "azalmadı" not in resp.json()["detail"]
+    assert _err(_comment(env, member, report_id)) == "ai-user-limit"
+    assert len(env.groq.calls) == 2 and _content(env, report_id) == before
+    assert _sql(env, "SELECT comments, prompt_tokens + completion_tokens FROM ai_usage_total") == [(2, 2 * tokens)]
+    assert _sql(env, "SELECT * FROM ai_comment_requests") == []
+    # The server's limit holds as well.
+    soc = _as(env, "soc")
+    assert _err(_comment(env, soc, _save(env, soc)["report_id"])) == "ai-answer-invalid"
+    assert _err(_comment(env, soc, _save(env, soc)["report_id"])) == "ai-server-limit"
+
+
+@pytest.mark.parametrize("where", ["parse", "mapping"])
+def test_our_error_after_the_answer_costs_a_right(env, monkeypatch, where):
+    from ioc_enricher.web import service as service_mod
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("x")
+    member = _as(env, "member")
+    report_id = _save(env, member)["report_id"]
+    if where == "parse":
+        monkeypatch.setattr(env.enricher.ai, "_parse", broken)
+    else:
+        monkeypatch.setattr(service_mod, "ai_analysis_dto", broken)
+    resp = _comment(env, member, report_id)
+    assert _err(resp) == "ai-answer-invalid" and resp.json()["quota"]["used"] == 1
+    assert env.usage.overview().prompt_tokens == 100
+
+
+def test_our_error_before_the_call_costs_nothing(env, monkeypatch):
+    def broken(*args, **kwargs):
+        raise RuntimeError("x")
+    monkeypatch.setattr(env.enricher.ai, "_build_prompt", broken)
+    member = _as(env, "member")
+    resp = _comment(env, member, _save(env, member)["report_id"])
+    assert _err(resp) == "ai-answer-invalid" and resp.json()["quota"]["used"] == 0
+    assert "Hakkınız azalmadı" in resp.json()["detail"] and env.groq.calls == []
 
 
 def test_user_limit(env):
@@ -534,3 +594,24 @@ def test_requests_are_limited_per_minute(world):
     env = world(rate_limit_enabled=True)
     statuses = [_comment(env, {}, "11111111-1111-4111-8111-111111111111").status_code for _ in range(6)]
     assert statuses == [401] * 5 + [429]
+
+
+def test_the_account_limit_holds_from_any_address(world):
+    from fastapi.testclient import TestClient
+    env = world(rate_limit_enabled=True)
+    member, soc = _as(env, "member"), _as(env, "soc")
+    report_id = _save(env, member)["report_id"]
+    others = _save(env, soc)["report_id"]
+
+    def ask(address, headers, report):
+        client = TestClient(env.app, client=(address, 5000), raise_server_exceptions=False)
+        return client.post(f"{_API}/reports/{report}/ai-comment", headers=headers)
+    answers = [ask(f"198.51.100.{n}", member, report_id) for n in range(1, 6)]
+    assert [a.status_code for a in answers] == [200] * 5
+    assert [a.json()["reused"] for a in answers] == [False] + [True] * 4
+    assert answers[-1].json()["quota"]["used"] == 1  # reading a saved comment costs no right
+    # Another address and a new session: still the same account.
+    refused = ask("198.51.100.6", _as(env, "member"), report_id)
+    assert (refused.status_code, _err(refused)) == (429, "rate-limit") and refused.headers["Retry-After"]
+    assert ask("198.51.100.7", soc, others).status_code == 200  # other accounts are not held back
+    assert len(env.groq.calls) == 2

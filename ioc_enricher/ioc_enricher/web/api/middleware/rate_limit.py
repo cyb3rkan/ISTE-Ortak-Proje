@@ -294,9 +294,11 @@ _ADMIN_ACCOUNT_ACTION_RE = re.compile(
 )
 
 
-#: AI comments per client and minute. A failed one costs no daily right, so
-#: without this limit it could be repeated without end.
+#: AI comment requests per minute. Some failures cost no daily right, so
+#: without a limit they could be repeated without end.
 AI_COMMENT_ROUTE_KEY = "ai_comment"
+#: The same limit per account, from any address or browser.
+AI_COMMENT_ACCOUNT_ROUTE_KEY = "ai_comment_account"
 AI_COMMENTS_PER_MINUTE = 5
 _AI_COMMENT_RE = re.compile(r"/reports/[^/]+/ai-comment/?")
 
@@ -553,10 +555,20 @@ PROVIDER_KEY_ACCOUNT_ROUTE_KEY = "provider_keys_account"
 def charge_provider_key_check(request: Request, account_id: int) -> Optional[JSONResponse]:
     """Count one live key check against the account, before it is sent.
     Returns the 429 to send, or ``None``. No-op when rate limiting is off."""
+    return _charge_account(request, PROVIDER_KEY_ACCOUNT_ROUTE_KEY, account_id)
+
+
+def charge_ai_comment(request: Request, account_id: int) -> Optional[JSONResponse]:
+    """Like :func:`charge_provider_key_check`, for a request to the AI comment
+    route."""
+    return _charge_account(request, AI_COMMENT_ACCOUNT_ROUTE_KEY, account_id)
+
+
+def _charge_account(request: Request, route_key: str, account_id: int) -> Optional[JSONResponse]:
     limiter = getattr(request.app.state, "rate_limiter", None)
     if limiter is None:
         return None
-    retry_after = limiter.check(PROVIDER_KEY_ACCOUNT_ROUTE_KEY, str(account_id))
+    retry_after = limiter.check(route_key, str(account_id))
     if retry_after is None:
         return None
     return too_many_requests(request, retry_after, _RATE_LIMITED_DETAIL)

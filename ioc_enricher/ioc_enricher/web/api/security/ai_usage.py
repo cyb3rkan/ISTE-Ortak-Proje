@@ -1,8 +1,10 @@
 """
 Daily rights for AI comments, and the system administrator's AI settings.
 
-A right is reserved before the AI service is called and given back when the
-call brings nothing: to the day it was taken from, and only once — the
+A right is reserved before the AI service is called. It is given back when
+the service did no work (its limit, a refused key, no answer, an error of our
+own before the call); an answer that cannot be used was paid for and keeps it.
+It goes back to the day it was taken from, and only once — the
 reservation row (``ai_comment_requests``) is deleted in the same transaction,
 and without that row nothing is returned. The row also keeps a second request
 for the same report from starting another call.
@@ -210,13 +212,13 @@ class AiUsageStore:
 
     def finish(
         self, reservation: Reservation, result: CallResult, *,
-        prompt_tokens: int = 0, completion_tokens: int = 0,
+        spent: bool = False, prompt_tokens: int = 0, completion_tokens: int = 0,
     ) -> None:
-        """Note how the call ended. Anything but "ok" gives the right back;
-        tokens were spent either way."""
+        """Note how the call ended. The right goes back unless the comment was
+        written or the service answered (*spent*)."""
 
         def op(conn: sqlite3.Connection) -> None:
-            _release(conn, reservation, refund=result != "ok")
+            _release(conn, reservation, refund=result != "ok" and not spent)
             conn.execute(
                 "INSERT INTO ai_usage_total (day, prompt_tokens, completion_tokens) "
                 "VALUES (?, ?, ?) ON CONFLICT (day) DO UPDATE SET "

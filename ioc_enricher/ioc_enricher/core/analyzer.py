@@ -291,9 +291,11 @@ class _ModelCallError(RuntimeError):
     is one of :data:`COMMENT_FAILURES`."""
 
     def __init__(
-        self, message: str, kind: str = "bad_answer", retry_after: Optional[float] = None
+        self, message: str, kind: str = "bad_answer", retry_after: Optional[float] = None,
+        answered: bool = False,
     ) -> None:
         super().__init__(message)
+        self.answered = answered
         self.kind = kind
         self.retry_after = retry_after
 
@@ -304,13 +306,16 @@ COMMENT_FAILURES = ("rate_limited", "key_rejected", "unreachable", "bad_answer")
 
 class AICommentError(RuntimeError):
     """An AI comment asked for explicitly could not be written. *failure* is
-    one of :data:`COMMENT_FAILURES`; the tokens are what the call cost."""
+    one of :data:`COMMENT_FAILURES`; the tokens are what the call cost.
+    *answered*: Groq answered with HTTP 200, so the call was paid for even
+    when it does not say how many tokens it took."""
 
     def __init__(
         self, failure: str, *, retry_after: Optional[float] = None,
-        prompt_tokens: int = 0, completion_tokens: int = 0,
+        prompt_tokens: int = 0, completion_tokens: int = 0, answered: bool = False,
     ) -> None:
         super().__init__(f"AI comment failed: {failure}")
+        self.answered = answered
         self.failure = failure
         self.retry_after = retry_after
         self.prompt_tokens = prompt_tokens
@@ -1165,8 +1170,10 @@ class AIAnalyzer:
 
         try:
             return resp.json()
-        except ValueError as exc:
-            raise _ModelCallError("Groq API returned a non-JSON response.") from exc
+        except Exception as exc:  # noqa: BLE001 — any unreadable body
+            raise _ModelCallError(
+                "Groq API returned a non-JSON response.", answered=True
+            ) from exc
 
     def analyse(
         self,
@@ -1240,7 +1247,7 @@ class AIAnalyzer:
             trail = analysis.audit_trail or AIAuditTrail()
             raise AICommentError(
                 "bad_answer", prompt_tokens=trail.prompt_tokens,
-                completion_tokens=trail.completion_tokens,
+                completion_tokens=trail.completion_tokens, answered=True,
             )
         return analysis
 
@@ -1287,6 +1294,7 @@ class AIAnalyzer:
                 raise AICommentError(
                     getattr(exc, "kind", "bad_answer"),
                     retry_after=getattr(exc, "retry_after", None),
+                    answered=getattr(exc, "answered", False),
                 ) from None
             log.warning(
                 "AI analysis failed (provider=groq): %s — using offline fallback.",
@@ -1325,7 +1333,16 @@ class AIAnalyzer:
             len(fields_redacted),
         )
 
-        return self._parse(reply, det_conf, audit, risk_score, ioc_type)
+        try:
+            return self._parse(reply, det_conf, audit, risk_score, ioc_type)
+        except Exception as exc:  # noqa: BLE001
+            if not on_request:
+                raise
+            log.warning("AI reply could not be read (%s).", type(exc).__name__)
+            raise AICommentError(
+                "bad_answer", prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens, answered=True,
+            ) from None
 
     @staticmethod
     def _unpack_response(response: Any) -> tuple[Any, int, int]:

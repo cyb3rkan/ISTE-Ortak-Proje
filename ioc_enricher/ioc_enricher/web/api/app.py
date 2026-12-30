@@ -183,6 +183,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # Provider quotas: every unique IOC costs one unit, per client per
         # minute and per principal per day (charged by the enrich router).
         from .middleware.rate_limit import (
+            AI_COMMENT_ACCOUNT_ROUTE_KEY,
             AI_COMMENT_ROUTE_KEY,
             AI_COMMENTS_PER_MINUTE,
             DAILY_WINDOW_SECONDS,
@@ -203,6 +204,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 settings.ioc_rate_limit_per_minute, _MAX_BATCH_SIZE,
             )
         limiter.configure(AI_COMMENT_ROUTE_KEY, AI_COMMENTS_PER_MINUTE)
+        limiter.configure(AI_COMMENT_ACCOUNT_ROUTE_KEY, AI_COMMENTS_PER_MINUTE)
         limiter.configure("clear_cache", settings.clear_cache_per_minute)
         # Administrator actions on an account (mail, sessions) and the audit
         # export: rare by nature, so the account-flow limit fits.

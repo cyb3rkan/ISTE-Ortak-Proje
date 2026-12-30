@@ -288,6 +288,7 @@ _BAD = "not json"
     ({"error": requests.exceptions.ReadTimeout()}, 503, "ai-unreachable", "unreachable", 0),
     ({"error": requests.exceptions.ConnectionError()}, 503, "ai-unreachable", "unreachable", 0),
     ({"status": 400}, 502, "ai-answer-invalid", "bad_answer", 0),
+    ({"status": 413}, 502, "ai-answer-invalid", "bad_answer", 0),
     ({"error": RuntimeError("beklenmeyen")}, 502, "ai-answer-invalid", "bad_answer", 0),
 ])
 def test_a_failed_call_gives_the_right_back(env, caplog, change, status, problem, result, tokens):
@@ -310,6 +311,17 @@ def test_a_failed_call_gives_the_right_back(env, caplog, change, status, problem
     # It works again as soon as the service does.
     env.groq.__init__()
     assert _comment(env, member, report_id).status_code == 200
+
+
+def test_a_request_too_large_for_groq_says_so_instead_of_try_again(env, caplog):
+    member = _as(env, "member")
+    report_id = _save(env, member)["report_id"]
+    env.groq.status = 413
+    body = _comment(env, member, report_id).json()
+    assert "boyutu aşıyor" in body["detail"] and "yeniden denemek sonucu değiştirmez" in body["detail"]
+    assert "yeniden deneyin" not in body["detail"]
+    assert "Hakkınız azalmadı" in body["detail"] and body["quota"]["used"] == 0
+    assert "HTTP 413" in caplog.text and "GROQ_MAX_TOKENS" in caplog.text
 
 
 @pytest.mark.parametrize("change, tokens", [

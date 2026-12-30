@@ -91,6 +91,24 @@ def test_config_import_survives_invalid_numbers() -> None:
     assert broken == defaults
 
 
+def test_groq_answer_budget_default_fits_a_real_comment() -> None:
+    # A real comment took 2064 completion tokens; a cut-off reply is rejected.
+    # Free plan: 8000 tokens a minute for prompt and answer together, and that
+    # comment's prompt took 3941.
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "ioc_enricher/ioc_enricher/utils/config.py").read_text(encoding="utf-8")
+    default = int(re.search(r'_env_int\("GROQ_MAX_TOKENS", (\d+)', source).group(1))
+    assert default == 3000
+    assert 2064 < default and 3941 + default <= 8000
+    example = (root / ".env.example").read_text(encoding="utf-8")
+    assert f"GROQ_MAX_TOKENS={default}\n" in example
+    for doc in ("docs/tr/features/ai-analysis.md", "docs/en/features/ai-analysis.md"):
+        assert f"| `GROQ_MAX_TOKENS` | `{default}` |" in (root / doc).read_text(encoding="utf-8")
+
+
 def test_config_values_are_clamped() -> None:
     values = _config_values({
         "REQUEST_TIMEOUT": "0", "MAX_CONCURRENT_REQUESTS": "100000",

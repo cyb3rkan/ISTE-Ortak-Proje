@@ -580,7 +580,7 @@ Hatalarda rapordaki kural tabanlı yorum yerinde kalır ve gövdede `quota` bulu
 | 503 | `ai-provider-rate-limited` | Groq'un limiti dolu (Groq bildirirse `Retry-After`). |
 | 503 | `ai-key-invalid` | Groq sunucunun key'ini kabul etmedi. |
 | 503 | `ai-unreachable` | Groq'a ulaşılamadı (bağlantı, zaman aşımı, 5xx). |
-| 502 | `ai-answer-invalid` | Groq'un yanıtı kullanılamadı. Groq yanıt verdiyse **bir hak kullanılmıştır**; `detail` bunu söyler, `quota` güncel kalan hakkı gösterir. |
+| 502 | `ai-answer-invalid` | Groq'un yanıtı kullanılamadı. Groq yanıt verdiyse **bir hak kullanılmıştır**; `detail` bunu söyler, `quota` güncel kalan hakkı gösterir. İstek Groq'un sınırından büyükse (HTTP 413) hak azalmaz ve `detail` yeniden denemenin işe yaramayacağını söyler. |
 | 409 | `ai-in-progress` | Bu rapor için yorum hazırlanıyor. |
 | 409 | `ai-report-format` | Rapor markdown; yorum yalnızca JSON rapora eklenir. |
 | 409 | `ai-insufficient-data` | Raporda yorumlanacak provider verisi yok. |

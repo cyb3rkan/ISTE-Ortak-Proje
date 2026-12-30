@@ -319,10 +319,11 @@ class _ModelCallError(RuntimeError):
 
     def __init__(
         self, message: str, kind: str = "bad_answer", retry_after: Optional[float] = None,
-        answered: bool = False,
+        answered: bool = False, too_large: bool = False,
     ) -> None:
         super().__init__(message)
         self.answered = answered
+        self.too_large = too_large
         self.kind = kind
         self.retry_after = retry_after
 
@@ -335,14 +336,17 @@ class AICommentError(RuntimeError):
     """An AI comment asked for explicitly could not be written. *failure* is
     one of :data:`COMMENT_FAILURES`; the tokens are what the call cost.
     *answered*: Groq answered with HTTP 200, so the call was paid for even
-    when it does not say how many tokens it took."""
+    when it does not say how many tokens it took. *too_large*: Groq refused
+    the request for its size (HTTP 413), so asking again changes nothing."""
 
     def __init__(
         self, failure: str, *, retry_after: Optional[float] = None,
         prompt_tokens: int = 0, completion_tokens: int = 0, answered: bool = False,
+        too_large: bool = False,
     ) -> None:
         super().__init__(f"AI comment failed: {failure}")
         self.answered = answered
+        self.too_large = too_large
         self.failure = failure
         self.retry_after = retry_after
         self.prompt_tokens = prompt_tokens
@@ -1231,10 +1235,15 @@ class AIAnalyzer:
         if resp.status_code != 200:
             # Do NOT include resp.text — a provider error body could echo
             # request details. A short status-only note is enough.
+            too_large = resp.status_code == 413
             raise _ModelCallError(
-                f"Groq API returned HTTP {resp.status_code}.",
+                f"Groq API returned HTTP {resp.status_code}." + (
+                    " The request is too large: prompt plus GROQ_MAX_TOKENS"
+                    f" ({self._max_tokens})." if too_large else ""
+                ),
                 self._failure_kind(resp.status_code),
                 self._retry_after(getattr(resp, "headers", None)),
+                too_large=too_large,
             )
 
         try:
@@ -1365,6 +1374,7 @@ class AIAnalyzer:
                     getattr(exc, "kind", "bad_answer"),
                     retry_after=getattr(exc, "retry_after", None),
                     answered=getattr(exc, "answered", False),
+                    too_large=getattr(exc, "too_large", False),
                 ) from None
             log.warning(
                 "AI analysis failed (provider=groq): %s — using offline fallback.",
@@ -1404,6 +1414,14 @@ class AIAnalyzer:
             latency,
             len(fields_redacted),
         )
+        if self._cut_off(response):
+            # The unfinished JSON is rejected below; say why, not what it says.
+            log.warning(
+                "AI reply was cut off at the token limit (finish_reason=length, "
+                "GROQ_MAX_TOKENS=%d, completion tokens=%d).",
+                self._max_tokens,
+                completion_tokens,
+            )
 
         try:
             return self._parse(reply, det_conf, audit, risk_score, ioc_type)
@@ -1415,6 +1433,13 @@ class AIAnalyzer:
                 "bad_answer", prompt_tokens=prompt_tokens,
                 completion_tokens=completion_tokens, answered=True,
             ) from None
+
+    @staticmethod
+    def _cut_off(response: Any) -> bool:
+        """Groq stopped the reply at ``max_tokens``."""
+        choices = response.get("choices") if isinstance(response, dict) else None
+        first = choices[0] if isinstance(choices, list) and choices else None
+        return isinstance(first, dict) and first.get("finish_reason") == "length"
 
     @staticmethod
     def _unpack_response(response: Any) -> tuple[Any, int, int]:

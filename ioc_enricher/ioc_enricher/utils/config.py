@@ -170,7 +170,7 @@ class Config:
     GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
     GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
     GROQ_MODEL: str = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
-    GROQ_MAX_TOKENS: int = _env_int("GROQ_MAX_TOKENS", 1200, 1, 32_768)
+    GROQ_MAX_TOKENS: int = _env_int("GROQ_MAX_TOKENS", 3000, 1, 32_768)
     GROQ_TEMPERATURE: float = _env_float("GROQ_TEMPERATURE", 0.2, 0.0, 2.0)
     GROQ_TIMEOUT_SECONDS: int = _env_int("GROQ_TIMEOUT_SECONDS", 30, 1, 300)
 

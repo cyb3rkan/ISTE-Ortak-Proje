@@ -92,7 +92,7 @@ keep the layer disabled (`AI_PROVIDER=disabled`).
 | `GROQ_API_KEY` | empty | Groq key. Empty = AI off. Never logged or returned. |
 | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | Must be HTTPS. |
 | `GROQ_MODEL` | `openai/gpt-oss-20b` | Model name (recorded in `audit_trail.model`). |
-| `GROQ_MAX_TOKENS` | `1200` | Completion budget. |
+| `GROQ_MAX_TOKENS` | `3000` | Completion budget. A reply cut off at the limit is rejected and named in the log. Groq may count prompt and reply together against the per-minute token limit; a request larger than that gets HTTP 413. |
 | `GROQ_TEMPERATURE` | `0.2` | Sampling temperature. |
 | `GROQ_TIMEOUT_SECONDS` | `30` | Read timeout of the call (connect timeout 10 s). |
 | `REDACT_BEFORE_AI` | `true` | Mask the fields named in `REDACT_FIELDS`. |

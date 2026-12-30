@@ -555,3 +555,22 @@ def test_other_errors_are_not_retried(setup, status):
     assert out.ai_provider == "none"
     assert seq.calls == 1
     assert sleeps == []
+
+
+# ---------------------------------------------------------------------------
+# A reply cut off at the token limit
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("reason,logged", [("length", True), ("stop", False), (_MARKER, False)])
+def test_a_reply_cut_off_at_the_token_limit_is_named_in_the_log(groq, caplog, reason, logged) -> None:
+    analyzer, transport = groq
+    transport.outcome = _Response({
+        "choices": [{"finish_reason": reason, "message": {"content": '{"summary": "' + _MARKER}}],
+        "usage": {"prompt_tokens": 3941, "completion_tokens": 3000},
+    })
+    with caplog.at_level(logging.DEBUG, logger="ioc_enricher"):
+        out = _analyse(analyzer)
+    _assert_deterministic_fallback(out)  # still rejected by the schema check
+    assert ("cut off at the token limit" in caplog.text) is logged
+    assert ("GROQ_MAX_TOKENS" in caplog.text) is logged
+    assert _MARKER not in caplog.text

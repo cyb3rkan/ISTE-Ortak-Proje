@@ -205,6 +205,11 @@ _SPENT_DETAIL = (
     "Yapay zekâ servisi yanıt verdi ama yanıtı kullanılamadı. Bu deneme günlük "
     "yorum haklarınızdan birini kullandı."
 )
+#: Groq refused the request for its size: the same report never fits.
+_TOO_LARGE_DETAIL = (
+    "Bu rapor yapay zekâ servisinin tek istekte kabul ettiği boyutu aşıyor; "
+    "yeniden denemek sonucu değiştirmez. Hakkınız azalmadı."
+)
 _FROM_REFUSAL = {
     "disabled": "ai-disabled", "user_limit": "ai-user-limit",
     "server_limit": "ai-server-limit", "in_progress": "ai-in-progress",
@@ -220,6 +225,7 @@ class _Failed:
     problem: str
     retry_after: Optional[int] = None
     spent: bool = False  # it cost a daily right
+    too_large: bool = False
 
 
 @dataclass(frozen=True)
@@ -338,7 +344,7 @@ def _write(
     result: CallResult = "bad_answer"
     prompt_tokens = completion_tokens = 0
     retry_after: Optional[float] = None
-    spent = False
+    spent = too_large = False
     comment: Optional[AIAnalysisDTO] = None
     try:
         comment = service.write_ai_comment(report["content"])
@@ -350,6 +356,7 @@ def _write(
         result, retry_after = exc.failure, exc.retry_after  # type: ignore[assignment]
         prompt_tokens, completion_tokens, spent = (
             exc.prompt_tokens, exc.completion_tokens, exc.answered)
+        too_large = exc.too_large
     except Exception as exc:  # noqa: BLE001 — our own error, before the call
         log.warning("ai-comment-error user_id=%s error=%s", user.account_id, type(exc).__name__)
     # Saved before the reservation ends: whoever comes next finds it.
@@ -366,7 +373,7 @@ def _write(
     if comment is None:
         return _Failed(
             _FROM_FAILURE[result], None if retry_after is None else max(1, int(retry_after)),
-            spent=spent,
+            spent=spent, too_large=too_large,
         )
     return _Written(comment, saved=saved)
 
@@ -377,6 +384,8 @@ def _failure(
     status, title, detail = _FAILURES[failed.problem]
     if failed.spent:
         detail = _SPENT_DETAIL
+    elif failed.too_large:
+        detail = _TOO_LARGE_DETAIL
     quota = usage.quota(user.account_id)  # type: ignore[arg-type]
     retry_after = failed.retry_after
     if status == 429:

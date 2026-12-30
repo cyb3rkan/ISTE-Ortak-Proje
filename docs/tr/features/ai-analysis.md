@@ -92,7 +92,7 @@ tutmalıdır (`AI_PROVIDER=disabled`).
 | `GROQ_API_KEY` | boş | Groq anahtarı. Boş = AI kapalı. Asla loglanmaz veya döndürülmez. |
 | `GROQ_BASE_URL` | `https://api.groq.com/openai/v1` | HTTPS olmalıdır. |
 | `GROQ_MODEL` | `openai/gpt-oss-20b` | Model adı (`audit_trail.model` içinde kaydedilir). |
-| `GROQ_MAX_TOKENS` | `1200` | Yanıt bütçesi. |
+| `GROQ_MAX_TOKENS` | `3000` | Yanıt bütçesi. Sınırda kesilen yanıt reddedilir ve logda belirtilir. Groq giriş ve yanıtı dakikalık token sınırına birlikte sayabilir; istek sınırdan büyükse HTTP 413 döner. |
 | `GROQ_TEMPERATURE` | `0.2` | Örnekleme sıcaklığı. |
 | `GROQ_TIMEOUT_SECONDS` | `30` | Çağrının okuma zaman aşımı (bağlantı zaman aşımı 10 sn). |
 | `REDACT_BEFORE_AI` | `true` | `REDACT_FIELDS` içindeki alanları maskeler. |

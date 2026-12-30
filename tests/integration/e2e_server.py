@@ -97,7 +97,8 @@ class FakeEnricher:
 
     def enrich(
         self, raw_ioc: str, save_report=None, use_cache: bool = True,
-        credentials=None, cache_namespace=None,
+        credentials=None, cache_namespace=None, refresh: bool = False,
+        allow_lookup=None, usage=None,
     ):
         ioc, error = IOCValidator.validate(raw_ioc.strip())
         if error or ioc is None:

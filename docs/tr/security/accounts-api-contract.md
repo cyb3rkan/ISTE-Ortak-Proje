@@ -404,7 +404,7 @@ onları ele vermez:
   `account-self-delete`, `mfa-enable`, `mfa-disable`, `mfa-throttled`,
   `provider-key-duplicate`. İşlemi yapana göre karar verilir; yapan admin veya
   env yöneticisiyse ya da belirlenemiyorsa kayıt gizlidir.
-- `announcement-set` ve `announcement-clear`.
+- `announcement-set`, `announcement-clear` ve `announcement-delete`.
 
 Şu an admin olan veya admin iken silinen hesabın bütün kayıtları gizlidir.
 Rolü geri alınmış bir hesabın admin olduğu döneme ait kayıtları ile admin

@@ -254,17 +254,19 @@ describe("API key page", () => {
     return screen.findByTestId("provider-key-crowdsec");
   }
 
-  it("gives short steps and the monthly quota before a key is added", async () => {
+  it("gives the direct links and the monthly quota before a key is added", async () => {
     const card = await open("not_configured");
-    expect(within(within(card).getByTestId("key-quick-steps")).getAllByRole("listitem")).toHaveLength(3);
-    expect(within(card).getByRole("link", { name: /CrowdSec Console/ })).toHaveAttribute("href", "https://app.crowdsec.net/");
-    expect(within(card).getByTestId("key-quota")).toHaveTextContent("Ücretsiz anahtar ayda 120 sorgu");
+    const access = within(within(card).getByTestId("key-access"));
+    expect(access.getByRole("link", { name: /Hesap aç/ })).toHaveAttribute("href", "https://app.crowdsec.net/sign-up");
+    expect(access.getByRole("link", { name: /Key sayfasını aç/ })).toHaveAttribute("href", "https://app.crowdsec.net/settings/cti-api-keys");
+    expect(access.getByTestId("key-tip")).toHaveTextContent("+ New Key");
+    expect(within(card).getByTestId("key-quota")).toHaveTextContent("Ücretsiz, ayda 120 sorgu");
   });
 
   it("explains CrowdSec's 429 as the monthly quota and its 403 as an invalid key", async () => {
     let card = await open("rate_limited");
     expect(within(card).getByTestId("key-issue")).toHaveTextContent("CrowdSec aylık kotası dolmuş olabilir");
-    expect(within(card).queryByTestId("key-quick-steps")).not.toBeInTheDocument();
+    expect(within(card).queryByTestId("key-access")).not.toBeInTheDocument();
     document.body.innerHTML = "";
     card = await open("invalid");
     expect(within(card).getByTestId("key-issue")).toHaveTextContent("HTTP 403");

@@ -70,13 +70,13 @@ for (const { name, viewport } of SCREENS) {
   test.describe(name, () => {
     test.use({ viewport });
 
-    test("API key page: logo, short steps and the monthly quota", async ({ page }) => {
+    test("API key page: logo, direct links and the monthly quota", async ({ page }) => {
       await installApiMock(page, { authed: true, role: "user" });
       await keys(page, "not_configured");
       await page.goto("/settings/api-keys#provider-crowdsec");
       const card = page.getByTestId("provider-key-crowdsec");
-      await expect(card.getByTestId("key-quick-steps").getByRole("listitem")).toHaveCount(3);
-      await expect(card.getByTestId("key-quota")).toContainText("Ücretsiz anahtar ayda 120 sorgu");
+      await expect(card.getByTestId("key-access").getByRole("link")).toHaveCount(2);
+      await expect(card.getByTestId("key-quota")).toContainText("Ücretsiz, ayda 120 sorgu");
       const logo = card.locator("img");
       await expect.poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(128);
       await settle(page, `api-key-${name}`);

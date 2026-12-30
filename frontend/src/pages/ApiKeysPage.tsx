@@ -35,6 +35,7 @@ import { useAuth } from "@/auth/useAuth";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
+import { KeyAccess, KeyPageLink } from "@/components/providers/ProviderKeyLinks";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { describeError } from "@/lib/api";
 import { config } from "@/lib/config";
@@ -138,6 +139,8 @@ function formatDate(iso: string | null): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toLocaleString("tr-TR");
 }
 
+const START_HERE = "Buradan başla";
+
 interface KeyNavProps {
   keys: readonly ProviderKey[];
   selected: string | null;
@@ -184,13 +187,14 @@ function KeyNav({ keys, selected, onSelect }: KeyNavProps) {
                 const active = item.provider === selected;
                 const badge = badgeOf(item);
                 const info = findProvider(item.provider);
+                const startHere = item.status === "not_configured" && !!info && !!PROVIDER_GUIDES[info.id].startHere;
                 return (
                   <li key={item.provider}>
                     <button
                       type="button"
                       aria-pressed={active}
                       aria-controls={`provider-${item.provider}`}
-                      aria-label={`${item.name} — ${badge.label}`}
+                      aria-label={`${item.name} — ${badge.label}${startHere ? ` — ${START_HERE}` : ""}`}
                       onClick={() => onSelect(item.provider)}
                       className={`flex min-h-11 w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm transition ${
                         active
@@ -204,6 +208,11 @@ function KeyNav({ keys, selected, onSelect }: KeyNavProps) {
                         <span className="block font-mono text-[11px] text-slate-400">
                           {item.last4 ? `••••${item.last4}` : `+${weightOf(item.provider)} puan`}
                         </span>
+                        {startHere ? (
+                          <span className="mt-0.5 inline-block rounded-full bg-indigo-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-100">
+                            {START_HERE}
+                          </span>
+                        ) : null}
                       </span>
                       <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold ${TONE_CLASSES[badge.tone]}`}>
                         {badge.label}
@@ -251,6 +260,7 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
   const inputRef = useRef<HTMLInputElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
   const hintId = useId();
+  const quotaId = useId();
   // Two-step delete: "Sil" arms a confirmation; Esc / Vazgeç disarm it.
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const deleteRef = useRef<HTMLButtonElement>(null);
@@ -279,6 +289,7 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
   const badge = badgeOf(item);
   const guide = info ? PROVIDER_GUIDES[info.id] : undefined;
   const hasKey = item.status !== "not_configured";
+  const quotaNote = hasKey && guide?.quotaStaysVisible ? guide.quota : undefined;
   const inputId = `provider-key-${item.provider}`;
   const formatProblem = value ? validateProviderKeyInput(value) : null;
 
@@ -354,8 +365,8 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
   const updated = formatDate(item.updated_at);
   const checked = formatDate(item.checked_at);
   const steps = [
-    { label: "1 · Key'i al", state: "done" },
-    { label: "2 · Yapıştır", state: value ? "done" : "now" },
+    { label: "1 · Key'i al", state: value ? "done" : "now" },
+    { label: "2 · Yapıştır", state: value ? "done" : "todo" },
     { label: "3 · Kaydet ve doğrula", state: value && !formatProblem ? "now" : "todo" },
   ] as const;
 
@@ -408,6 +419,8 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
               {steps.map((step) => (
                 <li
                   key={step.label}
+                  data-state={step.state}
+                  aria-current={step.state === "now" ? "step" : undefined}
                   className={`rounded-full border px-2.5 py-0.5 text-[11.5px] ${
                     step.state === "done"
                       ? "border-green-400/35 text-green-300"
@@ -422,38 +435,14 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
             </ol>
           ) : null}
 
-          {!hasKey && guide?.quickSteps ? (
-            <div data-testid="key-quick-steps" className="mb-3 text-xs text-slate-300">
-              <p className="font-semibold text-slate-100">Ücretsiz key almak için</p>
-              <ol className="mt-1 list-decimal space-y-1 pl-5 leading-relaxed">
-                {guide.quickSteps.map((step) => (
-                  <li key={step}>{step}</li>
-                ))}
-              </ol>
-              <a
-                href={guide.links[0].href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="mt-1.5 inline-block text-indigo-300 hover:underline"
-              >
-                {guide.links[0].label} sayfasını aç<span className="sr-only"> (yeni sekmede açılır)</span>
-              </a>
-            </div>
-          ) : null}
-          {guide?.quotaWarning ? (
-            <p
-              data-testid="key-quota"
-              className="mb-2 rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100"
-            >
-              {guide.quotaWarning}
-            </p>
-          ) : null}
+          {!hasKey && guide ? <KeyAccess guide={guide} /> : null}
 
           {hasKey ? (
             <p className="text-xs text-slate-400">
               Kayıtlı key: <span className="font-mono text-slate-200">{item.last4 ? `••••${item.last4}` : "••••"}</span>
               {updated ? ` · güncellendi: ${updated}` : ""}
               {checked ? ` · son doğrulama: ${checked}` : ""}
+              {guide ? <>{" · "}<KeyPageLink guide={guide} /></> : null}
             </p>
           ) : null}
           {statusHelp(item) ? (
@@ -527,6 +516,7 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
                 <button
                   type="button"
                   disabled={busy}
+                  aria-describedby={quotaNote ? quotaId : undefined}
                   onClick={() =>
                     void run("check", () => checkProviderKey(item.provider), (r) =>
                       onNotice({ text: `${item.name}: doğrulama sonucu — ${badgeOf(r).label}.`, failed: false }),
@@ -588,6 +578,11 @@ function KeyCard({ item, canStore, pending, onStart, onEnd, onChange, onNotice, 
               </>
             ) : null}
           </form>
+          {quotaNote ? (
+            <p id={quotaId} data-testid="key-quota" className="mt-1.5 text-[11.5px] text-slate-400">
+              {quotaNote}
+            </p>
+          ) : null}
           {value ? (
             // Live format check only — whether the key works is the provider's answer.
             <p

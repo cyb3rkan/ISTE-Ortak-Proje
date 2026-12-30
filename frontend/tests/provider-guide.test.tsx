@@ -24,8 +24,8 @@ describe("ProviderGuidePage", () => {
     renderGuide("shodan");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Shodan API key nasıl alınır?");
     const steps = within(screen.getByTestId("provider-guide-steps")).getAllByRole("listitem");
-    expect(steps).toHaveLength(PROVIDER_GUIDES.shodan!.steps.length);
-    const account = screen.getByRole("link", { name: /Shodan hesap sayfası/ });
+    expect(steps).toHaveLength(PROVIDER_GUIDES.shodan.steps!.length);
+    const account = screen.getByRole("link", { name: /Key sayfasını aç/ });
     expect(account).toHaveAttribute("href", "https://account.shodan.io");
     expect(account).toHaveAttribute("target", "_blank");
     expect(account).toHaveAttribute("rel", "noopener noreferrer");

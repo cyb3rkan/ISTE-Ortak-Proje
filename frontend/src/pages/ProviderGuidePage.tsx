@@ -1,30 +1,21 @@
 /**
  * "Key nasıl alınır?" — `/settings/api-keys/guides/:providerId`.
  *
- * Written guide for getting an API key from the provider's own site. Steps
- * are shown only for providers with a verified guide (`lib/providerGuides`);
- * for the others nothing is guessed — the verified official API
- * documentation is linked and the page says the steps are not written yet.
+ * How to get an API key from the provider's own site: the two direct links,
+ * the tip and the quota for every provider. Detailed steps are shown only
+ * where they were verified (`lib/providerGuides`); for the others nothing is
+ * guessed and the page says the steps are not written yet.
  * IOC Enricher never creates accounts or keys at a provider.
  */
 
-import type { ReactNode } from "react";
 import { Link, useParams } from "react-router";
 
+import { ExternalLink, KeyAccess } from "@/components/providers/ProviderKeyLinks";
 import { findProvider } from "@/lib/providerCatalog";
 import { PROVIDER_GUIDES } from "@/lib/providerGuides";
 import { NotFoundPage } from "./NotFoundPage";
 
 const LINK = "text-accent underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-accent";
-
-function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noopener noreferrer" className={LINK}>
-      {children}
-      <span className="sr-only"> (yeni sekmede açılır)</span>
-    </a>
-  );
-}
 
 export function ProviderGuidePage() {
   const { providerId } = useParams();
@@ -46,28 +37,25 @@ export function ProviderGuidePage() {
         </p>
       </header>
 
+      <KeyAccess guide={guide} />
+
       <section aria-labelledby="guide-links-title" className="rounded-lg border border-surface-border bg-surface-raised px-4 py-3">
         <h2 id="guide-links-title" className="text-sm font-semibold text-slate-200">Resmî bağlantılar</h2>
         <ul className="mt-2 space-y-1 text-sm">
-          {guide?.links.map((link) => (
+          {guide.links?.map((link) => (
             <li key={link.href}>
-              <ExternalLink href={link.href}>{link.label}</ExternalLink>
+              <ExternalLink href={link.href} className={LINK}>{link.label}</ExternalLink>
             </li>
           ))}
           <li>
-            <ExternalLink href={provider.docsUrl}>Resmî API dokümantasyonu</ExternalLink>
+            <ExternalLink href={provider.docsUrl} className={LINK}>Resmî API dokümantasyonu</ExternalLink>
           </li>
         </ul>
       </section>
 
-      {guide ? (
+      {guide.steps ? (
         <section aria-labelledby="guide-steps-title" className="space-y-3">
           <h2 id="guide-steps-title" className="text-sm font-semibold text-slate-200">Adım adım</h2>
-          {guide.quotaWarning ? (
-            <p data-testid="guide-quota" className="rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100">
-              {guide.quotaWarning}
-            </p>
-          ) : null}
           <ol aria-label="Adımlar" className="space-y-3" data-testid="provider-guide-steps">
             {guide.steps.map((step, index) => (
               <li key={step.title} className="rounded-lg border border-surface-border bg-surface-raised p-4">
@@ -90,7 +78,7 @@ export function ProviderGuidePage() {
           <h2 className="text-sm font-semibold text-slate-300">Adım adım rehber henüz hazır değil</h2>
           <p className="mx-auto mt-2 max-w-md text-xs text-slate-400">
             {provider.name} için key alma adımları, sağlayıcının resmî kaynaklarından doğrulandıktan sonra
-            eklenecek. Şimdilik yukarıdaki resmî dokümantasyonu kullanabilirsiniz.
+            eklenecek. Şimdilik yukarıdaki iki düğmeyi kullanabilirsiniz.
           </p>
         </section>
       )}

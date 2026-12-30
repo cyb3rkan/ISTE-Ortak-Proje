@@ -476,13 +476,17 @@ target_exists, action, detail`.
 
 ## Duyuru
 
-En fazla bir duyuru vardır; yenisi eskisinin yerine geçer.
+Aynı anda en fazla bir **aktif** duyuru vardır. Yeni duyuru yayınlanınca önceki
+silinmez, geçmişe geçer.
 
 | Uç nokta | Yetki | İstek | Yanıt |
 |----------|-------|-------|-------|
 | `GET /announcement` | oturum açmış herkes | — | **200** `{ "announcement": Announcement \| null }` |
 | `PUT /admin/announcement` | `manager` | `{ "message": str, "level": "info" \| "warning", "expires_at"?: str \| null }` | **200** `{ "announcement": Announcement }` |
-| `DELETE /admin/announcement` | `manager` | — | **200** `{ "cleared": bool }` (`false`: duyuru yoktu) |
+| `DELETE /admin/announcement` | `manager` | — | **200** `{ "cleared": bool }` — yayından kaldırır, geçmişte kalır (`false`: aktif duyuru yoktu; süresi dolmuş duyuruda da `false`) |
+| `GET /announcements` | oturum açmış herkes | — | **200** `{ "announcements": AnnouncementHistoryItem[], "unread_count": int \| null }` — en yeni 50 duyuru |
+| `POST /announcements/read` | oturum açmış herkes | `{ "up_to_id": int }` | **200** `{ "unread_count": int \| null }` — bu duyuruya kadar hepsi okundu |
+| `DELETE /admin/announcements/{id}` | `manager` | — | **200** `{ "deleted": true, "id": int }` — kalıcı siler (aktif olanı da); yoksa 404 |
 
 `Announcement`:
 ```json
@@ -492,6 +496,21 @@ En fazla bir duyuru vardır; yenisi eskisinin yerine geçer.
 - `message` 1–300 karakter **düz metindir** (satır sonu olabilir, diğer kontrol
   karakterleri 422). HTML olarak yorumlanmaz; arayüz metin olarak basmalıdır.
 - `expires_at` UTC (`…Z`) ve gelecekte olmalıdır (aksi 422). Süresi dolan duyuru `null` döner.
+
+`AnnouncementHistoryItem`:
+```json
+{ "id": 7, "message": "Bakım 22:00'de", "level": "warning",
+  "published_at": "2026-12-29T12:00:00Z", "expires_at": "…Z" | null,
+  "ended_at": "…Z" | null, "status": "active | expired | removed | replaced",
+  "read": true | false | null }
+```
+- `ended_at` yalnızca `removed` ve `replaced` durumunda dolu; `expired` için `expires_at` geçerlidir.
+- Okundu bilgisi hesaba aittir ve geri gitmez. Env tabanlı Sistem Yöneticisi'nin
+  kayıtlı hesabı yoktur: `read` ve `unread_count` `null` olur, okundu ucu 200 döner.
+- `unread_count` son 50 duyuruya bakar; kaldırılanları ve hesap açılmadan önce
+  yayınlananları saymaz.
+- Denetim kaydı: `announcement-set`, `announcement-clear`, `announcement-delete`
+  (ayrıntı `id=7`). Duyuru metni kayda girmez.
 
 ## Kullanıcının kendi provider API key'leri — `/me/provider-keys`
 

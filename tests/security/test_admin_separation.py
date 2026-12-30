@@ -269,6 +269,7 @@ def test_manager_sees_user_operations_and_announcements_only(env):
         hidden.append(_record(env, action))  # no target: whose account it was is unknown
     shown.append(_record(env, "announcement-set", actor="boss"))
     shown.append(_record(env, "announcement-clear"))
+    shown.append(_record(env, "announcement-delete", actor="boss"))
     for action in ("registration", "cache-clear", "audit-export", "something-new"):
         hidden.append(_record(env, action))
         hidden.append(_record(env, action, "member", actor="boss"))

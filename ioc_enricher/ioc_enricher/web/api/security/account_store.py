@@ -11,7 +11,7 @@ Schema and migrations
 The schema version is ``PRAGMA user_version``. Opening the store applies any
 pending migration from :data:`_MIGRATIONS` inside one ``BEGIN IMMEDIATE``
 transaction; migrations only add, except v10, which removed the keys of a
-dropped provider. A
+dropped provider, and v12, which moved the announcement to its history. A
 file whose version is *newer* than this code knows is refused (fail closed)
 rather than downgraded.
 
@@ -252,6 +252,68 @@ _MIGRATIONS = (
         updated_at INTEGER NOT NULL
     );
     """,
+    # v12: announcement history (the one announcement of v11 moves there; at
+    # most one row is current) with a read mark per account; AI comment counts
+    # per account and for the server, and the comments being written; requests
+    # sent with an account's own provider keys, and what a provider last said
+    # about a key's quota. Days are UTC dates (YYYY-MM-DD). Rows of an account
+    # go with it; the server total names nobody and stays.
+    """
+    CREATE TABLE announcements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        message TEXT NOT NULL CHECK (length(message) BETWEEN 1 AND 300),
+        level TEXT NOT NULL CHECK (level IN ('info', 'warning')),
+        published_at INTEGER NOT NULL,
+        expires_at INTEGER,
+        is_current INTEGER UNIQUE CHECK (is_current = 1),
+        ended_at INTEGER,
+        end_reason TEXT CHECK (end_reason IN ('removed', 'replaced'))
+    );
+    INSERT INTO announcements (message, level, published_at, expires_at, is_current)
+        SELECT message, level, updated_at, expires_at, 1 FROM announcement;
+    DROP TABLE announcement;
+    CREATE TABLE announcement_reads (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        last_read_id INTEGER NOT NULL,
+        read_at INTEGER NOT NULL
+    );
+    CREATE TABLE ai_usage (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        comments INTEGER NOT NULL DEFAULT 0 CHECK (comments >= 0),
+        PRIMARY KEY (user_id, day)
+    );
+    CREATE TABLE ai_usage_total (
+        day TEXT PRIMARY KEY,
+        comments INTEGER NOT NULL DEFAULT 0 CHECK (comments >= 0),
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE ai_comment_requests (
+        report_id TEXT PRIMARY KEY,
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        day TEXT NOT NULL,
+        started_at INTEGER NOT NULL
+    );
+    CREATE TABLE provider_usage_daily (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL,
+        day TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0 CHECK (requests >= 0),
+        PRIMARY KEY (user_id, provider, day)
+    );
+    CREATE TABLE provider_quota (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        provider TEXT NOT NULL,
+        quota_limit INTEGER,
+        used INTEGER,
+        remaining INTEGER,
+        resets_at INTEGER,
+        measured_at INTEGER,
+        attempted_at INTEGER,
+        PRIMARY KEY (user_id, provider)
+    );
+    """,
 )
 
 #: The schema version this code writes and understands.
@@ -347,7 +409,7 @@ AuditAction = Literal[
     "mfa-enable", "mfa-disable", "mfa-throttled",
     "provider-key-duplicate",
     "sessions-revoke", "password-reset-email", "mfa-reset",
-    "registration", "announcement-set", "announcement-clear",
+    "registration", "announcement-set", "announcement-clear", "announcement-delete",
     "cache-clear", "audit-export",
 ]
 
@@ -362,7 +424,7 @@ _AUDIT_BY_ACCOUNT = (
     "role-request-submitted", "account-self-delete",
     "mfa-enable", "mfa-disable", "mfa-throttled", "provider-key-duplicate",
 )
-_AUDIT_ANNOUNCEMENT = ("announcement-set", "announcement-clear")
+_AUDIT_ANNOUNCEMENT = ("announcement-set", "announcement-clear", "announcement-delete")
 
 #: Rows of one audit export at most (the newest ones).
 AUDIT_EXPORT_MAX = 10_000
@@ -419,6 +481,27 @@ class Announcement:
     level: str
     expires_at: Optional[int]
     updated_at: int
+
+
+#: Announcements a history request returns, and the unread count looks at.
+ANNOUNCEMENT_HISTORY_MAX = 50
+
+AnnouncementStatus = Literal["active", "expired", "removed", "replaced"]
+
+
+@dataclass(frozen=True)
+class PastAnnouncement:
+    """An announcement in the history, the active one included."""
+
+    id: int
+    message: str
+    level: str
+    published_at: int
+    expires_at: Optional[int]
+    ended_at: Optional[int]
+    status: AnnouncementStatus
+    # None: the reader has no stored account, so nothing is remembered.
+    read: Optional[bool]
 
 
 @dataclass(frozen=True)
@@ -1008,47 +1091,127 @@ class AccountStore:
     def get_announcement(self) -> Optional[Announcement]:
         """The announcement, unless there is none or it has expired."""
         row = self._run(lambda conn: conn.execute(
-            "SELECT message, level, expires_at, updated_at FROM announcement "
-            "WHERE expires_at IS NULL OR expires_at > ?", (self._now(),)
+            "SELECT message, level, expires_at, published_at FROM announcements "
+            "WHERE is_current = 1 AND (expires_at IS NULL OR expires_at > ?)", (self._now(),)
         ).fetchone())
         return Announcement(*row) if row else None
+
+    @staticmethod
+    def _end_announcement(conn: sqlite3.Connection, reason: str, now: int) -> bool:
+        """Move the current announcement to the history. ``False`` when none
+        was active; one that had expired stays "expired", not *reason*."""
+        ended = conn.execute(
+            "UPDATE announcements SET is_current = NULL, ended_at = ?, end_reason = ? "
+            "WHERE is_current = 1 AND (expires_at IS NULL OR expires_at > ?)",
+            (now, reason, now),
+        ).rowcount
+        conn.execute("UPDATE announcements SET is_current = NULL WHERE is_current = 1")
+        return bool(ended)
+
+    @staticmethod
+    def _is_admin(conn: sqlite3.Connection, actor_id: int) -> bool:
+        return conn.execute(f"SELECT {_ACTOR_IS_ADMIN}", (actor_id,)).fetchone()[0] == 1
 
     def set_announcement(
         self, message: str, level: str, expires_at: Optional[int], *,
         actor_id: int, audit: AuditEntry,
     ) -> Optional[Announcement]:
-        """Replace the announcement (the last write wins). ``None``: the
-        acting account is not (or no longer) an active stored admin."""
+        """Publish an announcement; the one before goes to the history.
+        ``None``: the acting account is not (or no longer) an active stored
+        admin."""
 
         def op(conn: sqlite3.Connection) -> Optional[Announcement]:
-            now = self._now()
-            if not conn.execute(
-                "INSERT INTO announcement (id, message, level, expires_at, updated_at) "
-                f"SELECT 1, ?, ?, ?, ? WHERE {_ACTOR_IS_ADMIN} "
-                "ON CONFLICT (id) DO UPDATE SET message = excluded.message, "
-                "level = excluded.level, expires_at = excluded.expires_at, "
-                "updated_at = excluded.updated_at",
-                (message, level, expires_at, now, actor_id),
-            ).rowcount:
+            if not self._is_admin(conn, actor_id):
                 return None
+            now = self._now()
+            self._end_announcement(conn, "replaced", now)
+            conn.execute(
+                "INSERT INTO announcements (message, level, published_at, expires_at, is_current) "
+                "VALUES (?, ?, ?, ?, 1)",
+                (message, level, now, expires_at),
+            )
             self._write_audit(conn, audit, None, now)
             return Announcement(message, level, expires_at, now)
 
         return self._run(op, create=True)
 
     def clear_announcement(self, *, actor_id: int, audit: AuditEntry) -> bool:
-        """Remove the announcement; ``False`` when nothing was removed (also
-        when the acting account is no active stored admin)."""
+        """Take the active announcement down (it stays in the history).
+        ``False`` when nothing was active (also when the acting account is no
+        active stored admin)."""
+
+        def op(conn: sqlite3.Connection) -> bool:
+            now = self._now()
+            if not self._is_admin(conn, actor_id) or not self._end_announcement(conn, "removed", now):
+                return False
+            self._write_audit(conn, audit, None, now)
+            return True
+
+        return bool(self._run(op, default=False))
+
+    def delete_announcement(self, announcement_id: int, *, actor_id: int, audit: AuditEntry) -> bool:
+        """Delete one announcement for good, active or not. ``False`` when it
+        does not exist or the acting account is no active stored admin."""
 
         def op(conn: sqlite3.Connection) -> bool:
             if not conn.execute(
-                f"DELETE FROM announcement WHERE {_ACTOR_IS_ADMIN}", (actor_id,)
+                f"DELETE FROM announcements WHERE id = ? AND {_ACTOR_IS_ADMIN}",
+                (announcement_id, actor_id),
             ).rowcount:
                 return False
             self._write_audit(conn, audit, None, self._now())
             return True
 
         return bool(self._run(op, default=False))
+
+    @staticmethod
+    def _announcement_history(
+        conn: sqlite3.Connection, user_id: Optional[int], now: int
+    ) -> list[PastAnnouncement]:
+        # An account has nothing to catch up on from before it existed.
+        reader = None if user_id is None else conn.execute(
+            "SELECT u.created_at, COALESCE(r.last_read_id, 0) FROM users u "
+            "LEFT JOIN announcement_reads r ON r.user_id = u.id WHERE u.id = ?", (user_id,)
+        ).fetchone()
+        items = []
+        for row in conn.execute(
+            "SELECT id, message, level, published_at, expires_at, ended_at, end_reason "
+            "FROM announcements ORDER BY id DESC LIMIT ?", (ANNOUNCEMENT_HISTORY_MAX,)
+        ):
+            expired = row[4] is not None and row[4] <= now
+            status = row[6] or ("expired" if expired else "active")
+            read = None if reader is None else (
+                row[0] <= reader[1] or row[3] < reader[0] or status == "removed"
+            )
+            items.append(PastAnnouncement(*row[:6], status=status, read=read))
+        return items
+
+    def announcement_history(self, user_id: Optional[int]) -> list[PastAnnouncement]:
+        """The newest announcements, newest first. *user_id* None: a reader
+        without a stored account (``read`` is None)."""
+        return self._run(
+            lambda conn: self._announcement_history(conn, user_id, self._now()), default=[]
+        )
+
+    def mark_announcements_read(self, user_id: int, up_to_id: int) -> int:
+        """Remember that everything up to *up_to_id* was read (never less than
+        before, never beyond what exists); returns what is still unread."""
+
+        def op(conn: sqlite3.Connection) -> int:
+            now = self._now()
+            conn.execute(
+                "INSERT INTO announcement_reads (user_id, last_read_id, read_at) "
+                "SELECT id, MIN(?, (SELECT COALESCE(MAX(id), 0) FROM announcements)), ? "
+                "FROM users WHERE id = ? "
+                "ON CONFLICT (user_id) DO UPDATE SET read_at = excluded.read_at, "
+                "last_read_id = MAX(last_read_id, excluded.last_read_id)",
+                (up_to_id, now, user_id),
+            )
+            return sum(
+                item.read is False for item in self._announcement_history(conn, user_id, now)
+            )
+
+        return int(self._run(op, default=0))
 
     def stats(self) -> StoreStats:
         def op(conn: sqlite3.Connection) -> StoreStats:

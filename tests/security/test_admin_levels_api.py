@@ -150,8 +150,13 @@ ENDPOINTS = {
     "unannounce": ("DELETE", "/admin/announcement", None, _MANAGERS, 200),
     "status": ("POST", "/admin/users/{id}/status", {"is_active": False, "reason": "x"}, _MANAGERS, 200),
     "read-announcement": ("GET", "/announcement", None, _SIGNED_IN, 200),
+    "history": ("GET", "/announcements", None, _SIGNED_IN, 200),
+    "mark-read": ("POST", "/announcements/read", {"up_to_id": 1}, _SIGNED_IN, 200),
+    # 404: past the permission check, there is no such announcement.
+    "delete-announcement": ("DELETE", "/admin/announcements/1", None, _MANAGERS, 404),
 }
-_ADMIN_ENDPOINTS = [n for n in ENDPOINTS if n != "read-announcement"]
+_ADMIN_ENDPOINTS = [
+    n for n in ENDPOINTS if n not in ("read-announcement", "history", "mark-read")]
 _TARGET_ENDPOINTS = [n for n, e in ENDPOINTS.items() if "{id}" in e[1]]
 
 
@@ -163,7 +168,7 @@ def _call(env, name, headers, user_id=None, **kwargs):
 
 def _snapshot(env):
     tables = ("users", "mfa_credentials", "mfa_recovery_codes", "account_codes",
-              "app_settings", "announcement", "admin_audit")
+              "app_settings", "announcements", "admin_audit")
     # last_login_at changes with every sign-in of the test itself.
     return {t: [tuple(v for v in row) for row in _sql(
         env, f"SELECT * FROM {t} ORDER BY 1" if t != "users" else
@@ -422,7 +427,7 @@ def test_failed_audit_write_undoes_the_change(env, monkeypatch):
         raise sqlite3.OperationalError("disk full")
     monkeypatch.setattr(AccountStore, "_write_audit", staticmethod(broken))
     for name in _ADMIN_ENDPOINTS:
-        if name in ("system", "unannounce"):  # nothing to write
+        if name in ("system", "unannounce", "delete-announcement"):  # nothing to write
             continue
         assert _call(env, name, headers["boss" if "boss" in ENDPOINTS[name][3] else "root"]).status_code == 503, name
     assert _snapshot(env) == before
@@ -572,7 +577,7 @@ def test_system_status_content(build):
         "accounts_by_role",
     }
     assert body["accounts_by_role"] == {"user": 2, "analyst": 1, "admin": 2}
-    assert body["schema_version"] == store_module.SCHEMA_VERSION == 11
+    assert body["schema_version"] == store_module.SCHEMA_VERSION == 12
     assert body["database_size_bytes"] == env.path.stat().st_size
     assert body["uptime_seconds"] >= 0 and body["cache"]["entries"] == 3
     assert body["providers"] == [{"name": "VirusTotal", "configured": False}]
@@ -665,7 +670,7 @@ def test_announcement_lifecycle(env):
     # One at a time: a new one replaces it.
     assert _announce(env, _as(env, "boss2"), message="Yeni").status_code == 200
     assert env.client.get(url, headers=member).json()["announcement"]["message"] == "Yeni"
-    assert _sql(env, "SELECT COUNT(*) FROM announcement") == [(1,)]
+    assert _sql(env, "SELECT COUNT(*) FROM announcements WHERE is_current = 1") == [(1,)]
     remove = f"{_API}/admin/announcement"
     assert env.client.delete(remove, headers=boss).json() == {"cleared": True}
     assert env.client.delete(remove, headers=boss).json() == {"cleared": False}
@@ -676,7 +681,7 @@ def test_announcement_lifecycle(env):
 
 def test_expired_announcement_is_not_shown(env):
     assert _announce(env, _as(env, "boss"), expires_at=_utc(time.time() + 60)).status_code == 200
-    _sql(env, "UPDATE announcement SET expires_at = ?", int(time.time()) - 1)
+    _sql(env, "UPDATE announcements SET expires_at = ?", int(time.time()) - 1)
     assert env.client.get(f"{_API}/announcement", headers=_as(env, "member")).json() == {"announcement": None}
 
 
@@ -820,8 +825,9 @@ def test_v11_adds_two_tables_and_changes_nothing_else(tmp_path, monkeypatch):
     assert all(data[t] for t in data)  # every table holds something to lose
     conn.close()
 
-    store = AccountStore(path)
-    assert store.registration_open() is True and store.get_announcement() is None
+    with monkeypatch.context() as old:  # this step alone (v12 has its own test)
+        old.setattr(store_module, "SCHEMA_VERSION", 11)
+        assert AccountStore(path).registration_open() is True
     conn = sqlite3.connect(path)
     try:
         new_master, new_data = schema_and_data()

@@ -29,7 +29,7 @@ services:
     # Version tag + multi-arch index digest; Dependabot (docker-compose
     # ecosystem) proposes bumps. Redis 7.4 is an extended-support release
     # (security fixes until 2029-12-01).
-    image: redis:7.4.12-alpine@sha256:338fbfc036dc5517ac0b04d6de21521085935336e565f223406180e9d84166e2
+    image: redis:7.4.12-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:

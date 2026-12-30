@@ -51,7 +51,8 @@ describe("AIAnalysisPanel — narrative source", () => {
     render(<AIAnalysisPanel analysis={analysis({ source: "ai" })} />);
     const badge = screen.getByTestId("ai-source-badge");
     expect(badge).toHaveAttribute("data-source", "ai");
-    expect(screen.getByRole("heading", { name: "AI Analizi" })).toBeInTheDocument();
+    expect(badge).toHaveTextContent("Yapay zekâ");
+    expect(screen.getByRole("heading", { name: "Yapay zekâ yorumu" })).toBeInTheDocument();
     expect(screen.getByText(/AI confidence/)).toBeInTheDocument();
   });
 
@@ -60,7 +61,8 @@ describe("AIAnalysisPanel — narrative source", () => {
       <AIAnalysisPanel analysis={analysis({ source: "deterministic", ai_confidence: 0 })} />,
     );
     expect(screen.getByTestId("ai-source-badge")).toHaveAttribute("data-source", "deterministic");
-    expect(screen.getByRole("heading", { name: /Deterministik/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Kural tabanlı özet" })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/yapay zekâ/i);
     expect(screen.queryByText(/AI confidence/)).not.toBeInTheDocument();
     expect(screen.queryByTestId("ai-fallback-note")).not.toBeInTheDocument();
   });
@@ -77,7 +79,7 @@ describe("AIAnalysisPanel — narrative source", () => {
   it("does not label a narrative without a source (older backend) as AI", () => {
     render(<AIAnalysisPanel analysis={analysis()} />);
     expect(screen.queryByTestId("ai-source-badge")).not.toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "AI Analizi" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Yapay zekâ yorumu" })).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Analiz anlatısı" })).toBeInTheDocument();
     expect(screen.getByTestId("ai-source-unknown")).toHaveTextContent(/bildirilmedi/);
   });

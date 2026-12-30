@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import { useParams } from "react-router";
 
+import { AiCommentCard } from "@/components/ai/AiCommentCard";
 import { Card } from "@/components/common/Card";
 import { CopyButton } from "@/components/common/CopyButton";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -18,6 +19,7 @@ import {
   safeFilename,
 } from "@/lib/download";
 import { prettyJson, revealInvisible } from "@/lib/safeRender";
+import { useAiComments } from "@/hooks/useAiComments";
 import { useQuery } from "@/hooks/useAsync";
 import type { ReportResponse } from "@/types/api";
 
@@ -42,7 +44,7 @@ function reportSections(hasMitre: boolean, analyst: boolean): TocSection[] {
       ...(hasMitre ? [{ id: "rapor-mitre", label: "MITRE ATT&CK" }] : []),
       { id: "rapor-risk", label: "Risk kararı" },
       { id: "rapor-provider", label: "Provider kanıtları" },
-      { id: "rapor-ai", label: "AI analizi" },
+      { id: "rapor-ai", label: "Yapay zekâ yorumu" },
       { id: "rapor-ham", label: "Ham içerik" },
     ];
   }
@@ -51,7 +53,7 @@ function reportSections(hasMitre: boolean, analyst: boolean): TocSection[] {
     { id: "rapor-risk", label: "Risk kararı" },
     { id: "rapor-provider", label: "Provider kanıtları" },
     ...(hasMitre ? [{ id: "rapor-mitre", label: "MITRE ATT&CK" }] : []),
-    { id: "rapor-ai", label: "AI analizi" },
+    { id: "rapor-ai", label: "Yapay zekâ yorumu" },
   ];
 }
 
@@ -124,7 +126,17 @@ function ReportBody({
 
 function ReportContent({ report }: { report: ReportResponse }) {
   const { audience, accountRoleLabel, isAdmin } = useReportSession();
-  const enrichment = report.format === "json" ? asEnrichmentDTO(report.content) : null;
+  const comments = useAiComments();
+  const stored = report.format === "json" ? asEnrichmentDTO(report.content) : null;
+  const enrichment = stored
+    ? { ...comments.apply({ ...stored, report_id: report.report_id }), report_id: null }
+    : null;
+  // The raw view and the download carry the same comment as the page.
+  const entry = comments.entry(report.report_id);
+  const shownReport =
+    entry?.kind === "done" && stored
+      ? { ...report, content: { ...(report.content as object), ai_analysis: entry.analysis } }
+      : report;
 
   if (enrichment) {
     const analyst = audience === "analyst";
@@ -137,6 +149,7 @@ function ReportContent({ report }: { report: ReportResponse }) {
           <ReportToc sections={sections} />
         </aside>
         <div className="min-w-0 max-w-[80ch] space-y-4">
+          <AiCommentCard comments={comments} reportId={report.report_id} result={enrichment} />
           <ReportView
             result={enrichment}
             audience={audience}
@@ -145,7 +158,7 @@ function ReportContent({ report }: { report: ReportResponse }) {
           />
           {analyst ? (
             <div id="rapor-ham" className="scroll-mt-4">
-              <ReportBody report={report} collapsible />
+              <ReportBody report={shownReport} collapsible />
             </div>
           ) : null}
         </div>
@@ -153,18 +166,36 @@ function ReportContent({ report }: { report: ReportResponse }) {
     );
   }
 
-  if (audience === "analyst") return <ReportBody report={report} />;
+  const noComment =
+    comments.enabled && report.format !== "json" ? (
+      <p data-testid="ai-comment-format" className="text-sm text-slate-300">
+        Yapay zekâ yorumu yalnızca JSON raporlara eklenir; bu rapor {report.format} biçiminde. Yorum almak için
+        IOC'yi yeniden analiz edin.
+      </p>
+    ) : null;
+
+  if (audience === "analyst") {
+    return (
+      <div className="space-y-3">
+        {noComment}
+        <ReportBody report={report} />
+      </div>
+    );
+  }
 
   // Günlük görünüm ham/teknik içeriği göstermez.
   return (
-    <p
-      role="status"
-      data-testid="report-plain-unavailable"
-      className="rounded-md border border-surface-border bg-surface-raised px-4 py-3 text-sm text-slate-300"
-    >
-      Bu rapor yalnızca teknik biçimde kaydedilmiş; sade bir özet gösterilemiyor. Sonucu
-      anlaşılır biçimde görmek için IOC'yi Analiz sayfasında yeniden analiz edebilirsiniz.
-    </p>
+    <div className="space-y-3">
+      <p
+        role="status"
+        data-testid="report-plain-unavailable"
+        className="rounded-md border border-surface-border bg-surface-raised px-4 py-3 text-sm text-slate-300"
+      >
+        Bu rapor yalnızca teknik biçimde kaydedilmiş; sade bir özet gösterilemiyor. Sonucu
+        anlaşılır biçimde görmek için IOC'yi Analiz sayfasında yeniden analiz edebilirsiniz.
+      </p>
+      {noComment}
+    </div>
   );
 }
 

@@ -18,6 +18,8 @@ type SortDir = "asc" | "desc";
 
 interface BatchResultsTableProps {
   results: EnrichmentDTO[];
+  /** Row selection is dropped when this changes (default: `results`); a comment added to a row keeps it. */
+  selectionKey?: unknown;
   errors: Array<BatchErrorItem & Record<string, unknown>>;
   /** Satırdaki "Detay" düğmesi; verilmezse sütun gösterilmez. */
   onSelect?: (result: EnrichmentDTO) => void;
@@ -142,6 +144,7 @@ function MinorNotes({ view }: { view: MissingView }) {
 
 export function BatchResultsTable({
   results,
+  selectionKey = results,
   errors,
   onSelect,
   selectedIoc = null,
@@ -162,7 +165,7 @@ export function BatchResultsTable({
   useEffect(() => {
     setChecked(new Set());
     setStatus(null);
-  }, [results]);
+  }, [selectionKey]);
 
   const retryable = errors.filter((e) => e.error_type !== "validation_error").map((e) => e.ioc);
 

@@ -97,10 +97,19 @@ export const SYSTEM_STATUS = {
   accounts_by_role: { user: 5, analyst: 2, admin: 1 },
 };
 
+export const AI_STATUS = {
+  key_configured: true, enabled: true, available: true, model: "llama-test",
+  last_call: { result: "ok", at: "2026-12-30T08:00:00Z" },
+  today: { comments: 4, prompt_tokens: 9000, completion_tokens: 2100, total_tokens: 11_100 },
+  limits: { user_daily: 10, server_daily: 40 }, resets_at: "2026-12-31T00:00:00Z",
+};
+
 /** What the shell itself asks for on every page. */
 export const SHELL_ROUTES: Record<string, Reply> = {
   "GET /health": json({ status: "ok", service: "ioc-enricher", version: "2.0.0", providers_configured: 1, ai_enabled: false }),
   "GET /announcement": json({ announcement: null }),
+  // The system administrator's home page.
+  "GET /admin/ai": json(AI_STATUS),
 };
 
 /** The real page routes for this session, without the shell. */

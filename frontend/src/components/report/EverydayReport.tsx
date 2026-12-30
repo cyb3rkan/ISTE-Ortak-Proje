@@ -250,7 +250,7 @@ function EverydayRiskAssessment({ result }: { result: EnrichmentDTO }) {
   return (
     <Card title="Risk değerlendirmesi">
       <p className="mb-3 text-xs text-slate-400">
-        Bu bölüm sabit kurallarla (deterministic) hesaplanır; AI analizinden bağımsızdır.
+        Bu bölüm sabit kurallarla (deterministic) hesaplanır; yapay zekâ yorumundan bağımsızdır.
       </p>
       <div className="space-y-3">
         <ScoreConfidencePanel risk={result.risk} audience="everyday" completion={result.completion} />
@@ -270,8 +270,8 @@ function EverydayAiNote({ analysis }: { analysis: AIAnalysisDTO | null | undefin
         data-testid="everyday-ai-unavailable"
         className="rounded-md border border-surface-border bg-surface-raised px-4 py-3 text-xs text-slate-400"
       >
-        Bu analiz için AI analizi yok. Yukarıdaki değerlendirme kurallara (deterministic) dayalıdır
-        ve AI olmadan da eksiksizdir.
+        Bu rapora yapay zekâ yorumu eklenmedi. Yukarıdaki değerlendirme kurallara (deterministic)
+        dayalıdır ve yorum olmadan da eksiksizdir.
       </p>
     );
   }
@@ -281,11 +281,11 @@ function EverydayAiNote({ analysis }: { analysis: AIAnalysisDTO | null | undefin
         data-testid="everyday-ai-badge"
         className="inline-flex items-center rounded-sm border border-accent/40 bg-accent/10 px-2 py-0.5 text-xs font-medium text-accent"
       >
-        AI tarafından üretilmiş analiz
+        Yapay zekâ tarafından yazıldı
       </p>
       <AIAnalysisPanel analysis={analysis} audience="everyday" />
       <p className="text-xs text-slate-500">
-        AI analizi risk score'un yerine geçmez ve hata içerebilir. Kanıt, yukarıdaki kurallara
+        Yapay zekâ yorumu risk score'un yerine geçmez ve hata içerebilir. Kanıt, yukarıdaki kurallara
         dayalı değerlendirme ve provider sonuçlarıdır.
       </p>
     </div>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { BatchDetailPanel } from "@/components/batch/BatchDetailPanel";
@@ -11,6 +11,7 @@ import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
 import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys/ProviderKeyGate";
 import { useReportSession } from "@/components/report/useReportAudience";
+import { useAiComments } from "@/hooks/useAiComments";
 import { useBatchCompletion } from "@/hooks/useBatchCompletion";
 import { useEnrichBatch } from "@/hooks/useEnrichBatch";
 import { useProviders } from "@/hooks/useProviders";
@@ -118,18 +119,24 @@ export function BatchAnalyzePage() {
     setSelectedIoc(null);
   }, [data]);
 
-  const selected = view?.results.find((r) => r.ioc === selectedIoc) ?? null;
+  // Rows, detail and exports all read the same results, with their comments applied.
+  const comments = useAiComments();
+  const results = useMemo(() => view?.results.map(comments.apply) ?? [], [view, comments.apply]);
+  const selected = results.find((r) => r.ioc === selectedIoc) ?? null;
 
-  // Saving re-runs the single enrichment with a report format; the private
-  // cache answers it, so no provider is queried again (one IOC unit is used).
+  // Only for a result whose report could not be saved. It is a new analysis,
+  // so its result replaces the row: the report always belongs to what is shown.
   const saveReport = useCallback(async (ioc: string): Promise<string | null> => {
     try {
       const dto = await enrichSingle({ ioc, save_report_format: "json", use_cache: true });
+      completion.update((prev) =>
+        prev ? { ...prev, results: prev.results.map((r) => (r.ioc === ioc ? dto : r)) } : prev,
+      );
       return dto.report_id ?? null;
     } catch (err: unknown) {
       throw new Error(describeError(err));
     }
-  }, []);
+  }, [completion.update]);
 
   return (
     <div className="space-y-4">
@@ -166,7 +173,7 @@ export function BatchAnalyzePage() {
 
       {view ? (
         <>
-          <BatchSummary summary={view.summary} results={view.results} />
+          <BatchSummary summary={view.summary} results={results} />
           {showProgress(view, completion.queued.size, completion.state.phase) ? (
             <CompletionProgress
               results={view.results}
@@ -193,7 +200,8 @@ export function BatchAnalyzePage() {
           ) : null}
           {retryError ? <ErrorState message={retryError} /> : null}
           <BatchResultsTable
-            results={view.results}
+            results={results}
+            selectionKey={view.results}
             errors={view.errors}
             onSelect={(r) => setSelectedIoc(r.ioc)}
             selectedIoc={selectedIoc}
@@ -212,6 +220,7 @@ export function BatchAnalyzePage() {
               accountRoleLabel={accountRoleLabel}
               onClose={() => setSelectedIoc(null)}
               onSave={saveReport}
+              comments={comments}
             />
           ) : null}
         </>

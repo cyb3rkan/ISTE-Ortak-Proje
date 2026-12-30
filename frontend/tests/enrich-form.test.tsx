@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { EnrichForm } from "@/components/enrich/EnrichForm";
+import { enrichBatch, enrichSingle } from "@/lib/api";
 
 // EnrichForm UI labels are localised (Turkish). Use bilingual regexes for
 // labels we still want to query semantically, and data-testid for the few
@@ -64,7 +65,7 @@ describe("EnrichForm", () => {
 });
 
 describe("EnrichForm report saving", () => {
-  it("does not request a report by default", async () => {
+  it("leaves the report format to the API client", async () => {
     const onSubmit = vi.fn();
     render(<EnrichForm onSubmit={onSubmit} submitting={false} />);
 
@@ -74,28 +75,25 @@ describe("EnrichForm report saving", () => {
     expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("save_report_format");
   });
 
-  it.each([
-    ["json", "json"],
-    ["markdown", "markdown"],
-  ])("requests a %s report when chosen", async (option, expected) => {
-    const onSubmit = vi.fn();
-    render(<EnrichForm onSubmit={onSubmit} submitting={false} />);
+  it.each(["json", "markdown"] as const)(
+    "saves a JSON report whatever an older caller asks for (%s)",
+    async (format) => {
+      const fetchMock = vi.fn(async (_url: string, _init: RequestInit) =>
+        new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
+      vi.stubGlobal("fetch", fetchMock);
+      await enrichSingle({ ioc: "8.8.8.8", save_report_format: format });
+      await enrichBatch({ iocs: ["8.8.8.8"], save_report_format: format });
+      for (const [, init] of fetchMock.mock.calls) {
+        expect(JSON.parse(String(init.body)).save_report_format).toBe("json");
+      }
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      vi.unstubAllGlobals();
+    },
+  );
 
-    await userEvent.type(screen.getByTestId("enrich-ioc"), "8.8.8.8");
-    await userEvent.selectOptions(screen.getByLabelText(/rapor kaydet/i), option);
-    await userEvent.click(screen.getByTestId("enrich-submit"));
-
-    expect(onSubmit).toHaveBeenCalledWith(
-      expect.objectContaining({ save_report_format: expected }),
-    );
-  });
-
-  it("offers a labelled, keyboard-reachable report selector", () => {
+  it("has no report selector and says that every analysis is saved", () => {
     render(<EnrichForm onSubmit={vi.fn()} submitting={false} />);
-    const select = screen.getByLabelText(/rapor kaydet/i);
-    expect(select.tagName).toBe("SELECT");
-    expect(
-      Array.from((select as HTMLSelectElement).options).map((o) => o.value),
-    ).toEqual(["", "json", "markdown"]);
+    expect(screen.queryByLabelText(/rapor kaydet/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId("report-note")).toHaveTextContent("Her analiz JSON rapor olarak kaydedilir");
   });
 });

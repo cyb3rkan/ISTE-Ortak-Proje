@@ -10,9 +10,17 @@ const SHOTS = process.env.ADMIN_SHOTS;
 const NOW = new Date("2026-12-29T09:00:00Z"); // İstanbul 12:00
 export type Level = "system" | "manager";
 export interface Announcement { message: string; level: string; expires_at: string | null; updated_at: string }
+const AI = {
+  key_configured: true, enabled: true, available: true, model: "llama-3.3-70b-versatile",
+  last_call: { result: "ok", at: "2026-12-29T08:30:00Z" },
+  today: { comments: 14, prompt_tokens: 21_400, completion_tokens: 6_300, total_tokens: 27_700 },
+  limits: { user_daily: 10, server_daily: 100 }, resets_at: "2026-12-30T00:00:00Z",
+};
+type AiStatus = typeof AI;
 export interface AdminMock {
   requests: Array<{ method: string; path: string; query: URLSearchParams; body: unknown }>;
   announcement: Announcement | null;
+  ai: AiStatus;
   /** Error code every /admin request is refused with. */
   refuse: string | null;
   truncated: boolean;
@@ -29,7 +37,7 @@ function refuse(route: Route, code: string, status = 403) {
 }
 
 export async function installAdminApi(page: Page, level: Level): Promise<AdminMock> {
-  const mock: AdminMock = { requests: [], announcement: null, refuse: null, truncated: true };
+  const mock: AdminMock = { requests: [], announcement: null, ai: AI, refuse: null, truncated: true };
   const account = (o: { id: number; [key: string]: unknown }): Record<string, unknown> & { id: number } => ({
     email: "kisi@ornek.com", role: "user", email_verified: true, is_active: true, requested_role: null,
     created_at: "2026-11-02T10:00:00Z", mfa_enabled: false, last_login_at: "2026-12-28T08:15:00Z", ...o,
@@ -65,7 +73,8 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
     if (path === "/announcement") return reply(route, { announcement: mock.announcement });
     if (mock.refuse) return refuse(route, mock.refuse);
     const systemOnly =
-      path === "/admin/system" || path === "/admin/settings/registration" || path === "/admin/audit/export" || method === "DELETE" && path !== "/admin/announcement";
+      path === "/admin/system" || path === "/admin/settings/registration" || path === "/admin/audit/export" || path === "/admin/ai" || path === "/admin/settings/ai" ||
+      method === "DELETE" && path !== "/admin/announcement";
     if (systemOnly && level !== "system") return refuse(route, "system-admin-required");
 
     // The manager decides requests and writes announcements; the system level cannot.
@@ -98,6 +107,19 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
     if (path === "/admin/settings/registration") {
       registration = (request.postDataJSON() as { enabled: boolean }).enabled;
       return reply(route, { enabled: registration, locked_by_server: false });
+    }
+    if (path === "/admin/ai") return reply(route, mock.ai);
+    if (path === "/admin/settings/ai") {
+      const input = request.postDataJSON() as { enabled?: boolean; user_daily_limit?: number; server_daily_limit?: number };
+      const enabled = input.enabled ?? mock.ai.enabled;
+      mock.ai = {
+        ...mock.ai, enabled, available: enabled,
+        limits: {
+          user_daily: input.user_daily_limit ?? mock.ai.limits.user_daily,
+          server_daily: input.server_daily_limit ?? mock.ai.limits.server_daily,
+        },
+      };
+      return reply(route, mock.ai);
     }
     if (path === "/admin/announcement") {
       if (method === "DELETE") {

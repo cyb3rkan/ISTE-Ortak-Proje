@@ -84,6 +84,8 @@ function providerKeyList(verified: boolean) {
   };
 }
 
+export const AI_QUOTA = { limit: 10, used: 3, remaining: 7, resets_at: "2027-01-01T00:00:00Z" };
+
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
     status,
@@ -182,6 +184,7 @@ export async function installApiMock(
 
     // --- data endpoints ---
     if (path.endsWith("/announcement") && method === "GET") return json(route, { announcement: null });
+    if (path.endsWith("/me/ai-quota")) return json(route, { available: true, quota: AI_QUOTA });
     if (path.endsWith("/me/provider-keys") && method === "GET") {
       if (opts.bootstrap) {
         return json(route, {

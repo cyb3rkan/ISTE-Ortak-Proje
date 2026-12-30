@@ -24,17 +24,18 @@ interface AiSidePanelProps {
 export function AiSidePanel({ analysis, onClose, audience = "analyst" }: AiSidePanelProps) {
   const forAnalyst = audience === "analyst";
   const fromAi = analysis?.source === "ai";
+  const title = fromAi ? "Yapay zekâ yorumu" : "Kural tabanlı özet";
   const summary = typeof analysis?.summary === "string" ? analysis.summary.trim() : "";
   const steps = (forAnalyst ? (analysis?.prioritized_recommendations ?? []) : []).filter(
     (step) => step && typeof step.action === "string" && step.action.trim(),
   );
 
   return (
-    <aside className="glass flex flex-col gap-3 p-4" aria-label="AI analist" data-testid="ai-side-panel">
+    <aside className="glass flex flex-col gap-3 p-4" aria-label={title} data-testid="ai-side-panel">
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Icon name="sparkles" className="h-4 w-4 text-indigo-300" />
-          AI analist
+          {title}
         </h2>
         <button
           type="button"
@@ -46,10 +47,10 @@ export function AiSidePanel({ analysis, onClose, audience = "analyst" }: AiSideP
         </button>
       </div>
       <p className="text-xs text-slate-400">
-        {fromAi ? "AI tarafından üretilmiş özet" : "AI özeti yok — kural tabanlı (deterministic) özet"}
+        {fromAi ? "Yapay zekâ tarafından yazıldı" : "Kurallardan üretildi; metni yapay zekâ yazmadı."}
       </p>
       {summary ? <p className="text-sm leading-relaxed text-slate-200">{summary}</p> : null}
-      {!analysis ? <p className="text-sm text-slate-400">Bu analiz için AI analizi yok.</p> : null}
+      {!analysis ? <p className="text-sm text-slate-400">Bu analiz için özet yok.</p> : null}
 
       {steps.length > 0 ? (
         <>
@@ -90,7 +91,7 @@ export function AiSidePanel({ analysis, onClose, audience = "analyst" }: AiSideP
         </p>
       ) : null}
 
-      <p className="mt-auto text-[11px] text-slate-500">AI tavsiyedir; karar deterministik skora dayanır.</p>
+      <p className="mt-auto text-[11px] text-slate-500">{fromAi ? "Yapay zekâ yorumu tavsiyedir; karar" : "Karar"} deterministik skora dayanır.</p>
     </aside>
   );
 }

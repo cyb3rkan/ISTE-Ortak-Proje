@@ -30,11 +30,11 @@ export const AUDIT_GROUPS: readonly AuditGroup[] = [
   {
     key: "system",
     label: "Sistem ve duyuru",
-    actions: ["registration", "announcement-set", "announcement-clear", "cache-clear", "audit-export"],
+    actions: ["registration", "ai-settings", "announcement-set", "announcement-clear", "cache-clear", "audit-export"],
   },
 ];
 
-/** Kayıt, önbellek ve CSV işlemlerini yalnızca Sistem Yöneticisi görür. */
+/** Kayıt, yapay zekâ, önbellek ve CSV işlemlerini yalnızca Sistem Yöneticisi görür. */
 const MANAGER_GROUPS: readonly AuditGroup[] = AUDIT_GROUPS.map((g) =>
   g.key === "system" ? { ...g, label: "Duyuru", actions: ["announcement-set", "announcement-clear"] } : g,
 );
@@ -60,6 +60,7 @@ const ACTION_LABELS: Readonly<Record<string, string>> = {
   registration: "Yeni kayıt ayarı değişti",
   "announcement-set": "Duyuru yayınlandı",
   "announcement-clear": "Duyuru kaldırıldı",
+  "ai-settings": "Yapay zekâ ayarı değişti",
   "cache-clear": "Önbellek temizlendi",
   "audit-export": "Denetim kaydı indirildi",
 };
@@ -286,6 +287,17 @@ function roleChange(value: string): string | null {
   return from && to ? `${from} → ${to}` : null;
 }
 
+/** "enabled=on->off", "user=10->20", "server=40->50"; tanınmazsa null. */
+function aiSettingChange(part: string): string | null {
+  const onOff = /^enabled=(on|off)->(on|off)$/.exec(part);
+  if (onOff) {
+    const label = (v: string) => (v === "on" ? "Açık" : "Kapalı");
+    return `${label(onOff[1])} → ${label(onOff[2])}`;
+  }
+  const limit = /^(user|server)=(\d+)->(\d+)$/.exec(part);
+  return limit ? `${limit[1] === "user" ? "Kullanıcı" : "Sunucu"} limiti: ${limit[2]} → ${limit[3]}` : null;
+}
+
 function translateDetail(action: string, detail: string): string | null {
   switch (action) {
     case "role":
@@ -323,6 +335,10 @@ function translateDetail(action: string, detail: string): string | null {
       const until = new Date(m[2]);
       if (Number.isNaN(until.getTime())) return null;
       return `${level} · Bitiş: ${until.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}`;
+    }
+    case "ai-settings": {
+      const parts = detail.split(" ").map(aiSettingChange);
+      return parts.every((p) => p !== null) ? parts.join(" · ") : null;
     }
     case "audit-export": {
       const m = /^rows=(\d+) total=(\d+)$/.exec(detail);

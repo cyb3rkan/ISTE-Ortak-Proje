@@ -17,14 +17,6 @@ const EXAMPLES: ReadonlyArray<{ tag: string; value: string; short?: string }> = 
   { tag: "E-POSTA", value: "user@example.com" },
 ];
 
-type ReportFormat = NonNullable<EnrichRequest["save_report_format"]>;
-
-const REPORT_OPTIONS: ReadonlyArray<{ value: ReportFormat | ""; label: string }> = [
-  { value: "", label: "Kaydetme" },
-  { value: "json", label: "JSON" },
-  { value: "markdown", label: "Markdown" },
-];
-
 interface EnrichFormProps {
   onSubmit: (payload: EnrichRequest) => void;
   submitting: boolean;
@@ -37,7 +29,7 @@ interface EnrichFormProps {
   /** Called with the raw input whenever it changes (typing or an example). */
   onIocChange?: (value: string) => void;
   /**
-   * One search row for the page with a result: type, report and cache move
+   * One search row for the page with a result: type and cache move
    * into an "Seçenekler" menu and the example chips are left out.
    */
   compact?: boolean;
@@ -61,7 +53,6 @@ export function EnrichForm({
   };
   const [iocType, setIocType] = useState<IocType>("auto");
   const [useCache, setUseCache] = useState(true);
-  const [reportFormat, setReportFormat] = useState<ReportFormat | "">("");
   const [validationError, setValidationError] = useState<string | null>(null);
 
   function handleSubmit(event: React.FormEvent) {
@@ -81,12 +72,10 @@ export function EnrichForm({
       ioc: trimmed,
       ioc_type: iocType,
       use_cache: useCache,
-      // Only sent when chosen, so the default request is unchanged.
-      ...(reportFormat ? { save_report_format: reportFormat } : {}),
     });
   }
 
-  const optionsChanged = iocType !== "auto" || !useCache || reportFormat !== "";
+  const optionsChanged = iocType !== "auto" || !useCache;
 
   const searchField = (
     <div className="gradient-border flex min-w-0 flex-1 basis-full items-center gap-3 sm:basis-0 rounded-2xl bg-[linear-gradient(180deg,rgb(50_50_100/0.42),rgb(24_24_50/0.3))] px-4 shadow-[0_0_0_5px_rgb(99_102_241/0.07),0_10px_34px_rgb(0_0_0/0.3)] focus-within:shadow-[0_0_0_5px_rgb(99_102_241/0.2),0_10px_34px_rgb(0_0_0/0.3)]">
@@ -131,25 +120,6 @@ export function EnrichForm({
         </select>
       </div>
 
-      <div>
-        <label htmlFor="report-format" className="mb-1 block text-xs font-medium text-slate-400">
-          Rapor kaydet
-        </label>
-        <select
-          id="report-format"
-          value={reportFormat}
-          onChange={(e) => setReportFormat(e.target.value as ReportFormat | "")}
-          data-testid="enrich-report-format"
-          className="w-full rounded-md border border-surface-border bg-surface px-3 py-2 text-sm text-slate-100 outline-hidden focus:border-accent/60"
-        >
-          {REPORT_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </div>
-
       <label className="flex items-center gap-2 pb-2 text-sm text-slate-300">
         <input
           type="checkbox"
@@ -159,6 +129,9 @@ export function EnrichForm({
         />
         Cache kullan
       </label>
+      <p data-testid="report-note" className={`text-xs text-slate-400 ${compact ? "" : "pb-2.5"}`}>
+        Her analiz JSON rapor olarak kaydedilir.
+      </p>
     </>
   );
 

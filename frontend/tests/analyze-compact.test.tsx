@@ -58,7 +58,8 @@ describe("compact analysis form", () => {
     await userEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByLabelText("Tür")).toBeInTheDocument();
-    expect(screen.getByLabelText("Rapor kaydet")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Rapor kaydet")).not.toBeInTheDocument();
+    expect(screen.getByTestId("report-note")).toHaveTextContent("JSON rapor");
     expect(screen.getByLabelText("Cache kullan")).toBeInTheDocument();
     await userEvent.keyboard("{Escape}");
     expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -70,10 +71,10 @@ describe("compact analysis form", () => {
     render(<EnrichForm onSubmit={onSubmit} submitting={false} compact initialIoc="8.8.8.8" />);
     await userEvent.click(screen.getByRole("button", { name: /Seçenekler/ }));
     await userEvent.click(screen.getByLabelText("Cache kullan"));
-    await userEvent.selectOptions(screen.getByLabelText("Rapor kaydet"), "json");
+    await userEvent.selectOptions(screen.getByLabelText("Tür"), "ipv4");
     expect(screen.getByRole("button", { name: /Seçenekler/ })).toHaveAccessibleName("Seçenekler (değiştirildi)");
     await userEvent.click(screen.getByTestId("enrich-submit"));
-    expect(onSubmit).toHaveBeenCalledWith({ ioc: "8.8.8.8", ioc_type: "auto", use_cache: false, save_report_format: "json" });
+    expect(onSubmit).toHaveBeenCalledWith({ ioc: "8.8.8.8", ioc_type: "ipv4", use_cache: false });
   });
 
   it("closes the options when clicking outside", async () => {

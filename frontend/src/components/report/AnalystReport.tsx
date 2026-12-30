@@ -30,7 +30,7 @@ function AnalystAiSection({ analysis }: { analysis: AIAnalysisDTO | null | undef
         data-testid="analyst-ai-unavailable"
         className="rounded-md border border-surface-border bg-surface-raised px-4 py-3 text-xs text-slate-400"
       >
-        Bu analiz için AI yorumu yok; deterministik değerlendirme eksiksizdir.
+        Bu analiz için yapay zekâ yorumu yok; deterministik değerlendirme eksiksizdir.
       </p>
     );
   }
@@ -41,8 +41,8 @@ function AnalystAiSection({ analysis }: { analysis: AIAnalysisDTO | null | undef
         data-testid="analyst-ai-unavailable"
         className="rounded-md border border-surface-border bg-surface-raised px-4 py-3 text-xs text-slate-400"
       >
-        AI yorumu bu analizde kullanılamadı (kapalı, atlandı ya da yanıt doğrulanamadı). Kural
-        tabanlı özet, deterministik değerlendirmenin altında gösterilir.
+        Bu rapora yapay zekâ yorumu eklenmedi. Kural tabanlı özet, deterministik değerlendirmenin
+        altında gösterilir.
       </p>
     );
   }

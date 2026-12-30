@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
+import { AiCommentCard } from "@/components/ai/AiCommentCard";
 import type { ReportAudience } from "@/components/report/reportAudience";
 import { ReportView } from "@/components/report/ReportView";
 import { CompletionNotice } from "@/components/result/CompletionNotice";
+import type { AiComments } from "@/hooks/useAiComments";
 import { revealInvisible } from "@/lib/safeRender";
 import type { EnrichmentDTO } from "@/types/api";
 
@@ -18,6 +20,8 @@ interface BatchDetailPanelProps {
    * fırlatırsa mesajı panelde gösterilir.
    */
   onSave: (ioc: string) => Promise<string | null>;
+  /** The page's AI comments; `result` already carries its own. */
+  comments?: AiComments;
 }
 
 type SaveState =
@@ -34,8 +38,9 @@ function errorText(err: unknown): string {
  * Toplu analizde seçilen tek bir IOC'nin detaylı raporu.
  *
  * Rapor içeriği batch yanıtındaki DTO'dan gelir (ek istek yok); detay
- * seviyesini sunucu role göre belirler (`meta.audience`). "Raporu kaydet"
- * isteğe bağlıdır ve kalıcı bir rapor oluşturur.
+ * seviyesini sunucu role göre belirler (`meta.audience`). Her analiz raporunu
+ * kendisi kaydeder; "Raporu kaydet" yalnızca kaydedilememişse görünür ve yeni
+ * bir analiz yapar.
  */
 export function BatchDetailPanel({
   result,
@@ -44,16 +49,22 @@ export function BatchDetailPanel({
   accountRoleLabel,
   onClose,
   onSave,
+  comments,
 }: BatchDetailPanelProps) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [save, setSave] = useState<SaveState>(
     result.report_id ? { kind: "saved", reportId: result.report_id } : { kind: "idle" },
   );
 
-  // A new selection: reset the save state and move focus to the panel so
-  // keyboard and screen-reader users land on the report they asked for.
+  const { ioc, report_id: reportId } = result;
   useEffect(() => {
-    setSave(result.report_id ? { kind: "saved", reportId: result.report_id } : { kind: "idle" });
+    setSave(reportId ? { kind: "saved", reportId } : { kind: "idle" });
+  }, [ioc, reportId]);
+
+  // A new selection moves focus to the panel so keyboard and screen-reader
+  // users land on the report they asked for. An update of the same row (a
+  // completed source, a comment) leaves the focus where it is.
+  useEffect(() => {
     const heading = headingRef.current;
     if (heading) {
       heading.focus();
@@ -61,7 +72,7 @@ export function BatchDetailPanel({
         heading.scrollIntoView({ block: "start", behavior: "smooth" });
       }
     }
-  }, [result]);
+  }, [ioc]);
 
   async function handleSave() {
     setSave({ kind: "saving" });
@@ -126,6 +137,12 @@ export function BatchDetailPanel({
         </div>
       </header>
 
+      {save.kind !== "saved" ? (
+        <p className="mb-3 text-xs text-slate-300">
+          Bu sonucun raporu kaydedilemedi. “Raporu kaydet” yeni bir analiz yapar: provider kotası harcayabilir ve
+          sonuç değişebilir.
+        </p>
+      ) : null}
       {save.kind === "failed" ? (
         <p role="alert" className="mb-3 text-xs text-risk-critical">
           {save.message}
@@ -135,6 +152,11 @@ export function BatchDetailPanel({
       <div className="mb-3">
         <CompletionNotice completion={result.completion} />
       </div>
+      {comments?.enabled ? (
+        <div className="mb-3">
+          <AiCommentCard comments={comments} reportId={result.report_id} result={result} />
+        </div>
+      ) : null}
 
       <ReportView
         result={result}

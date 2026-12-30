@@ -6,19 +6,22 @@
  * report (ReportView — still the only place that decides what each audience
  * sees), the AI side panel on wide screens and, for analysts, an optional
  * terminal view. Without an AI narrative the side panel starts as a one-line
- * notice: the rule-based summary would only repeat the report.
+ * notice: the rule-based summary would only repeat the report. Accounts that can
+ * ask for an AI comment get that control in its place.
  *
  * Shortcuts: C copies the indicator, I toggles the AI panel, T toggles the
  * terminal view (analysts). They never fire while typing in a field.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
+import { AiCommentCard } from "@/components/ai/AiCommentCard";
 import { Icon } from "@/components/common/Icon";
 import type { IconName } from "@/components/common/Icon";
 import { effectiveAudience } from "@/components/report/reportAudience";
 import type { ReportAudience } from "@/components/report/reportAudience";
 import { ReportView } from "@/components/report/ReportView";
+import type { AiComments } from "@/hooks/useAiComments";
 import { useHotkeys } from "@/hooks/useHotkeys";
 import { defang, triageNote } from "@/lib/socPivots";
 import type { EnrichmentDTO } from "@/types/api";
@@ -37,6 +40,8 @@ interface ResultWorkspaceProps {
   onCompleteMissing?: () => void;
   completing?: boolean;
   completeError?: string | null;
+  /** The page's AI comments; `result` already carries its own. */
+  comments?: AiComments;
 }
 
 const TOOL =
@@ -85,10 +90,15 @@ export function ResultWorkspace({
   onCompleteMissing,
   completing,
   completeError,
+  comments,
 }: ResultWorkspaceProps) {
   const analyst = effectiveAudience(audience, result.meta) === "analyst";
   const fromAi = result.ai_analysis?.source === "ai";
   const [aiOpen, setAiOpen] = useState(fromAi);
+  // A comment that arrives opens the panel it is shown in.
+  useEffect(() => {
+    if (fromAi) setAiOpen(true);
+  }, [fromAi]);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [copied, copy] = useCopy();
   const note = useMemo(() => (analyst ? triageNote(result) : ""), [analyst, result]);
@@ -117,8 +127,8 @@ export function ResultWorkspace({
         </>
       ) : null}
       <span className="flex-1" aria-hidden="true" />
-      <ToolButton label="AI paneli (I)" icon="sparkles" hotkey="I" pressed={aiOpen} onClick={() => setAiOpen((open) => !open)}>
-        AI paneli
+      <ToolButton label="Özet paneli (I)" icon="sparkles" hotkey="I" pressed={aiOpen} onClick={() => setAiOpen((open) => !open)}>
+        {fromAi ? "Yapay zekâ yorumu" : "Özet paneli"}
       </ToolButton>
       {analyst ? (
         <ToolButton label="Terminal görünümü (T)" icon="terminal" hotkey="T" pressed={terminalOpen} onClick={() => setTerminalOpen((open) => !open)}>
@@ -139,22 +149,24 @@ export function ResultWorkspace({
         error={completeError}
       />
 
-      {!aiOpen && !fromAi ? (
+      {comments?.enabled ? <AiCommentCard comments={comments} reportId={result.report_id} result={result} /> : null}
+
+      {!comments?.enabled && !aiOpen && !fromAi ? (
         <p
           data-testid="ai-slim-notice"
           className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-xl border border-white/[0.07] bg-white/[0.02] px-4 py-2.5 text-[13px] text-slate-400"
         >
           <Icon name="sparkles" className="h-4 w-4 shrink-0 text-indigo-300/70" />
           <span className="min-w-0 flex-1">
-            <b className="font-medium text-slate-200">AI özeti yok</b> — sonuç kural tabanlı (deterministic) skora dayanıyor.
-            {analyst ? " Önerilen adımlar raporun AI analizi bölümünde." : null}
+            <b className="font-medium text-slate-200">Yapay zekâ yorumu yok</b> — sonuç kural tabanlı (deterministic) skora dayanıyor.
+            {analyst ? " Önerilen adımlar kural tabanlı özette." : null}
           </span>
           <button
             type="button"
             onClick={() => setAiOpen(true)}
             className="font-medium text-indigo-300 hover:text-indigo-200 hover:underline"
           >
-            AI panelini aç
+            Özet panelini aç
           </button>
         </p>
       ) : null}

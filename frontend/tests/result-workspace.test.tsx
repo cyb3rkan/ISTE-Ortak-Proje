@@ -109,8 +109,8 @@ describe("ResultWorkspace", () => {
     renderWorkspace(TOR);
     expect(screen.queryByTestId("ai-side-panel")).not.toBeInTheDocument();
     const notice = screen.getByTestId("ai-slim-notice");
-    expect(notice).toHaveTextContent("AI özeti yok");
-    await userEvent.click(within(notice).getByRole("button", { name: "AI panelini aç" }));
+    expect(notice).toHaveTextContent("Yapay zekâ yorumu yok");
+    await userEvent.click(within(notice).getByRole("button", { name: "Özet panelini aç" }));
     expect(screen.getByTestId("ai-side-panel")).toBeInTheDocument();
     expect(screen.queryByTestId("ai-slim-notice")).not.toBeInTheDocument();
   });

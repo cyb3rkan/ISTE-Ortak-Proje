@@ -279,8 +279,8 @@ describe("günlük kullanıcı raporu", () => {
 
   it("source=ai ise AI analizini AI etiketiyle gösterir; SOC önerilerini, analist notunu ve model metadata'sını göstermez", () => {
     renderView(dto(), "everyday");
-    expect(screen.getByTestId("everyday-ai-badge")).toHaveTextContent(/AI tarafından üretilmiş/);
-    expect(screen.getByRole("heading", { name: "AI Analizi" })).toBeInTheDocument();
+    expect(screen.getByTestId("everyday-ai-badge")).toHaveTextContent(/Yapay zekâ tarafından yazıldı/);
+    expect(screen.getByRole("heading", { name: "Yapay zekâ yorumu" })).toBeInTheDocument();
     expect(screen.getByText(AI.summary)).toBeInTheDocument();
     expect(screen.getByText("AbuseIPDB yüksek güven bildiriyor")).toBeInTheDocument();
     expect(screen.queryByText("Perimeter'da engelle")).not.toBeInTheDocument();
@@ -369,18 +369,18 @@ describe("analist raporu", () => {
     const summary = screen.getByTestId("soc-summary");
     expect(summary).toHaveTextContent("Risk score44/100");
     expect(summary).toHaveTextContent("Kapsamkısmi (4/5)");
-    expect(screen.getByRole("region", { name: "Triaj özeti" })).toHaveTextContent("AI yorumu: AI anlatısı");
+    expect(screen.getByRole("region", { name: "Triaj özeti" })).toHaveTextContent("Yapay zekâ yorumu: eklendi");
     expect(screen.getByText("AbuseIPDB: 100% abuse confidence, 409 reports.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "T1090" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "AI Analizi" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Yapay zekâ yorumu" })).toBeInTheDocument();
     expect(screen.getByText(/firewall loglarında/)).toBeInTheDocument();
   });
 
-  it("deterministik anlatıyı AI olarak etiketlemez ve AI'nin kullanılamadığını söyler", () => {
+  it("deterministik anlatıyı AI olarak etiketlemez ve yorum eklenmediğini söyler", () => {
     renderView(dto({ ai_analysis: { ...AI, source: "deterministic", ai_confidence: 0 } }), "analyst");
-    expect(screen.queryByRole("heading", { name: "AI Analizi" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Deterministik Analiz" })).toBeInTheDocument();
-    expect(screen.getByTestId("analyst-ai-unavailable")).toHaveTextContent(/kullanılamadı/);
+    expect(screen.queryByRole("heading", { name: "Yapay zekâ yorumu" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Kural tabanlı özet" })).toBeInTheDocument();
+    expect(screen.getByTestId("analyst-ai-unavailable")).toHaveTextContent(/eklenmedi/);
   });
 
   it("basis gelmeyen MITRE eşleşmesini 'Basis bildirilmedi' olarak işaretler", () => {

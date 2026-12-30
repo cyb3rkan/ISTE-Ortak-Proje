@@ -54,6 +54,8 @@ export const config = {
   // budget. A shorter client timeout discards results the backend produced.
   enrichTimeoutMs: 150_000,
   batchTimeoutMs: 300_000,
+  // The server may hold a comment request for GROQ_TIMEOUT_SECONDS (30 s) + 15 s.
+  aiCommentTimeoutMs: 90_000,
   authMode: normalizeAuthMode(import.meta.env.VITE_AUTH_MODE),
 } as const;
 

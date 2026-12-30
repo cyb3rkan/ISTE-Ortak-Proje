@@ -1,6 +1,6 @@
 /**
  * Sistem Yöneticisinin ana sayfası: GET /admin/system özeti, Yönetici eksikliği
- * uyarısı, yeni kayıtları açma / kapatma ve önbellek temizleme.
+ * uyarısı, yapay zekâ yorumu ayarları, yeni kayıtları açma / kapatma ve önbellek temizleme.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -14,6 +14,7 @@ import { LoadingState } from "@/components/common/LoadingState";
 import { forgetCachedEntries } from "@/lib/analysisLog";
 import { formatBytes, formatNumber } from "@/lib/format";
 
+import { AiSettingsCard } from "./AiSettingsCard";
 import { ManagerCoverage } from "./ManagerCoverage";
 import { ConfirmedAction } from "./ConfirmedAction";
 import { MfaRequiredNotice, Pill } from "./adminShared";
@@ -62,9 +63,6 @@ function Summary({ status }: { status: SystemStatus }) {
         </Fact>
         <Fact label="E-posta gönderimi">{stateful(status.email_delivery === "configured", "Ayarlı", "Ayarlanmamış")}</Fact>
         <Fact label="Yönetici MFA zorunluluğu">{stateful(status.admin_mfa_required, "Açık", "Kapalı")}</Fact>
-        <Fact label="Yapay zekâ analizi">
-          <Pill tone={status.ai_enabled ? "ok" : "neutral"}>{status.ai_enabled ? "Açık" : "Kapalı"}</Pill>
-        </Fact>
         <Fact label="Önbellek">
           {formatNumber(status.cache.entries)} kayıt
           <span className="block text-xs text-slate-400">{formatBytes(status.cache.size_bytes)}</span>
@@ -150,6 +148,7 @@ export function SystemTab({ username }: { username: string }) {
     <div className="space-y-4">
       <ManagerCoverage mfaRequired={status.admin_mfa_required} />
       <Summary status={status} />
+      <AiSettingsCard />
       <RegistrationCard
         setting={status.registration}
         onChanged={(registration) =>

@@ -287,7 +287,7 @@ describe("Yönetici sayfaları", () => {
     for (const g of groups) await userEvent.click(g);
     const sent = calls("GET /admin/audit").flatMap(({ url }) => url.searchParams.getAll("action"));
     expect(sent).toContain("announcement-set");
-    for (const hidden of ["registration", "cache-clear", "audit-export"]) expect(sent).not.toContain(hidden);
+    for (const hidden of ["registration", "ai-settings", "cache-clear", "audit-export"]) expect(sent).not.toContain(hidden);
     // Yönetici hesaplarının kayıtları Yönetici'ye gösterilmez.
     expect(within(within(log).getByLabelText("Hesap")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Tüm hesaplar", "plain1"]);
   });

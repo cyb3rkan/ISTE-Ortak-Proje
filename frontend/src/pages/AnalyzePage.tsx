@@ -12,6 +12,7 @@ import { EnrichForm } from "@/components/enrich/EnrichForm";
 import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys/ProviderKeyGate";
 import { useReportSession } from "@/components/report/useReportAudience";
 import { ResultWorkspace } from "@/components/result/ResultWorkspace";
+import { useAiComments } from "@/hooks/useAiComments";
 import { useEnrich } from "@/hooks/useEnrich";
 import { describeError, enrichSingle } from "@/lib/api";
 import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
@@ -44,6 +45,8 @@ export function AnalyzePage() {
   // A completed version belongs to the analysis it completed; a new analysis drops it.
   const [completed, setCompleted] = useState<{ of: EnrichmentDTO; result: EnrichmentDTO } | null>(null);
   const shown = data && completed?.of === data ? completed.result : data;
+  // The AI comment is kept by report: a late one never lands on another result.
+  const comments = useAiComments();
   const [completing, setCompleting] = useState(false);
   const [completeError, setCompleteError] = useState<{ of: EnrichmentDTO; text: string } | null>(null);
   useEffect(() => () => completeAbort.current?.abort(), []);
@@ -201,7 +204,8 @@ export function AnalyzePage() {
 
       {shown ? (
         <ResultWorkspace
-          result={shown}
+          result={comments.apply(shown)}
+          comments={comments}
           audience={audience}
           accountRoleLabel={accountRoleLabel}
           isAdmin={isAdmin}

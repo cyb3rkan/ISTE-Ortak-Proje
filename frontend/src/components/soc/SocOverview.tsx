@@ -29,8 +29,8 @@ const EVIDENCE_STATUS_LABEL: Readonly<Record<string, string>> = {
 
 function aiState(analysis: AIAnalysisDTO | null | undefined): string {
   if (!analysis) return "yok";
-  if (analysis.source === "ai") return "AI anlatısı";
-  if (analysis.source === "deterministic") return "kullanılamadı (kural tabanlı özet)";
+  if (analysis.source === "ai") return "eklendi";
+  if (analysis.source === "deterministic") return "eklenmedi (kural tabanlı özet)";
   return "kaynak bildirilmedi";
 }
 
@@ -143,7 +143,7 @@ export function TriageSummary({ result, showIndicator = true }: TriageSummaryPro
       ) : null}
 
       <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500">
-        <span>AI yorumu: {aiState(result.ai_analysis)}</span>
+        <span>Yapay zekâ yorumu: {aiState(result.ai_analysis)}</span>
         {elapsed != null ? <span>Süre: {formatDuration(elapsed)}</span> : null}
         {requestId ? <span className="break-all font-mono">request_id: {toDisplayString(requestId)}</span> : null}
       </p>

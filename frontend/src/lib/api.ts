@@ -239,13 +239,21 @@ export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return request<HealthResponse>("/health", { signal });
 }
 
+/**
+ * Every analysis saves a JSON report: the AI comment is written for that
+ * report later, so its `report_id` must belong to the result on the screen.
+ */
+function withReport<T extends EnrichRequest | BatchEnrichRequest>(payload: T): T {
+  return { ...payload, save_report_format: "json" };
+}
+
 export function enrichSingle(
   payload: EnrichRequest,
   signal?: AbortSignal,
 ): Promise<EnrichmentDTO> {
   return request<EnrichmentDTO>("/enrich", {
     method: "POST",
-    body: payload,
+    body: withReport(payload),
     signal,
     timeoutMs: config.enrichTimeoutMs,
   });
@@ -257,7 +265,7 @@ export function enrichBatch(
 ): Promise<BatchEnrichResponse> {
   return request<BatchEnrichResponse>("/enrich/batch", {
     method: "POST",
-    body: payload,
+    body: withReport(payload),
     signal,
     timeoutMs: config.batchTimeoutMs,
   });
@@ -308,6 +316,7 @@ export function apiRequest<T>(
     body?: unknown;
     signal?: AbortSignal;
     skipAuthRefresh?: boolean;
+    timeoutMs?: number;
   } = {},
 ): Promise<T> {
   return request<T>(path, opts);

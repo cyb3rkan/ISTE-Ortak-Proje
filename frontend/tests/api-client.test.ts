@@ -76,7 +76,8 @@ describe("api client", () => {
     expect(String(url)).toContain("/api/v1/enrich");
     expect(init.method).toBe("POST");
     const body = JSON.parse(init.body as string);
-    expect(body).toEqual({ ioc: "8.8.8.8", ioc_type: "ipv4" });
+    // Every analysis saves the JSON report its AI comment is written for.
+    expect(body).toEqual({ ioc: "8.8.8.8", ioc_type: "ipv4", save_report_format: "json" });
     expect(init.headers["Content-Type"]).toBe("application/json");
   });
 

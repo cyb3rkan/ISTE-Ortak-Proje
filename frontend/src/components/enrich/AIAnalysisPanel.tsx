@@ -12,16 +12,16 @@ const SOURCE_BADGE: Record<
   { label: string; className: string; title: string }
 > = {
   ai: {
-    label: "AI anlatısı",
+    label: "Yapay zekâ",
     className: "border-accent/40 bg-accent/10 text-accent",
     title:
       "Doğrulanmış model yanıtı. Skor, seviye ve kanıtlar deterministik katmandan gelir; AI bunları değiştirmez.",
   },
   deterministic: {
-    label: "Deterministik özet — AI kullanılmadı",
+    label: "Kural tabanlı özet",
     className: "border-slate-600/50 bg-slate-700/20 text-slate-300",
     title:
-      "Kurallardan üretilen özet: AI kapalı, atlandı ya da yanıtı kullanılamadı.",
+      "Kurallardan üretilen özet; metni yapay zekâ yazmadı.",
   },
 };
 
@@ -189,7 +189,7 @@ export function AIAnalysisPanel({ analysis, audience = "analyst" }: AIAnalysisPa
   return (
     <Card
       title={
-        deterministic ? "Deterministik Analiz" : source === "ai" ? "AI Analizi" : "Analiz anlatısı"
+        deterministic ? "Kural tabanlı özet" : source === "ai" ? "Yapay zekâ yorumu" : "Analiz anlatısı"
       }
     >
       {!badge ? (

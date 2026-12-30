@@ -62,7 +62,7 @@ function asMitre(value: unknown): MitreTechniqueDTO[] {
     : [];
 }
 
-function asAiAnalysis(value: unknown): AIAnalysisDTO | null {
+export function asAiAnalysis(value: unknown): AIAnalysisDTO | null {
   if (!isRecord(value) || typeof value.summary !== "string") return null;
   const numberOr0 = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
   return {

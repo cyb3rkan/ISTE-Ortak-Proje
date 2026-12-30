@@ -83,7 +83,6 @@ async function analyse() {
     </AuthContext.Provider>,
   );
   fireEvent.change(screen.getByTestId("enrich-ioc"), { target: { value: IOC } });
-  fireEvent.change(screen.getByTestId("enrich-report-format"), { target: { value: "json" } });
   fireEvent.click(screen.getByTestId("enrich-submit"));
   await tick(0);
 }
@@ -120,7 +119,7 @@ describe("AnalyzePage — eksik provider", () => {
     fireEvent.click(button);
     await tick(0);
     expect(api.enrichSingle).toHaveBeenCalledTimes(2);
-    expect(api.enrichSingle.mock.calls[1][0]).toEqual({ ioc: IOC, ioc_type: "auto", use_cache: true, save_report_format: "json" });
+    expect(api.enrichSingle.mock.calls[1][0]).toEqual({ ioc: IOC, ioc_type: "auto", use_cache: true });
     expect(screen.queryByTestId("completion-notice")).toBeNull();
     expect(screen.getByTestId("verdict-hero")).toHaveTextContent("Düşük risk");
   });

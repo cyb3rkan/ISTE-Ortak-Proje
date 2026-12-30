@@ -810,7 +810,7 @@ class AccountStore:
                 ),
             )
             row = conn.execute(
-                f"SELECT {_USER_COLUMNS} FROM users WHERE id = ?", (cur.lastrowid,)
+                f"SELECT {_USER_COLUMNS} FROM users WHERE id = ?", (cur.lastrowid,)  # nosec B608  # fixed column list _USER_COLUMNS
             ).fetchone()
             return _record(row)
 
@@ -849,7 +849,7 @@ class AccountStore:
             now = self._now()
             oldest = utc_day(max(0, now - USAGE_RETENTION_DAYS * _DAY_SECONDS))
             for table in _DAILY_TABLES:
-                conn.execute(f"DELETE FROM {table} WHERE day < ?", (oldest,))
+                conn.execute(f"DELETE FROM {table} WHERE day < ?", (oldest,))  # nosec B608  # fixed names in _DAILY_TABLES
             return self._purge(conn, now)
 
         return int(self._run(op, default=0))
@@ -866,14 +866,14 @@ class AccountStore:
     def get_by_username(self, username: str) -> Optional[AccountRecord]:
         return self._run(
             lambda conn: _record(conn.execute(
-                f"SELECT {_USER_COLUMNS} FROM users WHERE username = ?", (username,)
+                f"SELECT {_USER_COLUMNS} FROM users WHERE username = ?", (username,)  # nosec B608  # fixed column list _USER_COLUMNS
             ).fetchone())
         )
 
     def get_by_email(self, email: str) -> Optional[AccountRecord]:
         return self._run(
             lambda conn: _record(conn.execute(
-                f"SELECT {_USER_COLUMNS} FROM users WHERE email = ?", (email,)
+                f"SELECT {_USER_COLUMNS} FROM users WHERE email = ?", (email,)  # nosec B608  # fixed column list _USER_COLUMNS
             ).fetchone())
         )
 
@@ -884,7 +884,7 @@ class AccountStore:
         return self._run(
             lambda conn: [
                 _record(row) for row in conn.execute(
-                    f"SELECT {_USER_COLUMNS} FROM users ORDER BY id"
+                    f"SELECT {_USER_COLUMNS} FROM users ORDER BY id"  # nosec B608  # fixed column list _USER_COLUMNS
                 ).fetchall()
             ],
             default=[],
@@ -893,7 +893,7 @@ class AccountStore:
     @staticmethod
     def _fetch(conn: sqlite3.Connection, user_id: int) -> Optional[AccountRecord]:
         return _record(conn.execute(
-            f"SELECT {_USER_COLUMNS} FROM users WHERE id = ?", (user_id,)
+            f"SELECT {_USER_COLUMNS} FROM users WHERE id = ?", (user_id,)  # nosec B608  # fixed column list _USER_COLUMNS
         ).fetchone())
 
     def _update(
@@ -927,7 +927,7 @@ class AccountStore:
 
         def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
             cur = conn.execute(
-                f"UPDATE users SET {assignments}, updated_at = ? WHERE {where}",
+                f"UPDATE users SET {assignments}, updated_at = ? WHERE {where}",  # nosec B608  # SET text is written in this class; WHERE from _guarded_where
                 (*params, self._now(), *guard_params),
             )
             if not cur.rowcount:
@@ -1030,7 +1030,7 @@ class AccountStore:
         def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
             now = self._now()
             if not conn.execute(
-                f"UPDATE users SET {_REVOKE_SESSIONS}, updated_at = ? WHERE {where} "
+                f"UPDATE users SET {_REVOKE_SESSIONS}, updated_at = ? WHERE {where} "  # nosec B608  # constant _REVOKE_SESSIONS; WHERE from _guarded_where
                 "AND EXISTS (SELECT 1 FROM mfa_credentials m WHERE m.user_id = users.id "
                 "AND m.enabled_at IS NOT NULL)",
                 (now, now, *params),
@@ -1057,7 +1057,7 @@ class AccountStore:
         def op(conn: sqlite3.Connection) -> Optional[AccountRecord]:
             now = self._now()
             if not conn.execute(
-                f"UPDATE users SET updated_at = ? WHERE {where} "
+                f"UPDATE users SET updated_at = ? WHERE {where} "  # nosec B608  # fixed clauses from _guarded_where
                 "AND is_active = 1 AND email_verified_at IS NOT NULL",
                 (now, *params),
             ).rowcount:
@@ -1178,7 +1178,7 @@ class AccountStore:
 
         def op(conn: sqlite3.Connection) -> bool:
             if not conn.execute(
-                f"DELETE FROM announcements WHERE id = ? AND {_ACTOR_IS_ADMIN}",
+                f"DELETE FROM announcements WHERE id = ? AND {_ACTOR_IS_ADMIN}",  # nosec B608  # constant _ACTOR_IS_ADMIN
                 (announcement_id, actor_id),
             ).rowcount:
                 return False
@@ -1336,7 +1336,7 @@ class AccountStore:
         def op(conn: sqlite3.Connection) -> bool:
             now = self._now()
             return bool(conn.execute(
-                f"UPDATE users SET {_REVOKE_SESSIONS}, updated_at = ? WHERE id = ?",
+                f"UPDATE users SET {_REVOKE_SESSIONS}, updated_at = ? WHERE id = ?",  # nosec B608  # constant _REVOKE_SESSIONS
                 (now, now, user_id),
             ).rowcount)
 
@@ -1470,10 +1470,10 @@ class AccountStore:
         conn: sqlite3.Connection, where: str, params: list, limit: int, offset: int
     ) -> tuple[list[AuditRecord], int]:
         total = conn.execute(
-            f"SELECT COUNT(*) FROM admin_audit a WHERE {where}", params
+            f"SELECT COUNT(*) FROM admin_audit a WHERE {where}", params  # nosec B608  # fixed clauses from _audit_where / _MANAGER_AUDIT
         ).fetchone()[0]
         rows = conn.execute(
-            "SELECT a.id, a.at, a.actor, a.actor_account_id, a.target_id, a.action, "
+            "SELECT a.id, a.at, a.actor, a.actor_account_id, a.target_id, a.action, "  # nosec B608  # fixed clauses from _audit_where / _MANAGER_AUDIT
             "a.detail, COALESCE(a.target_username, u.username), u.id IS NOT NULL "
             "FROM admin_audit a LEFT JOIN users u ON u.id = a.target_id "
             f"WHERE {where} ORDER BY a.id DESC LIMIT ? OFFSET ?",
@@ -1509,7 +1509,7 @@ class AccountStore:
             record = self._fetch(conn, user_id)
             if record is None:
                 return None
-            if not conn.execute(f"DELETE FROM users WHERE {where}", params).rowcount:
+            if not conn.execute(f"DELETE FROM users WHERE {where}", params).rowcount:  # nosec B608  # fixed clauses from _guarded_where
                 return None
             now = self._now()
             if release_username:
@@ -1736,7 +1736,7 @@ class AccountStore:
             return
         for table in ("provider_usage_daily", "provider_quota"):
             conn.execute(
-                f"DELETE FROM {table} WHERE user_id = ? AND provider = ?", (user_id, provider)
+                f"DELETE FROM {table} WHERE user_id = ? AND provider = ?", (user_id, provider)  # nosec B608  # table names from the literal tuple above
             )
 
     def provider_key_holder(self, provider: str, fingerprint: str) -> Optional[int]:
@@ -1775,14 +1775,14 @@ class AccountStore:
                     (provider, nonce, ciphertext, last4, fingerprint, now, now, user_id),
                 ).rowcount)
             if not conn.execute(
-                "SELECT 1 FROM provider_keys WHERE user_id = ? AND provider = ? AND nonce = ? "
+                "SELECT 1 FROM provider_keys WHERE user_id = ? AND provider = ? AND nonce = ? "  # nosec B608  # constant _OWNER_NOT_ADMIN
                 f"AND ciphertext = ? AND {_OWNER_NOT_ADMIN}",
                 (user_id, provider, replaces.nonce, replaces.ciphertext),
             ).fetchone():
                 return False
             self._forget_other_key(conn, user_id, provider, fingerprint)
             return bool(conn.execute(
-                "UPDATE provider_keys SET nonce = ?, ciphertext = ?, last4 = ?, "
+                "UPDATE provider_keys SET nonce = ?, ciphertext = ?, last4 = ?, "  # nosec B608  # constant _OWNER_NOT_ADMIN
                 "fingerprint = ?, status = 'verified', checked_at = ?, updated_at = ? "
                 "WHERE user_id = ? AND provider = ? AND nonce = ? AND ciphertext = ? "
                 f"AND {_OWNER_NOT_ADMIN}",
@@ -1836,7 +1836,7 @@ class AccountStore:
             raise ValueError("unsupported key status")
         return bool(self._run(
             lambda conn: conn.execute(
-                "UPDATE provider_keys SET status = ?, checked_at = ? "
+                "UPDATE provider_keys SET status = ?, checked_at = ? "  # nosec B608  # constant _OWNER_NOT_ADMIN
                 "WHERE user_id = ? AND provider = ? AND (? OR (nonce = ? AND ciphertext = ?)) "
                 f"AND {_OWNER_NOT_ADMIN}",
                 (status, self._now(), user_id, provider, tried is None,

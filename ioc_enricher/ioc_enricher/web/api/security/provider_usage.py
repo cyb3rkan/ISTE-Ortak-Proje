@@ -145,7 +145,7 @@ class ProviderUsageStore:
             for provider, requests in sent.items():
                 if provider in versions:
                     conn.execute(
-                        "INSERT INTO provider_usage_daily (user_id, provider, day, requests) "
+                        "INSERT INTO provider_usage_daily (user_id, provider, day, requests) "  # nosec B608  # constant _KEY_IS_STORED
                         f"SELECT ?, ?, ?, ? WHERE {_KEY_IS_STORED} "
                         "ON CONFLICT (user_id, provider, day) "
                         "DO UPDATE SET requests = requests + excluded.requests",
@@ -156,7 +156,7 @@ class ProviderUsageStore:
                         # Read only on a refresh: carried on with our own count
                         # until the next one, or until its day ends.
                         conn.execute(
-                            "UPDATE provider_quota SET used = used + ?, "
+                            "UPDATE provider_quota SET used = used + ?, "  # nosec B608  # constant _KEY_IS_STORED
                             "remaining = MAX(0, remaining - ?) WHERE user_id = ? AND provider = ? "
                             f"AND measured_at IS NOT NULL AND resets_at > ? AND {_KEY_IS_STORED}",
                             (requests, requests, user_id, provider, now,
@@ -187,7 +187,7 @@ class ProviderUsageStore:
             ):
                 return False
         return bool(conn.execute(
-            "INSERT INTO provider_quota (user_id, provider, quota_limit, used, remaining, "
+            "INSERT INTO provider_quota (user_id, provider, quota_limit, used, remaining, "  # nosec B608  # constant _KEY_IS_STORED
             f"resets_at, measured_at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE {_KEY_IS_STORED} "
             "ON CONFLICT (user_id, provider) DO UPDATE SET quota_limit = excluded.quota_limit, "
             "used = excluded.used, remaining = excluded.remaining, "
@@ -211,7 +211,7 @@ class ProviderUsageStore:
         def op(conn: sqlite3.Connection) -> bool:
             now = int(self._now())
             return bool(conn.execute(
-                "INSERT INTO provider_quota (user_id, provider, attempted_at) "
+                "INSERT INTO provider_quota (user_id, provider, attempted_at) "  # nosec B608  # constant _KEY_IS_STORED
                 f"SELECT ?, ?, ? WHERE {_KEY_IS_STORED} "
                 "ON CONFLICT (user_id, provider) DO UPDATE SET attempted_at = excluded.attempted_at "
                 "WHERE provider_quota.attempted_at IS NULL OR provider_quota.attempted_at <= ?",

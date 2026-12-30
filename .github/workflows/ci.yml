@@ -108,7 +108,9 @@ jobs:
   # ---------------------------------------------------------------------------
   e2e-tests:
     name: Playwright E2E (mocked API)
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest (26.04): Playwright 1.60 has no Chromium for it. Back to
+    # ubuntu-latest once @playwright/test supports that release.
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: frontend
@@ -138,7 +140,9 @@ jobs:
   # ---------------------------------------------------------------------------
   e2e-integration:
     name: Playwright E2E (real backend, mock enrichment)
-    runs-on: ubuntu-latest
+    # Not ubuntu-latest (26.04): Playwright 1.60 has no Chromium for it. Back to
+    # ubuntu-latest once @playwright/test supports that release.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

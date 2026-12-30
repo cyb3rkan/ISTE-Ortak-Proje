@@ -1,6 +1,6 @@
 /**
- * Sistem sekmesi (yalnızca Sistem Yöneticisi): GET /admin/system özeti, yeni
- * kayıtları açma / kapatma ve önbellek temizleme.
+ * Sistem Yöneticisinin ana sayfası: GET /admin/system özeti, Yönetici eksikliği
+ * uyarısı, yeni kayıtları açma / kapatma ve önbellek temizleme.
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -14,6 +14,7 @@ import { LoadingState } from "@/components/common/LoadingState";
 import { forgetCachedEntries } from "@/lib/analysisLog";
 import { formatBytes, formatNumber } from "@/lib/format";
 
+import { ManagerCoverage } from "./ManagerCoverage";
 import { ConfirmedAction } from "./ConfirmedAction";
 import { MfaRequiredNotice, Pill } from "./adminShared";
 
@@ -147,6 +148,7 @@ export function SystemTab({ username }: { username: string }) {
   const { status } = state;
   return (
     <div className="space-y-4">
+      <ManagerCoverage mfaRequired={status.admin_mfa_required} />
       <Summary status={status} />
       <RegistrationCard
         setting={status.registration}

@@ -1,5 +1,5 @@
 /**
- * Kullanıcılar sekmesinin filtreleri; adreste `q`, `role`, `status`, `page`
+ * Hesap listesinin filtreleri; adreste `q`, `role`, `status`, `page`
  * ve açık hesap için `user` olarak tutulur.
  */
 import type { AdminUser } from "@/auth/authTypes";
@@ -16,8 +16,14 @@ export interface UserFilters {
 
 export const USERS_PAGE_SIZE = 25;
 
+/** What one account page offers; a value it does not offer counts as "all". */
+export interface FilterOptions {
+  roles: readonly RoleFilter[];
+  /** SOC requests are the manager's; the system administrator does not see them. */
+  requests: boolean;
+}
+
 const STATUS = new Set<string>(["all", "pending", "active", "inactive", "unverified"]);
-const ROLES = new Set<string>(["all", "user", "analyst", "admin"]);
 
 function positiveInt(raw: string | null): number | null {
   if (!raw || !/^\d{1,9}$/.test(raw)) return null;
@@ -25,12 +31,13 @@ function positiveInt(raw: string | null): number | null {
   return n >= 1 ? n : null;
 }
 
-export function userFiltersFromParams(p: URLSearchParams): UserFilters {
-  const status = p.get("status") ?? "all";
+export function userFiltersFromParams(p: URLSearchParams, options: FilterOptions): UserFilters {
+  const wanted = p.get("status") ?? "all";
+  const status = wanted === "pending" && !options.requests ? "all" : wanted;
   const role = p.get("role") ?? "all";
   return {
     q: (p.get("q") ?? "").slice(0, 254),
-    role: ROLES.has(role) ? (role as RoleFilter) : "all",
+    role: options.roles.find((r) => r === role) ?? "all",
     status: STATUS.has(status) ? (status as StatusFilter) : "all",
     page: positiveInt(p.get("page")) ?? 1,
   };

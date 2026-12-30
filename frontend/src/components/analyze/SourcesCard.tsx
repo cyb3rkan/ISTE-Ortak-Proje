@@ -6,7 +6,7 @@
 import { Link } from "react-router";
 
 import { Panel } from "@/components/analyze/Panel";
-import { API_KEYS_NAV_ITEM } from "@/components/layout/Sidebar";
+import { API_KEYS_NAV_ITEM } from "@/components/layout/navigation";
 import type { ProviderKeyGateState } from "@/hooks/useProviderKeyStatus";
 import { IOC_GROUPS } from "@/lib/iocKind";
 import type { IocGroup } from "@/lib/iocKind";

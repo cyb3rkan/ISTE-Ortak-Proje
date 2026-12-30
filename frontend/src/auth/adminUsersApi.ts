@@ -23,6 +23,7 @@ import type {
 /** Yönetim uçlarının hata kodları için sabit Türkçe metinler. */
 const ERROR_TEXT: Readonly<Record<string, string>> = {
   "system-admin-required": "Bu işlemi yalnızca Sistem Yöneticisi yapabilir.",
+  "manager-admin-required": "Bu işlemi yalnızca Yönetici yapabilir.",
   "admin-protected": "Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir.",
   "password-reset-not-allowed":
     "Parola sıfırlama e-postası gönderilmedi: hesap pasif ya da e-posta adresi doğrulanmamış.",
@@ -129,10 +130,14 @@ export async function setUserActive(userId: number, isActive: boolean, reason = 
   );
 }
 
-/** DELETE /admin/users/{id} — the username is held for a day afterwards. */
-export async function deleteUser(userId: number): Promise<void> {
+/**
+ * DELETE /admin/users/{id} — the username is held for a day afterwards,
+ * unless `releaseUsername` frees it at once.
+ */
+export async function deleteUser(userId: number, releaseUsername = false): Promise<void> {
   checkId(userId);
-  await apiRequest<unknown>(`/admin/users/${userId}`, { method: "DELETE" });
+  const query = releaseUsername ? "?release_username=true" : "";
+  await apiRequest<unknown>(`/admin/users/${userId}${query}`, { method: "DELETE" });
 }
 
 /** POST /admin/users/{id}/sessions/revoke — hesabın bütün oturumlarını kapatır. */

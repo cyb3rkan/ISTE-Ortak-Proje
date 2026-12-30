@@ -12,7 +12,8 @@ import { expect, test, type BrowserContext, type Page } from "@playwright/test";
  * down that a consumed token never yields credentials to anyone.
  */
 const API = "http://127.0.0.1:8765/api/v1";
-const USER = "e2e-admin";
+/** Not an administrator: the pages below would send one to their home page. */
+const USER = "e2e-analyst";
 const PASS = "E2E-Integration-Pass-1!";
 
 async function login(page: Page) {

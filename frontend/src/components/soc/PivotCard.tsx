@@ -8,6 +8,7 @@ import { useNavigate } from "react-router";
 import { Panel } from "@/components/analyze/Panel";
 import { Icon } from "@/components/common/Icon";
 import type { AnalyzeIntent } from "@/components/command/CommandPalette";
+import { useReportSession } from "@/components/report/useReportAudience";
 import { defang, externalLinks, pivotTargets, triageNote } from "@/lib/socPivots";
 import type { EnrichmentDTO } from "@/types/api";
 
@@ -15,7 +16,9 @@ import { CopyAction, SubHeading } from "./socUi";
 
 export function PivotCard({ result }: { result: EnrichmentDTO }) {
   const navigate = useNavigate();
-  const pivots = pivotTargets(result);
+  // Administrators read old reports but do not analyse.
+  const { isAdmin } = useReportSession();
+  const pivots = isAdmin ? [] : pivotTargets(result);
   const links = externalLinks(result.ioc, result.ioc_type);
   const defanged = defang(result.ioc, result.ioc_type);
 

@@ -23,7 +23,7 @@ import type { AuthContextValue, AuthUser } from "@/auth/authTypes";
 import { clearAccessToken, setAccessToken } from "@/auth/tokenStore";
 import { AuthContext } from "@/auth/useAuth";
 import { AccountSettingsPage } from "@/pages/AccountSettingsPage";
-import { AdminUsersPage } from "@/pages/AdminUsersPage";
+import { AuditPage } from "@/pages/admin/AuditPage";
 
 const USER: AuthUser = { username: "ayse", role: "user", email: "ayse@example.com", email_verified: true };
 
@@ -121,8 +121,7 @@ describe("Hesabım — SOC rolü talebi", () => {
 describe("Denetim kaydı", () => {
   it("names a refused duplicate provider key", async () => {
     responses.push(json({ users: [] }));
-    responses.push(json({ entries: [], total: 0, limit: 6, offset: 0 })); // Genel bakış: son hareketler
-    renderAs({ username: "admin", role: "admin" }, <AdminUsersPage />);
+    renderAs({ username: "admin", role: "admin" }, <AuditPage />);
     responses.push(json({
       entries: [{
         id: 2, at: "2026-11-09T12:00:00Z", actor: "mehmet", actor_account_id: 8, target_id: 8,
@@ -130,14 +129,12 @@ describe("Denetim kaydı", () => {
       }],
       total: 1, limit: 20, offset: 0,
     }));
-    await userEvent.click(await screen.findByRole("tab", { name: "Denetim kaydı" }));
-    expect(await screen.findByTestId("audit-log")).toHaveTextContent("Başka hesaptaki API key denemesi");
+    expect(await screen.findByText("Başka hesaptaki API key denemesi")).toBeInTheDocument();
   });
 
   it("names a request sent from the account page", async () => {
     responses.push(json({ users: [] }));
-    responses.push(json({ entries: [], total: 0, limit: 6, offset: 0 })); // Genel bakış: son hareketler
-    renderAs({ username: "admin", role: "admin" }, <AdminUsersPage />);
+    renderAs({ username: "admin", role: "admin" }, <AuditPage />);
     responses.push(json({
       entries: [{
         id: 1, at: "2026-11-09T12:00:00Z", actor: "ayse", actor_account_id: 7, target_id: 7,
@@ -145,8 +142,6 @@ describe("Denetim kaydı", () => {
       }],
       total: 1, limit: 20, offset: 0,
     }));
-    await userEvent.click(await screen.findByRole("tab", { name: "Denetim kaydı" }));
-    const log = await screen.findByTestId("audit-log");
-    expect(log).toHaveTextContent("SOC talebi gönderildi");
+    expect(await screen.findByText("SOC talebi gönderildi")).toBeInTheDocument();
   });
 });

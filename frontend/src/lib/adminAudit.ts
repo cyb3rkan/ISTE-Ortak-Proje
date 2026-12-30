@@ -8,6 +8,7 @@
  *  - Gruplama da yerel güne göre yapılır (Türkiye 00:30 kaydı o güne düşer).
  */
 
+import type { AdminLevel } from "@/auth/adminLevel";
 import { roleLabel } from "@/auth/roleLabels";
 import type { AuditEntry } from "@/auth/authTypes";
 
@@ -32,6 +33,15 @@ export const AUDIT_GROUPS: readonly AuditGroup[] = [
     actions: ["registration", "announcement-set", "announcement-clear", "cache-clear", "audit-export"],
   },
 ];
+
+/** Kayıt, önbellek ve CSV işlemlerini yalnızca Sistem Yöneticisi görür. */
+const MANAGER_GROUPS: readonly AuditGroup[] = AUDIT_GROUPS.map((g) =>
+  g.key === "system" ? { ...g, label: "Duyuru", actions: ["announcement-set", "announcement-clear"] } : g,
+);
+
+export function auditGroups(level: AdminLevel): readonly AuditGroup[] {
+  return level === "system" ? AUDIT_GROUPS : MANAGER_GROUPS;
+}
 
 const ACTION_LABELS: Readonly<Record<string, string>> = {
   role: "Rol değişti",
@@ -64,8 +74,8 @@ export function isSecurityAction(action: string): boolean {
   return SECURITY_ACTIONS.has(action);
 }
 
-export function groupActions(group: AuditGroupKey): readonly string[] | undefined {
-  return group === "all" ? undefined : AUDIT_GROUPS.find((g) => g.key === group)?.actions;
+export function groupActions(group: AuditGroupKey, level: AdminLevel): readonly string[] | undefined {
+  return group === "all" ? undefined : auditGroups(level).find((g) => g.key === group)?.actions;
 }
 
 /** Hedef sütunu: ad (olay anında yazılan ya da mevcut hesabın), yoksa numara. */
@@ -320,9 +330,10 @@ function translateDetail(action: string, detail: string): string | null {
       return m[1] === m[2] ? `${m[1]} satır` : `${m[2]} kaydın en yeni ${m[1]} satırı`;
     }
     case "delete": {
-      const m = /^username=(\S+) role=([a-z]+)$/.exec(detail);
+      const m = /^username=(\S+) role=([a-z]+)( username_released=true)?$/.exec(detail);
       const role = m ? knownRole(m[2]) : null;
-      return m && role ? `Ad: ${m[1]} · Rol: ${role}` : null;
+      if (!m || !role) return null;
+      return `Ad: ${m[1]} · Rol: ${role}${m[3] ? " · Kullanıcı adı hemen serbest bırakıldı" : ""}`;
     }
     case "account-self-delete": {
       const m = /^role=([a-z]+)$/.exec(detail);

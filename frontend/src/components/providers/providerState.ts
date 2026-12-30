@@ -3,7 +3,7 @@
  * is known (strict own-key mode), otherwise the server's configuration.
  */
 import type { ProviderKey } from "@/auth/providerKeysApi";
-import { API_KEYS_NAV_ITEM } from "@/components/layout/Sidebar";
+import { API_KEYS_NAV_ITEM } from "@/components/layout/navigation";
 import { findProviderByName } from "@/lib/providerCatalog";
 import type { ProviderInfo } from "@/lib/providerCatalog";
 import type { ProviderStatusDTO } from "@/types/api";

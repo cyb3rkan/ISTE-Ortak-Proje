@@ -15,28 +15,20 @@ import { adminLevel, isSystemAdmin, sessionRoleLabel } from "@/auth/adminLevel";
 import { describeAdminError } from "@/auth/adminUsersApi";
 import type { AuthUser } from "@/auth/authTypes";
 import { clearAccessToken, setAccessToken } from "@/auth/tokenStore";
-import { CommandPaletteProvider } from "@/components/command/CommandPalette";
-import { Topbar } from "@/components/layout/Topbar";
 import { ApiError } from "@/lib/api";
-import { AdminUsersPage } from "@/pages/AdminUsersPage";
 import { CachePage } from "@/pages/CachePage";
-import { EMPTY_AUDIT, MANAGER, SYSTEM, account, json, problem, renderAs, stubApi, where, type Reply } from "./support/adminHarness";
+import {
+  EMPTY_AUDIT, MANAGER, SHELL_ROUTES, SYSTEM, SYSTEM_STATUS, account, json, problem, renderApp, renderAs, renderPages, stubApi, where,
+  type Reply,
+} from "./support/adminHarness";
 
 const NO_LEVEL: AuthUser = { username: "old", role: "admin" };
-const SYSTEM_STATUS = {
-  version: "2.0.0", uptime_seconds: 93_900, schema_version: 11, database_size_bytes: 110_592,
-  providers: [{ name: "VirusTotal", configured: true }, { name: "Shodan", configured: false }],
-  ai_enabled: true, email_delivery: "not_configured", admin_mfa_required: true,
-  registration: { enabled: true, locked_by_server: false },
-  cache: { entries: 12, hits: null, misses: null, size_bytes: 34_816, ttl_hours: 24 },
-  accounts_by_role: { user: 5, analyst: 2, admin: 1 },
-};
 
 function api(users = [account()], more: Record<string, Reply> = {}) {
-  return stubApi({ "GET /admin/users": json({ users }), "GET /admin/audit": EMPTY_AUDIT, ...more });
+  return stubApi({ ...SHELL_ROUTES, "GET /admin/system": json(SYSTEM_STATUS), "GET /admin/users": json({ users }), "GET /admin/audit": EMPTY_AUDIT, ...more });
 }
 async function openPanel(user: AuthUser, id = 3) {
-  renderAs(user, <AdminUsersPage />, `/admin/users?tab=users&user=${id}`);
+  renderPages(user, `/admin/users?tab=users&user=${id}`);
   return screen.findByTestId("admin-user-panel");
 }
 const click = (scope: HTMLElement, name: string | RegExp) => userEvent.click(within(scope).getByRole("button", { name }));
@@ -64,8 +56,8 @@ describe("seviye", () => {
   it.each([[SYSTEM, "Sistem Yöneticisi"], [MANAGER, "Yönetici"], [NO_LEVEL, "Yönetici"]])(
     "%o: üst çubuk ve panel başlığı aynı etiketi gösterir",
     async (user, label) => {
-      api([account()], { "GET /health": json({ status: "ok", version: "2", providers_configured: 0 }) });
-      renderAs(user, <CommandPaletteProvider><Topbar /><AdminUsersPage /></CommandPaletteProvider>);
+      api();
+      renderApp(user);
       expect(await screen.findByTestId("admin-level")).toHaveTextContent(new RegExp(`^${label}$`));
       expect(screen.getByTestId("session-role")).toHaveTextContent(new RegExp(`^${label}$`));
       expect(screen.getByTestId("session-role-mobile")).toHaveTextContent(new RegExp(`^${label}$`));
@@ -77,28 +69,29 @@ describe("yalnızca Sistem Yöneticisi", () => {
   it.each([MANAGER, NO_LEVEL])("%o: Sistem, silme, Yönetici rolü ve CSV hiç görünmez", async (user) => {
     const { calls } = api();
     const panel = await openPanel(user);
-    expect(screen.queryByRole("tab", { name: "Sistem" })).not.toBeInTheDocument();
     expect(within(panel).queryByText("Hesabı sil")).not.toBeInTheDocument();
     expect(within(panel).queryByRole("radio", { name: "Yönetici" })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole("tab", { name: "Denetim kaydı" }));
+    expect(within(panel).queryByRole("button", { name: "Yönetici yap" })).not.toBeInTheDocument();
+    await click(panel, /Tümünü denetim kaydında gör/);
     await screen.findByTestId("audit-log");
     expect(screen.queryByRole("button", { name: "CSV indir" })).not.toBeInTheDocument();
     expect(calls("GET /admin/system")).toHaveLength(0);
   });
 
-  it("Sistem Yöneticisi hepsini görür", async () => {
+  it("Sistem Yöneticisi silmeyi, Yönetici yapmayı ve CSV'yi görür", async () => {
     api();
     const panel = await openPanel(SYSTEM);
-    expect(screen.getByRole("tab", { name: "Sistem" })).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Hesabı sil" })).toBeEnabled();
-    expect(within(panel).getByRole("radio", { name: "Yönetici" })).toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Yönetici yap" })).toBeEnabled();
+    await click(panel, /Tümünü denetim kaydında gör/);
+    expect(await screen.findByRole("button", { name: "CSV indir" })).toBeInTheDocument();
   });
 
   it("Yönetici ?tab=system açarsa Genel bakış'a döner, istek atılmaz", async () => {
     const { calls } = api();
-    renderAs(MANAGER, <AdminUsersPage />, "/admin/users?tab=system");
+    renderPages(MANAGER, "/admin/users?tab=system");
     expect(await screen.findByTestId("admin-tiles")).toBeInTheDocument();
-    await waitFor(() => expect(where.current).toBe("/admin/users"));
+    await waitFor(() => expect(where.current).toBe("/"));
     expect(calls("GET /admin/system")).toHaveLength(0);
   });
 
@@ -108,7 +101,7 @@ describe("yalnızca Sistem Yöneticisi", () => {
     expect(within(panel).getByText("Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir.")).toBeInTheDocument();
     expect(within(panel).queryByRole("radio")).not.toBeInTheDocument();
     for (const name of ["Oturumları kapat", "Parola sıfırlama e-postası gönder", "MFA'yı sıfırla", "Hesabı pasifleştir"]) {
-      expect(within(panel).getByRole("button", { name })).toBeDisabled();
+      expect(within(panel).queryByRole("button", { name })).not.toBeInTheDocument();
     }
   });
 
@@ -120,9 +113,10 @@ describe("yalnızca Sistem Yöneticisi", () => {
   });
 });
 
-describe.each([["Sistem Yöneticisi", SYSTEM], ["Yönetici", MANAGER]])("hesap işlemleri — %s", (_l, user) => {
+// Her seviye kendi yönettiği hesapta: Sistem Yöneticisi admin, Yönetici user/analyst.
+describe.each([["Sistem Yöneticisi", SYSTEM, "admin"], ["Yönetici", MANAGER, "user"]])("hesap işlemleri — %s", (_l, user, role) => {
   it("oturumları onayla kapatır", async () => {
-    const { calls } = api([account()], { "POST /admin/users/3/sessions/revoke": json({ revoked: true, id: 3 }) });
+    const { calls } = api([account({ role })], { "POST /admin/users/3/sessions/revoke": json({ revoked: true, id: 3 }) });
     const panel = await openPanel(user);
     await click(panel, "Oturumları kapat");
     expect(calls("POST /admin/users/3/sessions/revoke")).toHaveLength(0);
@@ -132,7 +126,7 @@ describe.each([["Sistem Yöneticisi", SYSTEM], ["Yönetici", MANAGER]])("hesap i
   });
 
   it("parola e-postasında teslim edildi demez", async () => {
-    api([account()], { "POST /admin/users/3/password-reset": json({ status: "accepted", id: 3 }, 202) });
+    api([account({ role })], { "POST /admin/users/3/password-reset": json({ status: "accepted", id: 3 }, 202) });
     const panel = await openPanel(user);
     await click(panel, "Parola sıfırlama e-postası gönder");
     await click(panel, "Evet, gönder");
@@ -140,7 +134,7 @@ describe.each([["Sistem Yöneticisi", SYSTEM], ["Yönetici", MANAGER]])("hesap i
   });
 
   it.each([["configured", false], ["not_configured", true]])("MFA sıfırlama, e-posta %s", async (delivery, warned) => {
-    api([account({ mfa_enabled: true })], {
+    api([account({ role, mfa_enabled: true })], {
       "POST /admin/users/3/mfa/reset": json({ mfa_reset: true, id: 3, email_delivery: delivery }),
     });
     const panel = await openPanel(user);
@@ -221,15 +215,15 @@ describe("hata mesajları", () => {
 
   it("panel mfa-required alırsa kurulum uyarısını gösterir", async () => {
     stubApi({ "GET /admin/users": problem("mfa-required", 403) });
-    renderAs(SYSTEM, <AdminUsersPage />, "/admin/users?tab=system");
+    renderPages(MANAGER, "/");
     expect(await screen.findByTestId("admin-mfa-required")).toBeInTheDocument();
   });
 });
 
-describe("Sistem sekmesi", () => {
+describe("Sistem sayfası", () => {
   const open = (more: Record<string, Reply>) => {
     const a = api([account()], more);
-    renderAs(SYSTEM, <AdminUsersPage />, "/admin/users?tab=system");
+    renderPages(SYSTEM, "/admin/users?tab=system");
     return a;
   };
 
@@ -281,7 +275,7 @@ describe("Sistem sekmesi", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("yalnızca Sistem Yöneticisi yapabilir");
   });
 
-  it("bu sekmede mfa-required kurulum bağlantısı verir", async () => {
+  it("bu sayfada mfa-required kurulum bağlantısı verir", async () => {
     open({ "GET /admin/system": problem("mfa-required", 403) });
     expect(await screen.findByTestId("admin-mfa-required")).toBeInTheDocument();
   });
@@ -299,7 +293,7 @@ describe("CSV indirme", () => {
     let saved = "";
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { saved = this.download; });
     const { calls } = api([account()], { "GET /admin/audit": page, "GET /admin/audit/export": () => csv(flag) });
-    renderAs(SYSTEM, <AdminUsersPage />, PATH);
+    renderPages(SYSTEM, PATH);
     await userEvent.click(await screen.findByRole("button", { name: "CSV indir" }));
     const status = await within(screen.getByTestId("audit-log")).findByRole("status");
     if (cut) expect(status).toHaveTextContent(/yalnızca en yeni kayıtlar var.*12\.500/);
@@ -315,7 +309,7 @@ describe("CSV indirme", () => {
   it("hata olursa dosya indirmez", async () => {
     const saved = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     api([account()], { "GET /admin/audit": page, "GET /admin/audit/export": problem("system-admin-required", 403) });
-    renderAs(SYSTEM, <AdminUsersPage />, PATH);
+    renderPages(SYSTEM, PATH);
     await userEvent.click(await screen.findByRole("button", { name: "CSV indir" }));
     expect(await within(screen.getByTestId("audit-log")).findByRole("alert")).toHaveTextContent("yalnızca Sistem Yöneticisi");
     expect(saved).not.toHaveBeenCalled();

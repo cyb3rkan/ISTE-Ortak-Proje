@@ -6,6 +6,7 @@
  *  - E-posta değiştir: kod YENİ adrese gider; adres kodla onaylanınca değişir.
  *    İstek yanıtı her durumda aynıdır (adres başka hesapta olabilir).
  *  - Tüm cihazlardan çık (bu cihaz dahil) ve hesabı sil (yönetici hariç).
+ *  - Yönetici: hesapta önceden kalan provider key'leri görür ve siler (kaydedemez).
  *  - Env başlangıç yöneticisinin kayıtlı hesabı yoktur; bilgi mesajı görür.
  *
  * SECURITY: parolalar ve kodlar yalnızca bileşen state'inde, gönderilene
@@ -35,6 +36,7 @@ import {
 import { sessionRoleLabel } from "@/auth/adminLevel";
 import { setAccessToken } from "@/auth/tokenStore";
 import { useAuth } from "@/auth/useAuth";
+import { StoredKeysSection } from "@/components/account/StoredKeysSection";
 import {
   FormAlert,
   PasswordRequirementList,
@@ -374,6 +376,7 @@ export function AccountSettingsPage() {
       <EmailSection email={user.email} />
       {user.role === "user" ? <RoleRequestSection pending={user.role_request === "analyst"} /> : null}
       <SessionsSection onSignedOut={signOutAndLeave} />
+      {user.role === "admin" ? <StoredKeysSection /> : null}
       {user.role === "admin" ? (
         <FormAlert tone="info" testId="account-delete-admin-note">
           Yönetici hesabı kendini silemez; önce Sistem Yöneticisinin rolünüzü değiştirmesi gerekir.

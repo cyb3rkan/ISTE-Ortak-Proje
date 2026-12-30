@@ -2,7 +2,7 @@
  * Shared API mocking for the E2E suite.
  *
  * Every `/api/v1/*` request is fulfilled by `page.route()` — no real backend
- * is contacted. This models a logged-in admin and a small set of enrichment
+ * is contacted. This models a logged-in account and a small set of enrichment
  * responses. The auth endpoints emulate the cookie + CSRF behaviour closely
  * enough to drive the UI flows.
  */
@@ -95,7 +95,8 @@ function json(route: Route, body: unknown, status = 200) {
 /**
  * Install the full API mock on a page. `authed` controls whether the initial
  * silent refresh succeeds (simulating a returning, logged-in user). `role`
- * is the role the auth endpoints report (default `admin`); any other string
+ * is the role the auth endpoints report (default `analyst`: administrators do
+ * not analyse, their mocked API is in adminMock.ts); an unknown string
  * models an account whose role the UI does not recognise.
  *
  * The account is a registered one (it has an e-mail) holding verified
@@ -116,7 +117,7 @@ export async function installApiMock(
 ): Promise<void> {
   let loggedIn = opts.authed ?? false;
   const enrichment = opts.enrichment ?? ENRICHMENT;
-  const role = opts.role ?? "admin";
+  const role = opts.role ?? (opts.bootstrap ? "admin" : "analyst");
   const level = role === "admin" ? { admin_level: opts.bootstrap ? "system" : "manager" } : {};
   const user = opts.bootstrap
     ? { username: "admin", role, ...level }

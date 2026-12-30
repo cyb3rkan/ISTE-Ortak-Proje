@@ -238,6 +238,16 @@
     background: linear-gradient(135deg, #a5b4fc, #6366f1 60%, #22d3ee);
     box-shadow: 0 0 14px rgb(99 102 241 / 0.5);
   }
+  [data-panel] .rail-logo {
+    background: linear-gradient(135deg, var(--accent-line-from), var(--accent-line-to));
+    box-shadow: 0 0 14px rgb(var(--accent-rgb) / 0.5);
+  }
+  /* The signed-in administrator's role label, in the panel's colour. */
+  .panel-role {
+    color: var(--accent-soft);
+    background: rgb(var(--accent-rgb) / 0.15);
+    box-shadow: inset 0 0 0 1px rgb(var(--accent-rgb) / 0.5);
+  }
   .rail-item {
     position: relative;
     display: flex;
@@ -254,11 +264,11 @@
   .rail-item:hover,
   .rail-item:focus-visible {
     color: #fff;
-    background: linear-gradient(90deg, rgb(99 102 241 / 0.22), rgb(99 102 241 / 0.04));
+    background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.22), rgb(var(--accent-rgb) / 0.04));
   }
   .rail-item[aria-current="page"] {
     color: #fff;
-    background: linear-gradient(90deg, rgb(99 102 241 / 0.32), rgb(99 102 241 / 0.06));
+    background: linear-gradient(90deg, rgb(var(--accent-rgb) / 0.32), rgb(var(--accent-rgb) / 0.06));
   }
   .rail-item[aria-current="page"]::before {
     content: "";
@@ -268,7 +278,7 @@
     bottom: 9px;
     width: 3px;
     border-radius: 0 3px 3px 0;
-    background: linear-gradient(180deg, #a5b4fc, #6366f1);
+    background: linear-gradient(180deg, var(--accent-line-from), var(--accent-line-to));
   }
   /* Labels are hidden visually only: links keep their accessible names. */
   .rail-label {
@@ -314,7 +324,7 @@
   button:focus-visible,
   summary:focus-visible,
   [tabindex]:not([tabindex="-1"]):focus-visible {
-    outline: 2px solid #a5b4fc;
+    outline: 2px solid var(--accent-line-from);
     outline-offset: 2px;
   }
 
@@ -329,6 +339,41 @@
 
 :root {
   color-scheme: dark;
+
+  /* Shell accent beyond --color-accent: rail, palette, focus ring, main buttons. */
+  --accent-rgb: 99 102 241;
+  --accent-soft: var(--color-indigo-300);
+  --accent-line-from: #a5b4fc;
+  --accent-line-to: #6366f1;
+  --button-from: #6366f1;
+  --button-to: #4f46e5;
+}
+
+/*
+  The two administrator panels (AppShell sets data-panel). Only the accent
+  changes: risk, error and warning colours have their own tokens and classes
+  and stay the same everywhere. Contrast (WCAG AA) and the distance to the SOC
+  label's blue are checked in tests/panel-colors.test.ts.
+*/
+[data-panel="manager"] {
+  --color-accent: #2dd4bf;
+  --color-accent-muted: #0f766e;
+  --accent-rgb: 20 184 166;
+  --accent-soft: #5eead4;
+  --accent-line-from: #5eead4;
+  --accent-line-to: #14b8a6;
+  --button-from: #0f766e;
+  --button-to: #115e59;
+}
+[data-panel="system"] {
+  --color-accent: #e879f9;
+  --color-accent-muted: #a21caf;
+  --accent-rgb: 217 70 239;
+  --accent-soft: #f0abfc;
+  --accent-line-from: #f0abfc;
+  --accent-line-to: #d946ef;
+  --button-from: #a21caf;
+  --button-to: #86198f;
 }
 
 html,

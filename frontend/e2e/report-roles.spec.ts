@@ -17,6 +17,8 @@ const FIXTURES = JSON.parse(
   readFileSync(new URL("./fixtures/scoring-dtos.json", import.meta.url), "utf-8"),
 ) as Record<"tor" | "email", { ioc: string }>;
 
+const REPORT_ID = "6f1c2b4e-1111-4222-8333-944455556666";
+
 async function analyze(page: Page, role: string) {
   await installApiMock(page, { authed: true, enrichment: FIXTURES.tor, role });
   await page.goto("/analyze");
@@ -53,13 +55,22 @@ for (const viewport of [
   test.describe(`report roles @ ${viewport.width}px`, () => {
     test.use({ viewport });
 
-    test("an admin account gets the technical report, labelled with its role", async ({ page }) => {
-      await analyze(page, "admin");
-      // The role is shown once, in the top bar; the result workspace does not repeat it.
-      await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
-      await expect(page.getByTestId("report-audience-notice")).toHaveCount(0);
+    test("an admin account reads a saved report in technical detail, without analysis shortcuts", async ({ page }) => {
+      await installApiMock(page, { authed: true, role: "admin" });
+      await page.route(`**/api/v1/reports/${REPORT_ID}`, (route) =>
+        route.fulfill({
+          status: 200, contentType: "application/json",
+          body: JSON.stringify({ report_id: REPORT_ID, format: "json", created_at: null, metadata: {}, content: FIXTURES.tor }),
+        }),
+      );
+      await page.goto(`/reports/${REPORT_ID}`);
       await expect(page.getByTestId("analyst-report")).toBeVisible();
+      await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
+      // A saved report states whose view it is (the analysis page does not).
+      await expect(page.getByTestId("report-audience-notice")).toContainText("Yönetici");
       await expect(page.getByTestId("everyday-report")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Analiz et:/ })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: "Analiz", exact: true })).toHaveCount(0);
       expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
     });
 

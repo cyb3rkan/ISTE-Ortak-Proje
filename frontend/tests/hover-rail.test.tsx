@@ -56,7 +56,7 @@ describe("hover rail", () => {
     expect(screen.getByRole("link", { name: "Analiz" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("shows Kullanıcılar to admins only", () => {
+  it("shows Kullanıcılar to managers only", () => {
     const { unmount } = renderRail(USER);
     expect(screen.queryByRole("link", { name: "Kullanıcılar" })).not.toBeInTheDocument();
     unmount();

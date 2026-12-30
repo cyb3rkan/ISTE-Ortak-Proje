@@ -24,11 +24,15 @@ test("without a verified key the analysis is blocked and links to API Key'lerim"
   await expect(page).toHaveURL(/\/settings\/api-keys$/);
 });
 
-test("the bootstrap admin is told to use a registered account", async ({ page }) => {
+test("the bootstrap admin does not reach the analysis page", async ({ page }) => {
   await installApiMock(page, { authed: true, bootstrap: true });
+  const keyCalls: string[] = [];
+  page.on("request", (r) => r.url().includes("/me/provider-keys") && keyCalls.push(r.url()));
   await page.goto("/analyze");
-  await expect(page.getByTestId("provider-key-gate")).toContainText("kayıtlı bir hesap");
-  await expect(page.getByTestId("enrich-submit")).toBeDisabled();
+  await expect(page).toHaveURL(/:\d+\/$/);
+  await expect(page.getByRole("heading", { name: "Sistem", exact: true })).toBeVisible();
+  await expect(page.getByTestId("enrich-submit")).toHaveCount(0);
+  expect(keyCalls).toEqual([]);
 });
 
 test("with verified keys the page names the providers used", async ({ page }) => {

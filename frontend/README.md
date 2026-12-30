@@ -73,6 +73,14 @@ local-development bypass `IOC_WEB_DEBUG=true` and
 Run the backend with `IOC_WEB_USER_AUTH_ENABLED=true` plus a JWT secret and a
 bootstrap admin (see the root README).
 
+Administrators get their own screens instead of the analysis pages: the
+**manager** ("Kullanıcı Yönetimi": `/`, `/admin/users`, `/admin/announcement`,
+`/admin/audit`) and the **system administrator** ("Sistem Yönetimi": `/`,
+`/admin/managers`, `/admin/accounts`, `/admin/audit`). Menus live in
+`src/components/layout/navigation.ts`, route rules in `RoleRoute.tsx`; the
+server enforces the role on every request. A role change reaches an open
+session without a new sign-in.
+
 ## Commands
 
 | Command              | Purpose                                        |

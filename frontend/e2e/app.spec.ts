@@ -31,12 +31,12 @@ test.describe("application", () => {
     await page.goto("/analyze");
     await page.getByLabel(/IOC \(indicator\)/i).fill("8.8.8.8");
     await page.getByRole("button", { name: /^Analiz Et$/i }).click();
-    // The mocked session is an admin account: it gets the technical (SOC)
+    // The mocked session is a SOC account: it gets the technical (SOC)
     // report, labelled with its role.
     await expect(page.getByText("8.8.8.8").first()).toBeVisible();
     await expect(page.getByTestId("analyst-report")).toBeVisible();
     await expect(page.getByTestId("everyday-report")).toHaveCount(0);
-    await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
+    await expect(page.getByTestId("session-role")).toHaveText("SOC Ekip Üyesi");
     // After the result the form is one search row and the hero carries the actions.
     await expect(page.getByRole("button", { name: /Seçenekler/ })).toBeVisible();
     await expect(page.getByTestId("shortcut-bar")).toBeVisible();

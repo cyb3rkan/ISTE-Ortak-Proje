@@ -7,6 +7,7 @@ import { useHealth } from "@/hooks/useHealth";
 import { Icon } from "@/components/common/Icon";
 import { useCommandPalette } from "@/components/command/CommandPalette";
 import { config } from "@/lib/config";
+import { PANEL_TITLES, usePanel } from "./navigation";
 import { StatusBadge } from "./StatusBadge";
 
 /** Canlı backend sağlık göstergesi ve (jwt modunda) Auth kontrolleri içeren üst bar. */
@@ -15,6 +16,10 @@ export function Topbar() {
   const { status, user, logout } = useAuth();
   const navigate = useNavigate();
   const palette = useCommandPalette();
+  const panel = usePanel();
+  // Until the role is known nothing role-specific is shown.
+  const known = status !== "unknown";
+  const roleTone = panel ? "panel-role" : "bg-slate-700/50 text-slate-200";
 
   let badge: React.ReactNode;
   if (loading) {
@@ -52,34 +57,44 @@ export function Topbar() {
   return (
     <>
     <header className="relative flex h-14 items-center justify-between gap-2 bg-[rgb(16_16_40/0.35)] px-3 backdrop-blur-md sm:px-4">
-      <div className="flex shrink-0 items-center gap-2 whitespace-nowrap md:hidden">
+      <div className={`flex items-center gap-2 whitespace-nowrap md:hidden ${panel ? "min-w-0" : "shrink-0"}`}>
         <span className="rail-logo" aria-hidden="true" />
-        <span className="font-semibold">IOC Enricher</span>
+        <span className={panel ? "truncate text-sm font-semibold" : "font-semibold"}>
+          {panel ? PANEL_TITLES[panel] : "IOC Enricher"}
+        </span>
       </div>
       <div className="hidden min-w-0 items-center gap-4 md:flex">
-        <h1 className="text-sm font-medium text-slate-300">Threat Intelligence Konsolu</h1>
-        <button
-          type="button"
-          onClick={palette.open}
-          aria-label="Ara (Ctrl K)"
-          className="gradient-border flex w-72 items-center gap-2 rounded-xl bg-[rgb(40_40_84/0.35)] px-3 py-1.5 text-sm text-slate-400 transition hover:text-slate-200"
-        >
-          <Icon name="search" className="h-4 w-4" />
-          <span className="flex-1 text-left">IOC ara veya sayfaya git…</span>
-          <span className="kbd">Ctrl K</span>
-        </button>
+        {known ? (
+          <>
+            <h1 className={panel ? "text-sm font-semibold text-(--accent-soft)" : "text-sm font-medium text-slate-300"}>
+              {panel ? PANEL_TITLES[panel] : "Threat Intelligence Konsolu"}
+            </h1>
+            <button
+              type="button"
+              onClick={palette.open}
+              aria-label="Ara (Ctrl K)"
+              className="gradient-border flex w-72 items-center gap-2 rounded-xl bg-[rgb(40_40_84/0.35)] px-3 py-1.5 text-sm text-slate-400 transition hover:text-slate-200"
+            >
+              <Icon name="search" className="h-4 w-4" />
+              <span className="flex-1 text-left">{panel ? "Sayfaya git…" : "IOC ara veya sayfaya git…"}</span>
+              <span className="kbd">Ctrl K</span>
+            </button>
+          </>
+        ) : null}
       </div>
-      <div className="flex min-w-0 items-center gap-2 sm:gap-3">
-        <button
-          type="button"
-          onClick={palette.open}
-          aria-label="Ara (Ctrl K)"
-          // Below 400px the bar has no room for it (no horizontal overflow); the
-          // Analiz page is one tap away in the bottom navigation.
-          className="hidden h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-white/5 min-[400px]:flex md:hidden"
-        >
-          <Icon name="search" className="h-4 w-4" />
-        </button>
+      <div className={`flex items-center gap-2 sm:gap-3 ${panel ? "shrink-0" : "min-w-0"}`}>
+        {known ? (
+          <button
+            type="button"
+            onClick={palette.open}
+            aria-label="Ara (Ctrl K)"
+            // Below 400px the bar has no room for it (no horizontal overflow); the
+            // pages are one tap away in the bottom navigation.
+            className="hidden h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-white/5 min-[400px]:flex md:hidden"
+          >
+            <Icon name="search" className="h-4 w-4" />
+          </button>
+        ) : null}
         {badge}
         {showAuthControls ? (
           <div className="flex items-center gap-2">
@@ -92,7 +107,7 @@ export function Topbar() {
                 {user.username}
                 <span
                   data-testid="session-role"
-                  className="ml-1 rounded-sm bg-slate-700/50 px-1.5 py-0.5 text-slate-200"
+                  className={`ml-1 rounded-sm px-1.5 py-0.5 ${roleTone}`}
                 >
                   {sessionRoleLabel(user)}
                 </span>
@@ -134,7 +149,7 @@ export function Topbar() {
         Rol:{" "}
         <span
           data-testid="session-role-mobile"
-          className="rounded-sm bg-slate-700/50 px-1.5 py-0.5 text-slate-200"
+          className={`rounded-sm px-1.5 py-0.5 ${roleTone}`}
         >
           {sessionRoleLabel(user)}
         </span>

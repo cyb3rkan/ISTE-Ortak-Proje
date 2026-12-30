@@ -4,15 +4,18 @@
  * Typing an indicator offers "Analiz et: …" first; choosing it opens
  * /analyze with `state.intent` so the analysis page runs it (the page still
  * applies the provider-key gate). Any other text filters the pages of the
- * navigation. The palette only navigates — it never calls the API itself.
+ * navigation. Administrators do not analyse: for them it only finds pages.
+ * The palette only navigates — it never calls the API itself.
  */
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useNavigate } from "react-router";
 
+import { useAuth } from "@/auth/useAuth";
 import { Icon } from "@/components/common/Icon";
+import { isModalOpen } from "@/components/common/ModalLayer";
 import type { IconName } from "@/components/common/Icon";
-import { useNavItems } from "@/components/layout/Sidebar";
+import { useNavItems, usePanel } from "@/components/layout/navigation";
 import { useHotkeys } from "@/hooks/useHotkeys";
 
 /** Navigation state that asks the analysis page to run an indicator. */
@@ -56,6 +59,7 @@ function looksLikeIndicator(text: string): boolean {
 function Palette({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
   const { main, account } = useNavItems();
+  const pagesOnly = usePanel() !== null;
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -77,7 +81,7 @@ function Palette({ onClose }: { onClose: () => void }) {
         icon: item.icon,
         run: () => navigate(item.to),
       }));
-    if (!text || text.length > MAX_IOC_LENGTH) return pages;
+    if (pagesOnly || !text || text.length > MAX_IOC_LENGTH) return pages;
     const analyze: Command = {
       id: "analyze",
       label: `Analiz et: ${text}`,
@@ -89,7 +93,7 @@ function Palette({ onClose }: { onClose: () => void }) {
       },
     };
     return looksLikeIndicator(text) || pages.length === 0 ? [analyze, ...pages] : [...pages, analyze];
-  }, [query, main, account, navigate]);
+  }, [query, main, account, navigate, pagesOnly]);
 
   const current = Math.min(active, Math.max(commands.length - 1, 0));
 
@@ -127,15 +131,15 @@ function Palette({ onClose }: { onClose: () => void }) {
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="flex items-center gap-3 px-4 py-3">
-          <Icon name="search" className="h-5 w-5 text-indigo-300" />
+          <Icon name="search" className="h-5 w-5 text-(--accent-soft)" />
           <input
             ref={inputRef}
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
             aria-activedescendant={commands[current] ? `${listId}-${current}` : undefined}
-            aria-label="IOC ara veya sayfa seç"
-            placeholder="IP, domain, URL, hash, e-posta… ya da sayfa adı"
+            aria-label={pagesOnly ? "Sayfa ara" : "IOC ara veya sayfa seç"}
+            placeholder={pagesOnly ? "Sayfa adı yazın…" : "IP, domain, URL, hash, e-posta… ya da sayfa adı"}
             value={query}
             maxLength={MAX_IOC_LENGTH}
             onChange={(event) => {
@@ -161,11 +165,11 @@ function Palette({ onClose }: { onClose: () => void }) {
               onClick={() => choose(command)}
               className={`flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2 text-sm ${
                 index === current
-                  ? "bg-[linear-gradient(90deg,rgb(99_102_241/0.3),rgb(99_102_241/0.06))] text-white"
+                  ? "bg-[linear-gradient(90deg,rgb(var(--accent-rgb)/0.3),rgb(var(--accent-rgb)/0.06))] text-white"
                   : "text-slate-300"
               }`}
             >
-              <Icon name={command.icon} className="h-4 w-4 text-indigo-300" />
+              <Icon name={command.icon} className="h-4 w-4 text-(--accent-soft)" />
               <span className="min-w-0 flex-1 truncate">{command.label}</span>
               <span className="text-xs text-slate-400">{command.hint}</span>
             </li>
@@ -188,11 +192,14 @@ function Palette({ onClose }: { onClose: () => void }) {
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const [isOpen, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
+  // No pages to offer before the role is known.
+  const ready = useAuth().status !== "unknown";
 
   const open = useCallback(() => {
+    if (!ready || isModalOpen()) return;
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOpen(true);
-  }, []);
+  }, [ready]);
 
   const close = useCallback(() => {
     setOpen(false);

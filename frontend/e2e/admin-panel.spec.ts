@@ -121,12 +121,12 @@ test.describe("yönetici paneli — masaüstü", () => {
 
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(NOW);
-    await installApiMock(page, { authed: true });
+    await installApiMock(page, { authed: true, role: "admin" });
   });
 
   test("genel bakış: sayaçlar, onaylı SOC talebi kararı", async ({ page }) => {
     await installAdminMock(page);
-    await page.goto("/admin/users");
+    await page.goto("/");
     const queue = page.getByTestId("admin-request-queue");
     await expect(queue.getByText("mert.e")).toBeVisible();
     await expect(page.getByTestId("admin-recent").getByText("MFA deneme sınırı")).toBeVisible();
@@ -213,7 +213,7 @@ test.describe("yönetici paneli — telefon", () => {
 
   test.beforeEach(async ({ page }) => {
     await page.clock.setFixedTime(NOW);
-    await installApiMock(page, { authed: true });
+    await installApiMock(page, { authed: true, role: "admin" });
     await installAdminMock(page);
   });
 
@@ -223,7 +223,7 @@ test.describe("yönetici paneli — telefon", () => {
   }
 
   test("genel bakış taşmaz", async ({ page }) => {
-    await page.goto("/admin/users");
+    await page.goto("/");
     await expect(page.getByTestId("admin-request-queue").getByText("mert.e")).toBeVisible();
     await noHorizontalOverflow(page);
     await shot(page, "mobile-1-overview");

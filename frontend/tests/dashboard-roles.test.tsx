@@ -1,8 +1,8 @@
 /**
  * Role-aware dashboard: the search hero and status tiles are shared; below
  * them each role gets what it needs — everyday users their recent analyses,
- * SOC members the tab's high / critical results, admins also pending role
- * requests (fetched only for admins; the server enforces the role anyway).
+ * SOC members the tab's high / critical results. Administrators have their own
+ * home page (tests/admin-separation.test.tsx).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -19,7 +19,7 @@ import { AuthContext } from "@/auth/useAuth";
 import { CommandPaletteProvider } from "@/components/command/CommandPalette";
 import { analysisLogKey } from "@/lib/analysisLog";
 import { pushRecent } from "@/lib/recentAnalyses";
-import { DashboardPage } from "@/pages/DashboardPage";
+import { HomePage } from "@/pages/HomePage";
 
 const fetchMock = vi.fn();
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
@@ -39,7 +39,7 @@ function renderAs(role: string) {
       <AuthContext.Provider value={auth}>
         <CommandPaletteProvider>
           <Routes>
-            <Route path="/" element={<DashboardPage />} />
+            <Route path="/" element={<HomePage />} />
             <Route path="/analyze" element={<Where />} />
           </Routes>
         </CommandPaletteProvider>
@@ -168,11 +168,10 @@ describe("SOC member", () => {
 });
 
 describe("admin", () => {
-  it("also sees pending role requests with a link to Kullanıcılar", async () => {
+  it("sees the pending role requests instead of the analysis sections", async () => {
     renderAs("admin");
-    const card = await screen.findByRole("region", { name: "Yönetim" });
-    await waitFor(() => expect(within(card).getByTestId("pending-role-requests")).toHaveTextContent("2 rol talebi onay bekliyor"));
-    expect(within(card).getByRole("link", { name: /Kullanıcılar/ })).toHaveAttribute("href", "/admin/users");
-    expect(screen.getByRole("region", { name: "Dikkat gerektirenler" })).toBeInTheDocument();
+    const queue = await screen.findByTestId("admin-request-queue");
+    expect(within(queue).getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByRole("region", { name: "Dikkat gerektirenler" })).not.toBeInTheDocument();
   });
 });

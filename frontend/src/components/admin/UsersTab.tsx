@@ -1,5 +1,5 @@
 /**
- * Kullanıcılar sekmesi: masaüstünde tablo + sağ panel, telefonda kart +
+ * Hesap listesi (Kullanıcılar, Yöneticiler, Hesaplar): masaüstünde tablo + sağ panel, telefonda kart +
  * tam ekran panel. Arama, rol/durum filtreleri, sayfa ve açık hesap adreste
  * tutulur; filtre değişince ilk sayfaya dönülür. Panel kapanınca odak,
  * açıldığı satırın düğmesine döner.
@@ -21,6 +21,7 @@ import {
   sortUsers,
   userFiltersFromParams,
   userFiltersToParams,
+  type FilterOptions,
   type RoleFilter,
   type StatusFilter,
   type UserFilters,
@@ -29,6 +30,7 @@ import {
 interface Props {
   users: readonly AdminUser[];
   actor: AuthUser;
+  options: FilterOptions;
   params: URLSearchParams;
   setParams: ParamsUpdater;
   onUpdated: (user: AdminUser, message?: string) => void;
@@ -80,11 +82,11 @@ function MfaPill({ user }: { user: AdminUser }) {
   return <Pill tone={user.mfa_enabled ? "ok" : "neutral"}>{user.mfa_enabled ? "MFA açık" : "MFA kapalı"}</Pill>;
 }
 
-function RoleCell({ user }: { user: AdminUser }) {
+function RoleCell({ user, requests }: { user: AdminUser; requests: boolean }) {
   return (
     <span className="flex flex-wrap gap-1">
       <Pill tone={roleTone(user.role)}>{roleLabel(user.role)}</Pill>
-      {user.requested_role ? <Pill tone="request">SOC talebi</Pill> : null}
+      {requests && user.requested_role ? <Pill tone="request">SOC talebi</Pill> : null}
     </span>
   );
 }
@@ -114,14 +116,14 @@ function OpenButton({ user, actor, onOpen }: { user: AdminUser; actor: AuthUser;
   );
 }
 
-export function UsersTab({ users, actor, params, setParams, onUpdated, onDeleted, onShowAudit }: Props) {
+export function UsersTab({ users, actor, options, params, setParams, onUpdated, onDeleted, onShowAudit }: Props) {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
-  const filters = userFiltersFromParams(params);
+  const filters = userFiltersFromParams(params, options);
   const selectedId = selectedUserFromParams(params);
   const selected = selectedId === null ? null : users.find((u) => u.id === selectedId) ?? null;
   const returnFocusTo = useRef<number | null>(null);
 
-  const sorted = sortUsers(users);
+  const sorted = options.requests ? sortUsers(users) : [...users].sort((a, b) => a.id - b.id);
   const visible = sorted.filter((u) => matchesUser(u, filters));
   const pages = Math.max(1, Math.ceil(visible.length / USERS_PAGE_SIZE));
   const page = Math.min(filters.page, pages);
@@ -139,7 +141,7 @@ export function UsersTab({ users, actor, params, setParams, onUpdated, onDeleted
   // Read the current URL inside the updater so quick successive changes do not
   // overwrite each other with this render's (stale) filters.
   function update(change: Partial<UserFilters>, replace = false) {
-    setParams((p) => userFiltersToParams(p, { ...userFiltersFromParams(p), page: 1, ...change }), { replace });
+    setParams((p) => userFiltersToParams(p, { ...userFiltersFromParams(p, options), page: 1, ...change }), { replace });
   }
 
   function open(id: number) {
@@ -171,24 +173,26 @@ export function UsersTab({ users, actor, params, setParams, onUpdated, onDeleted
         data-testid="admin-users-search"
         className="min-h-10 min-w-0 flex-1 basis-60 rounded-lg border border-surface-border bg-surface px-3 text-sm text-slate-200 placeholder:text-slate-500"
       />
-      <Segmented<RoleFilter>
-        label="Rol"
-        value={filters.role}
-        onChange={(role) => update({ role })}
-        options={[
-          { value: "all", label: "Tümü" },
-          { value: "user", label: roleLabel("user") },
-          { value: "analyst", label: roleLabel("analyst") },
-          { value: "admin", label: roleLabel("admin") },
-        ]}
-      />
+      {options.roles.length > 0 ? (
+        <Segmented<RoleFilter>
+          label="Rol"
+          value={filters.role}
+          onChange={(role) => update({ role })}
+          options={[
+            { value: "all", label: "Tümü" },
+            ...options.roles.map((role) => ({ value: role, label: roleLabel(role) })),
+          ]}
+        />
+      ) : null}
       <Segmented<StatusFilter>
         label="Durum"
         value={filters.status}
         onChange={(status) => update({ status })}
         options={[
           { value: "all", label: "Tümü" },
-          { value: "pending", label: `Talep var · ${count((u) => !!u.requested_role)}` },
+          ...(options.requests
+            ? [{ value: "pending" as const, label: `Talep var · ${count((u) => !!u.requested_role)}` }]
+            : []),
           { value: "active", label: "Etkin" },
           { value: "inactive", label: `Pasif · ${count((u) => !u.is_active)}` },
           { value: "unverified", label: `Doğrulanmamış · ${count((u) => !u.email_verified)}` },
@@ -240,7 +244,7 @@ export function UsersTab({ users, actor, params, setParams, onUpdated, onDeleted
                 }`}
               >
                 <td className="px-2.5 py-2.5"><OpenButton user={u} actor={actor} onOpen={() => open(u.id)} /></td>
-                <td className="px-2.5 py-2.5"><RoleCell user={u} /></td>
+                <td className="px-2.5 py-2.5"><RoleCell user={u} requests={options.requests} /></td>
                 <td className="px-2.5 py-2.5"><StatusPills user={u} /></td>
                 <td className="px-2.5 py-2.5"><MfaPill user={u} /></td>
                 <td className="whitespace-nowrap px-2.5 py-2.5 text-xs tabular-nums text-slate-300">{lastLoginLabel(u)}</td>
@@ -256,7 +260,7 @@ export function UsersTab({ users, actor, params, setParams, onUpdated, onDeleted
           <li key={u.id} data-testid={`admin-user-${u.username}`} className="rounded-xl border border-surface-border bg-surface-raised p-3.5">
             <OpenButton user={u} actor={actor} onOpen={() => open(u.id)} />
             <div className="mt-2.5 flex flex-wrap gap-1">
-              <RoleCell user={u} />
+              <RoleCell user={u} requests={options.requests} />
               <StatusPills user={u} />
               <MfaPill user={u} />
             </div>

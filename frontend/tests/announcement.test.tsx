@@ -11,8 +11,8 @@ vi.mock("@/lib/config", async () => {
 import type { AuthUser } from "@/auth/authTypes";
 import { clearAccessToken, setAccessToken, setSessionLostHandler } from "@/auth/tokenStore";
 import { AnnouncementBanner, AnnouncementProvider, POLL_MS } from "@/components/announcement/Announcement";
-import { AdminUsersPage } from "@/pages/AdminUsersPage";
-import { EMPTY_AUDIT, MANAGER, SYSTEM, account, json, problem, renderAs, stubApi, type Reply } from "./support/adminHarness";
+import { AnnouncementPage } from "@/pages/admin/AnnouncementPage";
+import { EMPTY_AUDIT, MANAGER, account, json, problem, renderAs, stubApi, type Reply } from "./support/adminHarness";
 
 const USER: AuthUser = { username: "ayse", role: "user", email: "a@example.com", email_verified: true };
 const A = { message: "Bakım <b>22:00</b>'de\nİkinci satır", level: "warning", expires_at: null, updated_at: "2026-12-29T12:00:00Z" };
@@ -140,10 +140,10 @@ describe("üst bant", () => {
   });
 });
 
-describe.each([["Sistem Yöneticisi", SYSTEM], ["Yönetici", MANAGER]])("Duyuru sekmesi — %s", (_l, admin) => {
+describe("Duyuru sayfası — Yönetici", () => {
   function open(more: Record<string, Reply>) {
     const api = stubApi({ "GET /admin/users": json({ users: [account()] }), "GET /admin/audit": EMPTY_AUDIT, ...more });
-    renderAs(admin, <AnnouncementProvider><AnnouncementBanner /><AdminUsersPage /></AnnouncementProvider>, "/admin/users?tab=announcement");
+    renderAs(MANAGER, <AnnouncementProvider><AnnouncementBanner /><AnnouncementPage /></AnnouncementProvider>, "/admin/announcement");
     return api;
   }
 

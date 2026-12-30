@@ -1,16 +1,16 @@
 /**
- * Genel bakış: hesap sayaçları (kullanıcı listesinden hesaplanır), onay
+ * Yönetici ana sayfası: hesap sayaçları (kullanıcı listesinden hesaplanır), onay
  * bekleyen SOC talepleri ve denetim kaydının son altı satırı. Her bölümün
  * kendi yükleniyor / boş / hata durumu vardır.
  */
-import type { AdminUser, AuthUser } from "@/auth/authTypes";
+import type { AdminUser } from "@/auth/authTypes";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
 
 import { AuditEntryList } from "./AuditEntryList";
 import { RoleRequestDecision } from "./RoleRequestDecision";
-import { Avatar, BTN, accessRules } from "./adminShared";
+import { Avatar, BTN } from "./adminShared";
 import type { StatusFilter } from "./userFilters";
 import { useAuditPage } from "./useAuditPage";
 
@@ -46,13 +46,12 @@ function Tile({ label, value, hint, dot, attention = false, onClick }: TileProps
 
 interface Props {
   users: readonly AdminUser[];
-  actor: AuthUser;
   onUpdated: (user: AdminUser, message: string) => void;
   onShowUsers: (status: StatusFilter) => void;
   onShowAudit: () => void;
 }
 
-export function OverviewTab({ users, actor, onUpdated, onShowUsers, onShowAudit }: Props) {
+export function OverviewTab({ users, onUpdated, onShowUsers, onShowAudit }: Props) {
   const pending = users.filter((u) => u.requested_role).sort((a, b) => a.id - b.id);
   const inactive = users.filter((u) => !u.is_active).length;
   const unverified = users.filter((u) => !u.email_verified).length;
@@ -110,7 +109,7 @@ export function OverviewTab({ users, actor, onUpdated, onShowUsers, onShowAudit 
                       </p>
                     </div>
                   </div>
-                  <RoleRequestDecision user={u} locked={accessRules(u, actor).locked} onUpdated={onUpdated} />
+                  <RoleRequestDecision user={u} onUpdated={onUpdated} />
                 </li>
               ))}
             </ul>

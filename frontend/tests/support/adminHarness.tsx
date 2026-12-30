@@ -10,6 +10,8 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
 import type { AdminUser, AuthContextValue, AuthUser } from "@/auth/authTypes";
 import { AuthContext } from "@/auth/useAuth";
+import { AppShell } from "@/components/layout/AppShell";
+import { pageRoutes } from "@/routes";
 
 export const SYSTEM: AuthUser = { username: "root", role: "admin", admin_level: "system" };
 export const MANAGER: AuthUser = {
@@ -84,4 +86,42 @@ export function renderAs(user: AuthUser | null, ui: ReactNode, path = "/admin/us
     </MemoryRouter>
   );
   return render(tree(user));
+}
+
+export const SYSTEM_STATUS = {
+  version: "2.0.0", uptime_seconds: 93_900, schema_version: 11, database_size_bytes: 110_592,
+  providers: [{ name: "VirusTotal", configured: true }, { name: "Shodan", configured: false }],
+  ai_enabled: true, email_delivery: "not_configured", admin_mfa_required: true,
+  registration: { enabled: true, locked_by_server: false },
+  cache: { entries: 12, hits: null, misses: null, size_bytes: 34_816, ttl_hours: 24 },
+  accounts_by_role: { user: 5, analyst: 2, admin: 1 },
+};
+
+/** What the shell itself asks for on every page. */
+export const SHELL_ROUTES: Record<string, Reply> = {
+  "GET /health": json({ status: "ok", service: "ioc-enricher", version: "2.0.0", providers_configured: 1, ai_enabled: false }),
+  "GET /announcement": json({ announcement: null }),
+};
+
+/** The real page routes for this session, without the shell. */
+export function renderPages(user: AuthUser | null, path: string) {
+  return renderAs(user, <Routes>{pageRoutes}</Routes>, path);
+}
+
+/** The whole application (shell and pages); `become` changes the session's account in place. */
+export function renderApp(
+  user: AuthUser | null, path = "/", status: AuthContextValue["status"] = user ? "authenticated" : "anonymous",
+) {
+  const tree = (u: AuthUser | null, s: AuthContextValue["status"]) => (
+    <MemoryRouter initialEntries={[path]}>
+      <AuthContext.Provider value={{ ...session(u), status: s }}>
+        <AppShell>
+          <Routes>{pageRoutes}</Routes>
+          <LocationProbe />
+        </AppShell>
+      </AuthContext.Provider>
+    </MemoryRouter>
+  );
+  const view = render(tree(user, status));
+  return { ...view, become: (next: AuthUser | null) => view.rerender(tree(next, next ? "authenticated" : "anonymous")) };
 }

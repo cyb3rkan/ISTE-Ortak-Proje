@@ -4,25 +4,22 @@
  *    verified keys) and a one-line guide to the risk levels.
  *  - SOC members: a summary of this tab (analyses, cache savings, key
  *    coverage), the high / critical results and the tab's risk mix.
- *  - Admins: the SOC part plus pending role requests (listed only for admins;
- *    the server enforces the role on /admin/users).
+ *  - Administrators have their own home pages (pages/admin/) and never get here.
  *
  * Everything comes from the browser (tab-scoped analysis log, recent list)
  * or from the account's own key list; nothing here is a server-wide figure.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, useNavigate } from "react-router";
 
-import { listAdminUsers } from "@/auth/adminUsersApi";
 import { useAuth } from "@/auth/useAuth";
 import { Panel } from "@/components/analyze/Panel";
 import { RecentAnalysesCard } from "@/components/analyze/RecentAnalysesCard";
 import { formatAgo } from "@/components/cache/refreshWindow";
 import type { AnalyzeIntent } from "@/components/command/CommandPalette";
 import { SkeletonBar } from "@/components/common/LoadingState";
-import { ADMIN_NAV_ITEM } from "@/components/layout/Sidebar";
-import { isAdminRole, resolveReportAudience } from "@/components/report/reportAudience";
+import { resolveReportAudience } from "@/components/report/reportAudience";
 import { RiskLevelBadge } from "@/components/risk/RiskLevelBadge";
 import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
 import type { ProviderKeyGateState } from "@/hooks/useProviderKeyStatus";
@@ -279,42 +276,7 @@ function RiskMixSection({ summary, entries, now }: { summary: TabSummary; entrie
   );
 }
 
-function AdminSection() {
-  const [pending, setPending] = useState<number | null | "error">(null);
-  useEffect(() => {
-    const controller = new AbortController();
-    listAdminUsers(controller.signal)
-      .then((users) => {
-        if (!controller.signal.aborted) setPending(users.filter((u) => u.requested_role).length);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setPending("error");
-      });
-    return () => controller.abort();
-  }, []);
-  const waiting = typeof pending === "number" && pending > 0;
-  return (
-    <section
-      aria-label="Yönetim"
-      className={`glass flex flex-wrap items-center gap-3 px-4 py-3 ${waiting ? "ring-1 ring-yellow-400/30" : ""}`}
-    >
-      <p data-testid="pending-role-requests" className="flex-1 text-sm text-slate-200">
-        {pending === null
-          ? "Rol talepleri yükleniyor…"
-          : pending === "error"
-            ? "Kullanıcı listesi şu an okunamadı."
-            : waiting
-              ? <><b className="font-mono text-lg text-yellow-300">{pending}</b> rol talebi onay bekliyor</>
-              : "Bekleyen rol talebi yok."}
-      </p>
-      <Link to={ADMIN_NAV_ITEM.to} className="text-sm font-medium text-indigo-300 hover:text-indigo-200 hover:underline">
-        {ADMIN_NAV_ITEM.label} ›
-      </Link>
-    </section>
-  );
-}
-
-function SocSections({ owner, admin }: { owner: string; admin: boolean }) {
+function SocSections({ owner }: { owner: string }) {
   const keyStatus = useProviderKeyStatus();
   const [now] = useState(() => Date.now());
   const [log] = useState(() => readAnalysisLog(owner));
@@ -322,7 +284,6 @@ function SocSections({ owner, admin }: { owner: string; admin: boolean }) {
   return (
     <div className="space-y-4">
       <TabStrip summary={summary} keyState={keyStatus.state} />
-      {admin ? <AdminSection /> : null}
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
         <AttentionSection entries={log.entries} now={now} />
         <RiskMixSection summary={summary} entries={log.entries} now={now} />
@@ -426,5 +387,5 @@ export function RoleSections() {
   if (resolveReportAudience(user.role) === "everyday") {
     return <EverydaySections owner={owner} />;
   }
-  return <SocSections owner={owner} admin={isAdminRole(user.role)} />;
+  return <SocSections owner={owner} />;
 }

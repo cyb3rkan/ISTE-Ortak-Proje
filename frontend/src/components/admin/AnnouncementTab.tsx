@@ -1,5 +1,5 @@
 /**
- * Duyuru sekmesi (iki yönetici seviyesinde de): yaz, önizle, yayınla, kaldır.
+ * Duyuru sayfası (yalnızca Yönetici): yaz, önizle, yayınla, kaldır.
  * Tek duyuru vardır; yenisi öncekinin yerine geçer. Önizleme, üst bantla aynı
  * bileşendir ve metni düz yazı olarak basar.
  */

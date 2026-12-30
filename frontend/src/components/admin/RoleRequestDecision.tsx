@@ -15,13 +15,12 @@ type Decision = "approve" | "reject";
 
 interface Props {
   user: AdminUser;
-  locked: boolean;
   onUpdated: (user: AdminUser, message: string) => void;
   /** Stretch the buttons across the row (detail panel). */
   stretch?: boolean;
 }
 
-export function RoleRequestDecision({ user, locked, onUpdated, stretch = false }: Props) {
+export function RoleRequestDecision({ user, onUpdated, stretch = false }: Props) {
   const [confirming, setConfirming] = useState<Decision | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -71,10 +70,10 @@ export function RoleRequestDecision({ user, locked, onUpdated, stretch = false }
   return (
     <div className="space-y-2">
       <div className={`flex gap-2 ${stretch ? "" : "justify-end"}`}>
-        <button type="button" disabled={locked} onClick={() => setConfirming("reject")} className={`${BTN} ${grow}`}>
+        <button type="button" onClick={() => setConfirming("reject")} className={`${BTN} ${grow}`}>
           Reddet
         </button>
-        <button type="button" disabled={locked} onClick={() => setConfirming("approve")} className={`${BTN_PRIMARY} ${grow}`}>
+        <button type="button" onClick={() => setConfirming("approve")} className={`${BTN_PRIMARY} ${grow}`}>
           Onayla
         </button>
       </div>

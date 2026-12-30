@@ -98,9 +98,9 @@ describe("işlem türleri", () => {
   });
 
   it("MFA kapatma hem Güvenlik olayları hem MFA filtresinde istenir", () => {
-    expect(groupActions("security")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable", "mfa-reset"]);
-    expect(groupActions("mfa")).toEqual(["mfa-enable", "mfa-disable", "mfa-reset"]);
-    expect(groupActions("all")).toBeUndefined();
+    expect(groupActions("security", "system")).toEqual(["mfa-throttled", "provider-key-duplicate", "mfa-disable", "mfa-reset"]);
+    expect(groupActions("mfa", "system")).toEqual(["mfa-enable", "mfa-disable", "mfa-reset"]);
+    expect(groupActions("all", "system")).toBeUndefined();
   });
 
   it("yeni yönetim işlemlerini adlandırır, süzer ve ayrıntısını çevirir", () => {
@@ -192,6 +192,9 @@ describe("auditDetailText: ayrıntılar Türkçe, tanınmayan olduğu gibi", () 
 
   it("silme ve kendi hesabını silme", () => {
     expect(tr("delete", "username=ayse role=user")?.text).toBe("Ad: ayse · Rol: Normal Kullanıcı");
+    expect(tr("delete", "username=ayse role=user username_released=true")?.text).toBe(
+      "Ad: ayse · Rol: Normal Kullanıcı · Kullanıcı adı hemen serbest bırakıldı",
+    );
     expect(tr("account-self-delete", "role=analyst")?.text).toBe("Rol: SOC Ekip Üyesi");
   });
 

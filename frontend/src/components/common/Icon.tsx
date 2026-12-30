@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 export type IconName =
   | "dashboard" | "search" | "batch" | "providers" | "cache" | "key" | "user"
   | "shield" | "users" | "command" | "copy" | "terminal" | "sparkles" | "close"
-  | "logout" | "report" | "chevron";
+  | "logout" | "report" | "chevron" | "announcement" | "manager";
 
 const PATHS: Record<IconName, ReactNode> = {
   dashboard: (
@@ -60,6 +60,14 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.5 5.2" />
     </>
   ),
+  // A person with a star: an account with a duty.
+  manager: (
+    <>
+      <circle cx="9" cy="9" r="3.8" />
+      <path d="M2 21c.8-3.8 3.6-5.8 7-5.8s6.2 2 7 5.8" />
+      <path d="M18.6 2.5L19.6 5.2L22.5 5.3L20.3 7.1L21.0 9.9L18.6 8.3L16.2 9.9L16.9 7.1L14.7 5.3L17.6 5.2z" fill="currentColor" stroke="none" />
+    </>
+  ),
   command: (
     <path d="M9 6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3z" />
   ),
@@ -92,6 +100,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
       <path d="M14 3v5h5M9 13h6M9 17h4" />
+    </>
+  ),
+  announcement: (
+    <>
+      <path d="M4 10v4h3l9 5V5l-9 5z" />
+      <path d="M19.5 9.5a4 4 0 0 1 0 5M7.5 14l1.5 5" />
     </>
   ),
   chevron: <path d="m9 6 6 6-6 6" />,

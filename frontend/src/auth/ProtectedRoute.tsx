@@ -5,7 +5,7 @@
  * gates children behind authentication:
  *  - while the initial silent refresh is in flight -> a loading state.
  *  - anonymous -> redirect to /login, preserving the attempted path so the
- *    user lands back where they intended after signing in.
+ *    user lands back where they intended (query included) after signing in.
  *  - authenticated -> render the children.
  */
 
@@ -30,7 +30,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
 
   if (status === "anonymous") {
     return (
-      <Navigate to="/login" replace state={{ from: location.pathname }} />
+      <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />
     );
   }
 

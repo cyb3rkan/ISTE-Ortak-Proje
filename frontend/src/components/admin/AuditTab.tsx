@@ -1,12 +1,14 @@
 /**
- * Denetim kaydı sekmesi. Filtreler (işlem türü, hesap, yerel gün aralığı)
+ * Denetim kaydı. Filtreler (işlem türü, hesap, yerel gün aralığı)
  * ve sayfa adreste tutulur ve sunucuya gönderilir; filtre değişince ilk
  * sayfaya dönülür. Ters aralıkta istek gönderilmez. Kayıtlar yerel güne göre
  * gruplanır; güvenlik olayları renk + simge + metinle işaretlenir. Sistem
- * Yöneticisi aynı filtrelerle CSV indirebilir.
+ * Yöneticisi aynı filtrelerle CSV indirebilir. Yönetici yalnızca kendi
+ * görebildiği kayıtların süzgeçlerini görür; asıl süzme sunucudadır.
  */
 import { useEffect, useMemo, useState } from "react";
 
+import type { AdminLevel } from "@/auth/adminLevel";
 import { describeAdminError, exportAudit } from "@/auth/adminUsersApi";
 import type { AdminUser, AuditEntry, AuditFilterQuery, AuditQuery } from "@/auth/authTypes";
 import { EmptyState } from "@/components/common/EmptyState";
@@ -15,11 +17,11 @@ import { LoadingState } from "@/components/common/LoadingState";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import type { ParamsUpdater } from "@/hooks/useUrlParams";
 import {
-  AUDIT_GROUPS,
   DEFAULT_AUDIT_FILTERS,
   auditActionLabel,
   auditFiltersFromParams,
   auditFiltersToParams,
+  auditGroups,
   auditTargetLabel,
   browserTimeZone,
   dayHeading,
@@ -45,8 +47,8 @@ interface Props {
   users: readonly AdminUser[];
   params: URLSearchParams;
   setParams: ParamsUpdater;
-  /** CSV export (system administrator only). */
-  canExport: boolean;
+  /** The system administrator also gets the CSV export and the system actions. */
+  level: AdminLevel;
 }
 
 interface DayGroup {
@@ -109,15 +111,16 @@ function ExportButton({ filters, empty }: { filters: AuditFilterQuery | null; em
   );
 }
 
-export function AuditTab({ users, params, setParams, canExport }: Props) {
+export function AuditTab({ users, params, setParams, level }: Props) {
   const isDesktop = useMediaQuery("(min-width: 1024px)");
   const filters = auditFiltersFromParams(params);
   const timeZone = browserTimeZone();
   const range = localDayRangeToUtc(filters.from, filters.to, timeZone);
+  const actions = groupActions(filters.group, level);
 
   const filterQuery: AuditFilterQuery | null = range
     ? {
-        ...(groupActions(filters.group) ? { actions: groupActions(filters.group) } : {}),
+        ...(actions ? { actions } : {}),
         ...(filters.account !== null ? { accountId: filters.account } : {}),
         ...range,
       }
@@ -129,9 +132,13 @@ export function AuditTab({ users, params, setParams, canExport }: Props) {
   const { state, reload } = useAuditPage(query);
 
   const accounts = useMemo(
-    () => [...users].sort((a, b) => a.username.localeCompare(b.username, "tr")),
-    [users],
+    () =>
+      users
+        .filter((u) => level === "system" || u.role !== "admin")
+        .sort((a, b) => a.username.localeCompare(b.username, "tr")),
+    [users, level],
   );
+  const chosenAccount = users.find((u) => u.id === filters.account);
   const filtered =
     filters.group !== "all" || filters.account !== null || filters.from !== "" || filters.to !== "";
 
@@ -153,17 +160,20 @@ export function AuditTab({ users, params, setParams, canExport }: Props) {
         <div>
           <h2 id="audit-heading" className="font-semibold text-slate-100">Denetim kaydı</h2>
           <p className="mt-0.5 text-xs text-slate-400">
-            Her yönetici işlemi ve güvenlik olayı. Panelden silinemez; en yenisi üstte. Saatler bu cihazın saat diliminde gösterilir.
+            {level === "system"
+              ? "Her yönetici işlemi ve güvenlik olayı."
+              : "Normal ve SOC hesaplarındaki işlemler, güvenlik olayları ve duyurular."}{" "}
+            Panelden silinemez; en yenisi üstte. Saatler bu cihazın saat diliminde gösterilir.
           </p>
         </div>
-        {canExport ? (
+        {level === "system" ? (
           <ExportButton filters={filterQuery} empty={state.kind === "ready" && state.page.total === 0} />
         ) : null}
       </div>
 
       <div className="space-y-3">
         <div role="group" aria-label="İşlem türü" className="flex flex-wrap gap-1.5">
-          {([{ key: "all", label: "Tümü" }, ...AUDIT_GROUPS] as ReadonlyArray<{ key: AuditGroupKey; label: string }>).map((g) => (
+          {([{ key: "all", label: "Tümü" }, ...auditGroups(level)] as ReadonlyArray<{ key: AuditGroupKey; label: string }>).map((g) => (
             <button
               key={g.key}
               type="button"
@@ -193,8 +203,8 @@ export function AuditTab({ users, params, setParams, canExport }: Props) {
                   {u.username}
                 </option>
               ))}
-              {filters.account !== null && !users.some((u) => u.id === filters.account) ? (
-                <option value={filters.account}>{`Silinmiş hesap #${filters.account}`}</option>
+              {filters.account !== null && !accounts.some((u) => u.id === filters.account) ? (
+                <option value={filters.account}>{chosenAccount?.username ?? `Silinmiş hesap #${filters.account}`}</option>
               ) : null}
             </select>
           </label>

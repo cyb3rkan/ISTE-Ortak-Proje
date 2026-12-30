@@ -13,6 +13,7 @@
  */
 
 import { refreshRequest } from "./authApi";
+import type { AuthUser } from "./authTypes";
 import { coordinateRefresh } from "./refreshCoordinator";
 
 let accessToken: string | null = null;
@@ -22,6 +23,13 @@ let tokenGeneration = 0;
 
 /** A callback invoked whenever a refresh ultimately fails (forces logout). */
 let onSessionLost: (() => void) | null = null;
+
+/** Receives the account named in each refresh answer: its role may have changed. */
+let onSessionUser: ((user: AuthUser) => void) | null = null;
+
+export function setSessionUserHandler(handler: ((user: AuthUser) => void) | null): void {
+  onSessionUser = handler;
+}
 
 const tokenListeners = new Set<() => void>();
 
@@ -70,6 +78,7 @@ export async function tryRefreshAccessToken(): Promise<string | null> {
     try {
       const result = await coordinateRefresh(refreshRequest);
       setAccessToken(result.access_token);
+      if (result.user) onSessionUser?.(result.user);
       return result.access_token;
     } catch {
       // A failure that arrives after a newer token was set (e.g. the user

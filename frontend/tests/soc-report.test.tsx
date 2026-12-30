@@ -8,6 +8,8 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router";
 
+import type { AuthUser } from "@/auth/authTypes";
+import { AuthContext } from "@/auth/useAuth";
 import { AnalystReport } from "@/components/report/AnalystReport";
 import { EverydayReport } from "@/components/report/EverydayReport";
 import { triageNote } from "@/lib/socPivots";
@@ -144,6 +146,28 @@ describe("SOC report sections", () => {
 
     await userEvent.click(within(g).getByRole("button", { name: "Analiz et: tor-exit-47.for-privacy.net" }));
     expect(screen.getByTestId("where")).toHaveTextContent('/analyze {"intent":{"ioc":"tor-exit-47.for-privacy.net","autorun":true}}');
+  });
+
+  it.each<[string, AuthUser, number]>([
+    ["SOC Ekip Üyesi", { username: "s", role: "analyst" }, 1],
+    ["Yönetici", { username: "m", role: "admin", admin_level: "manager" }, 0],
+    ["Sistem Yöneticisi", { username: "r", role: "admin", admin_level: "system" }, 0],
+  ])("G: %s sees the analysis shortcut %#", (_label, user, count) => {
+    render(
+      <MemoryRouter>
+        <AuthContext.Provider
+          value={{
+            status: "authenticated", user, login: async () => undefined, logout: async () => undefined, getAccessToken: () => "t",
+          }}
+        >
+          <AnalystReport result={RICH} />
+        </AuthContext.Provider>
+      </MemoryRouter>,
+    );
+    const g = screen.getByRole("region", { name: "Pivot ve araştırma" });
+    expect(within(g).queryAllByRole("button", { name: "Analiz et: tor-exit-47.for-privacy.net" })).toHaveLength(count);
+    expect(within(g).queryAllByText("Bu uygulamada analiz et")).toHaveLength(count);
+    expect(within(g).getByRole("link", { name: /VirusTotal/ })).toBeInTheDocument();
   });
 
   it("leaves out sections the server sent no data for", () => {

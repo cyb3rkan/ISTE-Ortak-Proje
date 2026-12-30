@@ -1,11 +1,12 @@
 /**
- * Yönetici paneli (`/admin/users`) — sözleşme:
+ * Yönetici sayfaları — sözleşme:
  * docs/tr/security/accounts-api-contract.md (+ mfa_enabled, last_login_at,
  * GET /admin/audit filtreleri, target_username / target_exists).
  *
  *  - Yalnızca Yönetici oturumu istek gönderir; diğer roller bilgi mesajı görür.
- *  - Üç sekme (Genel bakış, Kullanıcılar, Denetim kaydı); sekme, filtreler,
- *    sayfa ve açık hesap adreste tutulur. Filtre değişince ilk sayfaya dönülür.
+ *  - Filtreler, sayfa ve açık hesap adreste tutulur. Filtre değişince ilk
+ *    sayfaya dönülür. Eski `?tab=…` adresleri yeni sayfalara gider; testlerin
+ *    çoğu bu yüzden hâlâ eski adresle açılır.
  *  - SOC talebi kısa bir onay ister; işlem sürerken düğmeler kilitlenir, hata
  *    olursa satır eski haline döner.
  *  - Masaüstünde tablo + sağ panel, telefonda kart + tam ekran panel. Esc
@@ -29,7 +30,7 @@ import { clearAccessToken, setAccessToken } from "@/auth/tokenStore";
 import { AuthContext } from "@/auth/useAuth";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { localDayRangeToUtc } from "@/lib/adminAudit";
-import { AdminUsersPage } from "@/pages/AdminUsersPage";
+import { pageRoutes } from "@/routes";
 
 const BOOTSTRAP: AuthUser = { username: "admin", role: "admin", admin_level: "system" };
 const STORED_ADMIN: AuthUser = { username: "boss1", role: "admin", admin_level: "manager", email: "boss1@example.com", email_verified: true };
@@ -97,7 +98,7 @@ function LocationProbe() {
   return null;
 }
 
-function renderPage(account: AuthUser | null, path = "/admin/users", ui: ReactNode = <AdminUsersPage />) {
+function renderPage(account: AuthUser | null, path = "/admin/users", ui: ReactNode = <Routes>{pageRoutes}</Routes>) {
   return render(
     <MemoryRouter initialEntries={[path]}>
       <AuthContext.Provider value={authAs(account)}>
@@ -163,20 +164,20 @@ describe("erişim", () => {
     const { unmount } = renderPage({ username: "u", role: "user" }, "/", <Sidebar />);
     expect(screen.queryByRole("link", { name: "Kullanıcılar" })).not.toBeInTheDocument();
     unmount();
-    renderPage(BOOTSTRAP, "/", <Sidebar />);
+    renderPage(STORED_ADMIN, "/", <Sidebar />);
     expect(screen.getByRole("link", { name: "Kullanıcılar" })).toHaveAttribute("href", "/admin/users");
   });
 
-  it("backend 403 dönerse sekmeleri göstermez, hatayı gösterir", async () => {
+  it("backend 403 dönerse listeyi göstermez, hatayı gösterir", async () => {
     on(isUsers, problem("forbidden", 403, "Bu işlem için yönetici rolü gerekli."));
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN);
     expect(await screen.findByRole("alert")).toHaveTextContent("yönetici rolü gerekli");
-    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("admin-users-search")).not.toBeInTheDocument();
   });
 
   it("beklenmeyen yanıt şeklini reddeder", async () => {
     on(isUsers, json({ users: [{ id: "x" }] }));
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN);
     expect(await screen.findByText(/beklenmeyen bir kullanıcı yanıtı/)).toBeInTheDocument();
   });
 });
@@ -193,7 +194,7 @@ describe("genel bakış", () => {
   it("sayaçları, talep kuyruğunu ve son hareketleri gösterir", async () => {
     on(isUsers, json({ users: USERS }));
     on(isAudit, auditPage([entry({ id: 9, action: "mfa-throttled", target_username: "plain1" })], 1, 0, 6));
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
 
     const tiles = await screen.findByTestId("admin-tiles");
     expect(within(tiles).getByRole("button", { name: /Bekleyen SOC talebi\s*1/ })).toBeInTheDocument();
@@ -211,12 +212,12 @@ describe("genel bakış", () => {
     expect(calls((u) => isAudit(u))[0][0].search).toBe("?limit=6&offset=0");
   });
 
-  it("sayaca tıklayınca Kullanıcılar sekmesine o filtreyle gider", async () => {
-    on(isUsers, json({ users: USERS }));
+  it("sayaca tıklayınca Kullanıcılar sayfasına o filtreyle gider", async () => {
+    on(isUsers, json({ users: USERS }), false);
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
     await userEvent.click(await screen.findByRole("button", { name: /Pasif hesap/ }));
-    expect(search().get("tab")).toBe("users");
+    expect(location).toBe("/admin/users?status=inactive");
     expect(search().get("status")).toBe("inactive");
     expect(await screen.findByTestId("admin-user-off1")).toBeInTheDocument();
     expect(screen.queryByTestId("admin-user-plain1")).not.toBeInTheDocument();
@@ -225,7 +226,7 @@ describe("genel bakış", () => {
   it("son hareketler yüklenemezse yalnızca o bölüm hata gösterir; boşsa boş durum", async () => {
     on(isUsers, json({ users: USERS }));
     on(isAudit, problem("unavailable", 503, "Hesap işlemleri geçici olarak kullanılamıyor."));
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
     const recent = await screen.findByTestId("admin-recent");
     expect(await within(recent).findByRole("alert")).toHaveTextContent("geçici olarak kullanılamıyor");
     expect(screen.getByTestId("admin-request-queue")).toBeInTheDocument();
@@ -238,7 +239,7 @@ describe("genel bakış", () => {
   it("talep yoksa kuyrukta boş durum gösterir", async () => {
     on(isUsers, json({ users: [user({ id: 1, username: "plain1" })] }));
     on(isAudit, auditPage([]));
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
     expect(await within(await screen.findByTestId("admin-request-queue")).findByText("Onay bekleyen talep yok.")).toBeInTheDocument();
   });
 });
@@ -247,7 +248,7 @@ describe("SOC talebi kararı", () => {
   it("onay ister; işlem sürerken kilitler; yalnızca backend yanıtını yansıtır", async () => {
     on(isUsers, json({ users: [user({ id: 2, username: "soc1", requested_role: "analyst" })] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
     const queue = await screen.findByTestId("admin-request-queue");
 
     await userEvent.click(within(queue).getByRole("button", { name: "Onayla" }));
@@ -272,7 +273,7 @@ describe("SOC talebi kararı", () => {
   it("Vazgeç istek göndermez", async () => {
     on(isUsers, json({ users: [user({ id: 2, username: "soc1", requested_role: "analyst" })] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
     const queue = await screen.findByTestId("admin-request-queue");
     await userEvent.click(within(queue).getByRole("button", { name: "Reddet" }));
     expect(within(queue).getByText(/soc1 talebi reddedilsin mi\?/)).toBeInTheDocument();
@@ -284,7 +285,7 @@ describe("SOC talebi kararı", () => {
   it("hata olursa satır eski haline döner ve hata gösterilir", async () => {
     on(isUsers, json({ users: [user({ id: 2, username: "soc1", requested_role: "analyst" })] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP);
+    renderPage(STORED_ADMIN, "/");
     const queue = await screen.findByTestId("admin-request-queue");
     on((u) => u.pathname.endsWith("/role-request"), problem("no-pending-request", 409, "Bu hesap için bekleyen bir rol talebi yok."));
     await userEvent.click(within(queue).getByRole("button", { name: "Reddet" }));
@@ -302,7 +303,7 @@ describe("kullanıcılar", () => {
       user({ id: 1, username: "plain1", mfa_enabled: true }),
       user({ id: 2, username: "never1", last_login_at: null }),
     ] }));
-    renderPage(BOOTSTRAP, "/admin/users?tab=users");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users");
     const table = await screen.findByRole("table", { name: "Hesaplar" });
     const row = within(table).getByTestId("admin-user-plain1");
     expect(row).toHaveTextContent("MFA açık");
@@ -316,7 +317,7 @@ describe("kullanıcılar", () => {
       user({ id: 8, username: "mehmet", email: "m.kaya@example.com", is_active: false }),
       user({ id: 9, username: "zeynep", requested_role: "analyst" }),
     ] }), false);
-    const { unmount } = renderPage(BOOTSTRAP, "/admin/users?tab=users");
+    const { unmount } = renderPage(STORED_ADMIN, "/admin/users?tab=users");
     await screen.findByTestId("admin-user-ayse");
 
     await userEvent.type(screen.getByTestId("admin-users-search"), "KAYA");
@@ -336,7 +337,7 @@ describe("kullanıcılar", () => {
     expect(screen.getByText("Bu filtrelere uyan hesap yok.")).toBeInTheDocument();
     unmount();
 
-    renderPage(BOOTSTRAP, "/admin/users?tab=users&status=inactive&q=kaya");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users&status=inactive&q=kaya");
     expect(await screen.findByTestId("admin-user-mehmet")).toBeInTheDocument();
     expect(screen.queryByTestId("admin-user-zeynep")).not.toBeInTheDocument();
     expect(screen.getByTestId("admin-users-search")).toHaveValue("kaya");
@@ -345,7 +346,7 @@ describe("kullanıcılar", () => {
   it("sayfalar; sayfa adreste tutulur, filtre değişince ilk sayfaya döner", async () => {
     const many = Array.from({ length: 30 }, (_, i) => user({ id: i + 1, username: `u${String(i + 1).padStart(2, "0")}` }));
     on(isUsers, json({ users: many }));
-    renderPage(BOOTSTRAP, "/admin/users?tab=users");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users");
     await screen.findByTestId("admin-user-u01");
     expect(screen.getByText("1–25 / 30")).toBeInTheDocument();
 
@@ -362,7 +363,7 @@ describe("kullanıcılar", () => {
   it("panel klavyeyle açılır; Esc kapatır ve odak satıra döner; hesap adreste tutulur", async () => {
     on(isUsers, json({ users: [user({ id: 3, username: "plain1" })] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP, "/admin/users?tab=users");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users");
     const opener = await screen.findByRole("button", { name: "plain1 ayrıntılarını aç" });
     opener.focus();
     await userEvent.keyboard("{Enter}");
@@ -382,7 +383,7 @@ describe("kullanıcılar", () => {
       entry({ id: 2, action: "role-request-submitted", actor: "plain1", actor_account_id: 3, target_id: 3 }),
       entry({ id: 1, action: "role", actor: "admin", actor_account_id: null, target_id: 3 }),
     ], 2, 0, 10));
-    renderPage(BOOTSTRAP, "/admin/users?tab=users&user=3");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users&user=3");
     const activity = await screen.findByTestId("admin-user-activity");
     expect(await within(activity).findByText("SOC talebi gönderildi")).toBeInTheDocument();
     expect(within(activity).getByText("Yaptığı")).toBeInTheDocument();
@@ -399,7 +400,7 @@ describe("kullanıcılar", () => {
       user({ id: 7, username: "req2", requested_role: "analyst" }),
     ] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP, "/admin/users?tab=users&user=3");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users&user=3");
     let panel = await screen.findByTestId("admin-user-panel");
 
     // plain1 için SOC Ekip Üyesi seçilir ama kaydedilmez; aynı role sahip plain2'ye geçilir.
@@ -426,7 +427,7 @@ describe("kullanıcılar", () => {
   it("panelden rol atar ve pasifleştirme onay ister", async () => {
     on(isUsers, json({ users: [user({ id: 3, username: "plain1" })] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP, "/admin/users?tab=users&user=3");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users&user=3");
     const panel = await screen.findByTestId("admin-user-panel");
 
     on((u) => u.pathname.endsWith("/admin/users/3/role"), json(user({ id: 3, username: "plain1", role: "analyst" })));
@@ -496,7 +497,7 @@ describe("kullanıcılar", () => {
     const { unmount } = renderPage(STORED_ADMIN, "/admin/users?tab=users&user=5");
     let panel = await screen.findByTestId("admin-user-panel");
     expect(within(panel).getByText("Kendi hesabınızı buradan değiştiremezsiniz.")).toBeInTheDocument();
-    expect(within(panel).getByRole("button", { name: "Hesabı pasifleştir" })).toBeDisabled();
+    expect(within(panel).queryByRole("button", { name: "Hesabı pasifleştir" })).not.toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: "Hesabı sil" })).not.toBeInTheDocument();
     unmount();
 
@@ -513,14 +514,15 @@ describe("kullanıcılar", () => {
 
     renderPage(BOOTSTRAP, "/admin/users?tab=users&user=7");
     panel = await screen.findByTestId("admin-user-panel");
-    expect(within(panel).getAllByRole("radio").map((r) => r.getAttribute("value"))).toEqual(["user", "analyst", "admin"]);
+    expect(within(panel).queryByRole("radio")).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "Yönetici yap" })).toBeEnabled();
   });
 
   it("telefonda kart listesi ve tam ekran panel gösterir", async () => {
     setViewport(false);
     on(isUsers, json({ users: [user({ id: 3, username: "plain1", mfa_enabled: true })] }));
     on(isAudit, auditPage([]), false);
-    renderPage(BOOTSTRAP, "/admin/users?tab=users");
+    renderPage(STORED_ADMIN, "/admin/users?tab=users");
     const card = await screen.findByTestId("admin-user-plain1");
     expect(card.tagName).toBe("LI");
     expect(screen.queryByRole("table")).not.toBeInTheDocument();

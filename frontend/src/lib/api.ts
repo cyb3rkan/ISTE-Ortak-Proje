@@ -22,6 +22,7 @@
  *  - `credentials: "include"` kullanılır; böylece refresh cookie round-trip yapabilir.
  */
 
+import { reportRefusal } from "@/auth/roleEvents";
 import { getAccessToken, tryRefreshAccessToken } from "@/auth/tokenStore";
 import { apiUrl, config } from "./config";
 import { waitText } from "./format";
@@ -186,6 +187,8 @@ async function send(
         problem = null;
       }
     }
+
+    if (response.status === 403) reportRefusal(problem?.type);
 
     // Ham HTML/text response asla UI'a gösterilmez.
     const message =
@@ -374,6 +377,9 @@ export function isProviderKeyRequired(err: unknown): boolean {
   );
 }
 
+/** 403 `admin-analysis-not-allowed`: iki yönetici seviyesi de analiz yapmaz. */
+const ADMIN_ANALYSIS_MESSAGE = "Yönetici hesapları analiz yapamaz, API key kaydedemez ve doğrulayamaz.";
+
 /** Herhangi bir throw edilen değeri UI için güvenli ve okunabilir mesaja çevirir. */
 export function describeError(err: unknown): string {
   if (err instanceof ApiError) {
@@ -383,6 +389,7 @@ export function describeError(err: unknown): string {
       const detail = err.problem?.detail?.trim();
       return detail ? detail : PROVIDER_KEY_REQUIRED_MESSAGE;
     }
+    if (err.problem?.type?.endsWith("/admin-analysis-not-allowed")) return ADMIN_ANALYSIS_MESSAGE;
     if (isLookupBusy(err)) return LOOKUP_BUSY_MESSAGE;
     if (err.status === 429) return rateLimitMessage(err);
     if (err.status === 422) return validationMessage(err) ?? err.message;

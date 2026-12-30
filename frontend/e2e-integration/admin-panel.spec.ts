@@ -33,9 +33,9 @@ const signOut = (page: Page) => page.getByRole("button", { name: /Çıkış Yap/
 /** Open a panel address and return the audit page the real API answered with. */
 async function openAudit(page: Page, query: string) {
   const answered = page.waitForResponse(
-    (r) => r.url().includes("/admin/audit") && r.request().method() === "GET",
+    (r) => r.url().includes("/api/v1/admin/audit") && r.request().method() === "GET",
   );
-  await page.goto(`/admin/users?tab=audit&${query}`);
+  await page.goto(`/admin/audit?${query}`);
   const response = await answered;
   expect(response.status(), query).toBe(200);
   return (await response.json()) as { total: number; entries: { action: string }[] };
@@ -50,8 +50,8 @@ test.use({ viewport: { width: 1440, height: 900 }, timezoneId: "Europe/Istanbul"
 test("an administrator without MFA gets no account data", async ({ page }) => {
   await submitPassword(page, "e2e-admin");
   await expect(signOut(page)).toBeVisible();
-  const refused = page.waitForResponse((r) => r.url().endsWith("/admin/users"));
-  await page.goto("/admin/users?tab=users");
+  const refused = page.waitForResponse((r) => r.url().endsWith("/api/v1/admin/users"));
+  await page.goto("/admin/users");
   expect((await refused).status()).toBe(403);
   await expect(page.locator("main").getByText("e2e-pending")).toHaveCount(0);
 });
@@ -71,7 +71,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
   });
 
   await test.step("users: last completed sign-in and MFA state", async () => {
-    await page.goto("/admin/users?tab=users");
+    await page.goto("/admin/users");
     await expect(main.getByTestId("admin-user-e2e-pending")).toContainText("Kayıt yok");
     await expect(main.getByTestId("admin-user-e2e-pending")).toContainText("MFA kapalı");
     await expect(main.getByTestId("admin-user-e2e-analyst")).not.toContainText("Kayıt yok");
@@ -104,7 +104,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
   });
 
   await test.step("a SOC request is approved and shows in the account's activity", async () => {
-    await page.goto("/admin/users");
+    await page.goto("/");
     await expect(page.getByTestId("admin-recent").getByRole("listitem").first()).toBeVisible();
     await shot(page, "desktop-1-overview");
     const row = page
@@ -116,7 +116,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await expect(page.getByTestId("admin-users-notice")).toHaveText(
       "e2e-pending: SOC talebi onaylandı.",
     );
-    await page.goto("/admin/users?tab=users");
+    await page.goto("/admin/users");
     await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();
     await expect(page.getByTestId("admin-user-activity")).toContainText("SOC talebi karara bağlandı");
     await shot(page, "desktop-2-users-panel");
@@ -127,7 +127,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
 
   await test.step("a manager: account actions and the announcement; system parts are refused", async () => {
     await expect(page.getByTestId("session-role")).toHaveText("Yönetici");
-    await page.goto("/admin/users?tab=users");
+    await page.goto("/admin/users");
     await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();
     const panel = page.getByTestId("admin-user-panel");
     await expect(panel.getByRole("button", { name: "Hesabı sil" })).toHaveCount(0);
@@ -143,7 +143,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await panel.getByRole("button", { name: "Evet, pasifleştir" }).click();
     await expect(page.getByTestId("admin-user-activity")).toContainText("Etkin → Pasif · Sebep: Deneme sebebi");
 
-    await page.goto("/admin/users?tab=announcement");
+    await page.goto("/admin/announcement");
     await page.getByLabel("Duyuru metni").fill("Deneme <b>duyurusu</b>");
     await page.getByRole("button", { name: "Yayınla" }).click();
     await expect(page.getByTestId("announcement-banner")).toContainText("Deneme <b>duyurusu</b>");
@@ -158,7 +158,10 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await expect(main.getByText("Duyuru yayınlandı")).toBeVisible();
     await page.goto("/admin/users?tab=system");
     await expect(page.getByTestId("admin-tiles")).toBeVisible();
-    await expect(page.getByRole("tab", { name: "Sistem" })).toHaveCount(0);
+    await expect(page).toHaveURL(/:\d+\/$/);
+    await expect(page.getByRole("link", { name: "Sistem", exact: true })).toHaveCount(0);
+    await page.goto("/analyze");
+    await expect(page.getByTestId("admin-tiles")).toBeVisible();
   });
 
   await test.step("phone: no page is wider than the screen", async () => {
@@ -170,7 +173,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
       );
       expect(overflow, name).toBeLessThanOrEqual(0);
     };
-    await page.goto("/admin/users?tab=users");
+    await page.goto("/admin/users");
     await expect(main.getByTestId("admin-user-e2e-pending")).toBeVisible();
     await check("1-users");
     await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();

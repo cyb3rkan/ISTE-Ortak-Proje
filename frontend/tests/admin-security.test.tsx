@@ -24,7 +24,7 @@ import { AuthProvider } from "@/auth/AuthProvider";
 import type { AuthContextValue, AuthUser } from "@/auth/authTypes";
 import { clearAccessToken, getAccessToken, setAccessToken } from "@/auth/tokenStore";
 import { AuthContext } from "@/auth/useAuth";
-import { AdminUsersPage } from "@/pages/AdminUsersPage";
+import { UsersPage } from "@/pages/admin/UsersPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { MfaSettingsPage } from "@/pages/MfaSettingsPage";
 
@@ -238,7 +238,7 @@ describe("MFA kurulum sayfası", () => {
 describe("Kullanıcılar sayfası — yönetici güvenliği", () => {
   it("mfa-required alırsa kurulum sayfasına yönlendiren uyarı gösterir", async () => {
     responses.push(problem("mfa-required", 403, "Yönetici işlemleri için iki aşamalı doğrulama gerekli."));
-    renderAs(STORED, <AdminUsersPage />);
+    renderAs(STORED, <UsersPage />);
     const notice = await screen.findByTestId("admin-mfa-required");
     expect(within(notice).getByRole("link", { name: /İki aşamalı doğrulamayı kur/ }))
       .toHaveAttribute("href", "/settings/mfa");

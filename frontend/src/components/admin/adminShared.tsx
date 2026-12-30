@@ -1,10 +1,6 @@
 /**
- * Yönetici panelinin sekmeleri arasında paylaşılan küçük parçalar: rozetler,
- * MFA uyarısı, hesap kilidi kuralları ve tarih biçimleri.
- *
- * Kilit kuralları backend'in kurallarının yansımasıdır (kendi hesabını
- * değiştirememe, admin hesaplarının yalnızca Sistem Yöneticisine açık
- * olması); asıl kontrol backend'dedir, gizlenen düğme güvenlik sınırı değildir.
+ * Yönetici sayfalarında paylaşılan küçük parçalar: rozetler, MFA uyarısı,
+ * hesap işlemi kuralları ve tarih biçimleri.
  */
 import type { ReactNode } from "react";
 import { Link } from "react-router";
@@ -13,31 +9,44 @@ import { isSystemAdmin } from "@/auth/adminLevel";
 import type { AdminUser, AssignableRole, AuthUser } from "@/auth/authTypes";
 import { auditDetailText } from "@/lib/adminAudit";
 
-export const ASSIGNABLE_ROLES: readonly AssignableRole[] = ["user", "analyst", "admin"];
+export type AccountRole = Exclude<AssignableRole, "admin">;
+export const ACCOUNT_ROLES: readonly AccountRole[] = ["user", "analyst"];
 
 export interface AccessRules {
   isSelf: boolean;
-  locked: boolean;
+  /** Why the account is read-only; null when something can be done with it. */
   lockReason: string | null;
-  roleOptions: readonly AssignableRole[];
-  /** Deleting accounts is for the system administrator only. */
+  /** Decide the SOC request and switch between user and analyst. */
+  canChangeRole: boolean;
+  /** Activate / deactivate, end sessions, reset the password or MFA. */
+  canManage: boolean;
+  canPromote: boolean;
+  canDemote: boolean;
   canDelete: boolean;
 }
 
+/**
+ * What `actor` may do with `target` (contract: "Yönetici seviyeleri"). The
+ * manager runs user and analyst accounts, the system administrator the admin
+ * accounts. This only decides what is shown; the server enforces it.
+ */
 export function accessRules(target: AdminUser, actor: AuthUser): AccessRules {
   const isSelf = target.username === actor.username;
   const system = isSystemAdmin(actor);
-  const adminProtected = target.role === "admin" && !system;
+  const admin = target.role === "admin";
+  const open = !isSelf && system === admin;
   return {
     isSelf,
-    locked: isSelf || adminProtected,
     lockReason: isSelf
       ? "Kendi hesabınızı buradan değiştiremezsiniz."
-      : adminProtected
+      : admin && !system
         ? "Yönetici hesaplarını yalnızca Sistem Yöneticisi değiştirebilir."
         : null,
-    roleOptions: system ? ASSIGNABLE_ROLES : ASSIGNABLE_ROLES.filter((r) => r !== "admin"),
-    canDelete: system,
+    canChangeRole: open && !system,
+    canManage: open,
+    canPromote: !isSelf && system && !admin,
+    canDemote: open && system,
+    canDelete: !isSelf && system,
   };
 }
 
@@ -70,7 +79,7 @@ export function Avatar({ username, size = "md" }: { username: string; size?: "sm
   return (
     <span
       aria-hidden="true"
-      className={`grid flex-none place-items-center bg-[linear-gradient(135deg,rgb(165_180_252/0.35),rgb(34_211_238/0.2))] font-bold text-indigo-100 ${cls}`}
+      className={`grid flex-none place-items-center bg-[linear-gradient(135deg,rgb(var(--accent-rgb)/0.4),rgb(var(--accent-rgb)/0.12))] font-bold text-slate-100 ${cls}`}
     >
       {initials(username)}
     </span>
@@ -84,8 +93,9 @@ const PILL: Readonly<Record<PillTone, string>> = {
   ok: "border-emerald-400/30 text-emerald-200",
   warn: "border-amber-400/35 text-amber-200",
   off: "border-slate-400/30 bg-slate-400/10 text-slate-300",
-  admin: "border-purple-400/40 bg-purple-400/10 text-purple-200",
-  analyst: "border-cyan-400/35 bg-cyan-400/10 text-cyan-200",
+  // Yönetici: turkuaz (panelinin rengi). SOC: mavi; iki etiket yan yana ayırt edilsin.
+  admin: "border-teal-400/50 bg-teal-400/15 text-teal-300",
+  analyst: "border-blue-400/45 bg-blue-400/10 text-blue-300",
   request: "border-amber-400/45 bg-amber-400/10 text-amber-200",
   danger: "border-orange-400/45 bg-orange-400/10 text-orange-200",
 };
@@ -135,7 +145,7 @@ export function MfaRequiredNotice() {
 export const BTN =
   "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-surface-border bg-surface-raised px-3 text-sm text-slate-200 transition hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-50";
 export const BTN_PRIMARY =
-  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-[linear-gradient(135deg,#6366f1,#4f46e5)] px-3 text-sm font-medium text-white shadow-[0_6px_20px_rgb(79_70_229/0.3)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg bg-[linear-gradient(135deg,var(--button-from),var(--button-to))] px-3 text-sm font-medium text-white shadow-[0_6px_20px_rgb(var(--accent-rgb)/0.25)] transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 export const BTN_DANGER =
   "inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border border-red-500/40 bg-red-500/5 px-3 text-sm text-red-200 transition hover:bg-red-500/10 disabled:cursor-not-allowed disabled:opacity-50";
 

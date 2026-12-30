@@ -1,15 +1,18 @@
 /**
  * Hesap silme onayı: kullanıcı adı aynen yazılmadan "Kalıcı olarak sil"
- * açılmaz. Esc'yi açan panel yönetir (önce bu pencereyi kapatır).
+ * açılmaz. Kullanıcı adı normalde 24 saat ayrılır; kutu işaretlenirse hemen
+ * serbest kalır. Esc'yi açan panel yönetir (önce bu pencereyi kapatır).
  */
 import { useEffect, useId, useRef, useState } from "react";
+
+import { ModalLayer } from "@/components/common/ModalLayer";
 
 import { BTN } from "./adminShared";
 
 interface Props {
   username: string;
   busy: boolean;
-  onConfirm: () => void;
+  onConfirm: (releaseUsername: boolean) => void;
   onCancel: () => void;
 }
 
@@ -18,6 +21,7 @@ export function DeleteAccountDialog({ username, busy, onConfirm, onCancel }: Pro
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
+  const [release, setRelease] = useState(false);
   const matches = typed === username;
 
   useEffect(() => {
@@ -25,22 +29,32 @@ export function DeleteAccountDialog({ username, busy, onConfirm, onCancel }: Pro
   }, []);
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4">
-      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="glass-strong w-full max-w-sm p-5">
+    <ModalLayer>
+      <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="glass-strong m-auto w-full max-w-sm p-5">
         <h2 id={titleId} className="font-semibold text-slate-100">
           {username} hesabı silinsin mi?
         </h2>
         <p className="mt-2 text-sm text-slate-300">
           Hesap, kayıtlı API anahtarları ve iki aşamalı doğrulama bilgileri kalıcı olarak silinir;
-          oturumları sona erer. Kullanıcı adı 24 saat boyunca yeniden alınamaz. Bu işlem geri alınamaz.
+          oturumları sona erer. Bu işlem geri alınamaz.
         </p>
+        <p className="mt-2 text-sm text-slate-300">Kullanıcı adı 24 saat boyunca kullanılamaz.</p>
         <form
-          className="mt-4 space-y-3"
+          className="mt-2 space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            if (matches && !busy) onConfirm();
+            if (matches && !busy) onConfirm(release);
           }}
         >
+          <label className="flex min-h-9 items-center gap-2 text-sm text-slate-200">
+            <input
+              type="checkbox"
+              checked={release}
+              onChange={(e) => setRelease(e.target.checked)}
+              className="h-4 w-4 accent-red-500"
+            />
+            Kullanıcı adını hemen serbest bırak
+          </label>
           <label htmlFor={inputId} className="block text-xs text-slate-400">
             Onay için kullanıcı adını yazın: <span className="font-mono text-slate-200">{username}</span>
           </label>
@@ -67,6 +81,6 @@ export function DeleteAccountDialog({ username, busy, onConfirm, onCancel }: Pro
           </div>
         </form>
       </div>
-    </div>
+    </ModalLayer>
   );
 }

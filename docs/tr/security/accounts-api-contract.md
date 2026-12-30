@@ -39,6 +39,7 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 | 422  | `provider-key-permission-denied` | Provider key'in yetkisinin yetmediğini bildirdi; key kaydedilmedi. |
 | 502  | `provider-error`              | Provider yanıt verdi ama key hakkında değil (5xx, beklenmeyen yanıt); key kaydedilmedi. |
 | 503  | `provider-unreachable`        | Provider'dan yanıt alınamadı (DNS, TLS, bağlantı, zaman aşımı); key kaydedilmedi. |
+| 422 / 503 | `provider-key-invalid` / `provider-unreachable` | Kota yenilemede de döner (bkz. "Provider kullanımı"). |
 | 503  | `provider-key-rate-limited`   | Provider bu key'in limitinin dolduğunu bildirdi; key kaydedilmedi. |
 | 503  | `provider-key-check-busy`     | İstek sunucunun kendi hız sınırlayıcısı nedeniyle **gönderilmedi**; key durumu değişmedi, biraz sonra denenmeli. |
 | 429  | `ai-user-limit`, `ai-server-limit` | Kullanıcının / sunucunun günlük yapay zekâ yorumu hakkı doldu. |
@@ -259,6 +260,7 @@ iptal edilir.
 - `verify-email`, `reset-password`: 10 (`IOC_WEB_CODE_RATE_LIMIT_PER_MIN`)
 - `login`: mevcut 10.
 - `/reports/{id}/ai-comment`: 5 (sabit).
+- `/me/provider-usage/{provider}/refresh`: hesap ve provider başına 10 dakikada bir dış istek.
 - `/admin/users/{id}/sessions/revoke`, `/password-reset` ve `/mfa/reset` (toplam): 5; `/admin/audit/export`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 
 ## Yapılandırma (backend)
@@ -702,3 +704,48 @@ sınırları ve HTTP 429 duraklamaları key başınadır: bir kullanıcının ko
 başka bir kullanıcıyı etkilemez (bkz.
 [Rate Limiter](../features/rate-limiter.md)). Key'ler AES-256-GCM ile
 şifrelenir (`IOC_WEB_PROVIDER_KEY_ENCRYPTION_KEY`).
+
+## Provider kullanımı
+
+Kullanıcının kendi key'iyle **gerçekten gönderilen** istekler hesap ve provider
+başına sayılır: analizler, otomatik tekrarlar ve kaydedilmiş key'in doğrulama
+istekleri. Önbellekten gelen sonuç ve hiç gönderilemeyen istek sayılmaz.
+
+| Uç nokta | Yetki | Yanıt |
+|----------|-------|-------|
+| `GET /me/provider-usage` | kayıtlı hesap | **200** `{ "providers": ProviderUsage[6] }` — dış istek atmaz |
+| `POST /me/provider-usage/{provider}/refresh` | `user` / `analyst`; yalnızca `virustotal`, `zerobounce` (diğerleri 422) | **200** `ProviderUsage` + `{ "refreshed": bool, "next_refresh_at": "…Z" \| null }` |
+| `GET /admin/users/{id}/usage` | `manager` | **200** `{ "id", "day", "providers": [{ "provider", "requests_today", "requests_this_month" }], "ai_comments_today" }` |
+
+`ProviderUsage`:
+```json
+{ "provider": "virustotal", "name": "VirusTotal", "key_configured": true,
+  "used": 42, "limit": 500, "remaining": 458, "period": "day | month | credits",
+  "resets_at": "…Z" | null, "source": "provider | counted" | null,
+  "measured_at": "…Z" | null, "requests_today": 12 }
+```
+Bilinmeyen değer 0 değil `null` olur. `source: "counted"` bizim sayacımızdır:
+key'in başka yerde harcadığı istekleri görmez. `measured_at` yalnızca
+`source: "provider"` iken dolu.
+
+| Provider | Kaynak |
+|----------|--------|
+| AbuseIPDB | Analiz yanıtındaki `X-RateLimit-*` başlıkları (ek istek yok). `X-RateLimit-Reset` yoksa sonraki 00:00 UTC. Ölçüm yoksa veya süresi dolduysa sayaç, sınır `null`. |
+| VirusTotal | Yenileme ucunun okuduğu günlük kota, yalnızca okunduğu UTC günü boyunca; yoksa sayaç / 500. Okumadan sonra gönderilen her istek `used` değerini artırır, `remaining` değerini azaltır (0'ın altına inmez); `source` `provider` kalır, `measured_at` son okumanın zamanıdır. Yeni okuma gerçek değeri üstüne yazar. |
+| ZeroBounce | Yenileme ucunun okuduğu kalan kredi; `used`, `limit`, `resets_at` `null`. Hiç okunmadıysa `remaining` ve `source` da `null`. |
+| CrowdSec | Yalnızca sayaç, ayda 120. Ayın UTC takvim ayı olduğu **varsayımdır**. |
+| Shodan, OTX | Yalnızca bugünkü sayı; `limit` ve `remaining` `null`. |
+
+**Yenileme.** Son deneme (başarısız olanlar dahil) 10 dakikadan yeniyse dışarı
+istek atılmaz: `refreshed: false` ve kayıtlı değer döner. VirusTotal okunamazsa
+veya dakikalık sınırda sıra yoksa beklenmez, sayaç gösterilir. Hatalar: 409
+`provider-key-not-configured`, 422 `provider-key-invalid` (ZeroBounce key'i
+geçersiz sayıyor; kayıtlı key'in durumu değişmez), 503 `provider-unreachable`
+(yalnızca ZeroBounce), 403 `admin-analysis-not-allowed`.
+
+- Key silinince veya farklı bir key kaydedilince eski kullanım bilgisi silinir;
+  aynı key yeniden kaydedilirse kalır. Eski key'le süren analiz yeni key'e yazmaz.
+- Kaydedilmeyen (reddedilen) key'in denemesi hiçbir key'e sayılmaz.
+- Yönetici görünümünde IOC, key veya key'in son 4 karakteri yoktur; `admin`
+  hesapları için 403 `admin-protected`.
+- Günlük sayılar 62 gün saklanır.

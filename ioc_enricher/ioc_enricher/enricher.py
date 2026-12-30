@@ -35,6 +35,7 @@ from .providers import (
     CrowdSecProvider,
     ZeroBounceProvider,
 )
+from .providers.usage import UsageMeter
 from .reports.generator import ReportGenerator
 from .utils.cache import Cache
 from .utils.config import Config
@@ -180,6 +181,7 @@ class IOCEnricher:
         cache_namespace: Optional[str] = None,
         refresh: bool = False,
         allow_lookup: Optional[Callable[[], bool]] = None,
+        usage: Optional[UsageMeter] = None,
     ) -> EnrichmentResult:
         """
         Run the full enrichment pipeline for a single IOC.
@@ -202,6 +204,7 @@ class IOCEnricher:
             refresh:     Do not read the cache, but store the new result.
             allow_lookup: Asked before a full lookup when the cache has no
                          entry; False raises :class:`LookupNotAllowedError`.
+            usage:       Told about every request sent with *credentials*.
 
         A cached result with missing provider answers (rate limit, timeout,
         temporary error) is completed: only those providers are asked, once
@@ -245,7 +248,7 @@ class IOCEnricher:
 
         # 3. Without the cache: one full lookup, nothing stored
         if not use_cache:
-            return self._look_up(ioc, own_keys, strict, save_report=save_report)
+            return self._look_up(ioc, own_keys, strict, save_report=save_report, usage=usage)
 
         cache_key = _cache_key(ioc.value, cache_namespace)
         with self._entry_locks.hold(
@@ -257,7 +260,7 @@ class IOCEnricher:
                 if not result:
                     raise EntryBusyError("Another request is looking this IOC up.")
                 log.info("Entry busy — returning the stored result for %s", ref)
-                self._complete(result, cache_key, own_keys, strict, ask=False)
+                self._complete(result, cache_key, own_keys, strict, ask=False, usage=usage)
                 return result
 
             # 4. Cache lookup, completing what is missing
@@ -266,14 +269,14 @@ class IOCEnricher:
                 result = self._from_cache(cached, ioc.value, ioc.ioc_type, cache_key)
                 if result is not None:
                     log.info("Cache hit — returning cached result for %s", ref)
-                    self._complete(result, cache_key, own_keys, strict)
+                    self._complete(result, cache_key, own_keys, strict, usage=usage)
                     return result
 
             # 5. Full lookup
             if allow_lookup is not None and not allow_lookup():
                 raise LookupNotAllowedError("No cached result and no lookup allowed.")
             return self._look_up(
-                ioc, own_keys, strict, cache_key=cache_key, save_report=save_report,
+                ioc, own_keys, strict, usage=usage, cache_key=cache_key, save_report=save_report,
                 newer_than=started if refresh else None,
             )
 
@@ -316,7 +319,7 @@ class IOCEnricher:
 
     @contextmanager
     def _providers_for(
-        self, own_keys: Mapping[str, str], strict: bool
+        self, own_keys: Mapping[str, str], strict: bool, usage: Optional[UsageMeter] = None
     ) -> Iterator[ProviderAggregator]:
         """The aggregator a caller's lookups run on."""
         if not strict:
@@ -324,7 +327,10 @@ class IOCEnricher:
             return
         # A one-request aggregator: shut its worker pool down after use
         # (calls past the deadline finish on their own, then the threads go).
-        aggregator = self._aggregator_for(own_keys)
+        aggregator = (
+            self._aggregator_for(own_keys) if usage is None
+            else self._aggregator_for(own_keys, usage)
+        )
         try:
             yield aggregator
         finally:
@@ -339,11 +345,12 @@ class IOCEnricher:
         cache_key: Optional[str] = None,
         save_report: Optional[str] = None,
         newer_than: Optional[datetime] = None,
+        usage: Optional[UsageMeter] = None,
     ) -> EnrichmentResult:
         """Ask every provider, analyse the answers and store them (*cache_key*)."""
         start = time.monotonic()
         cacheable = cache_key is not None and getattr(self._cache, "usable", True)
-        with self._providers_for(own_keys, strict) as aggregator:
+        with self._providers_for(own_keys, strict, usage) as aggregator:
             provider_results = aggregator.query(ioc.value, ioc.ioc_type)
             for pr in provider_results.values():
                 completion.count_attempt(pr)
@@ -436,7 +443,7 @@ class IOCEnricher:
 
     def _complete(
         self, result: EnrichmentResult, cache_key: str, own_keys: Mapping[str, str], strict: bool,
-        *, ask: bool = True,
+        *, ask: bool = True, usage: Optional[UsageMeter] = None,
     ) -> None:
         """
         Ask the due pending providers of a cached *result*, bring everything
@@ -448,7 +455,7 @@ class IOCEnricher:
         ref = ioc_ref(result.ioc, result.ioc_type)
         changed = False
         if any(completion.missing_state(pr) is not None for pr in results.values()):
-            with self._providers_for(own_keys, strict) as aggregator:
+            with self._providers_for(own_keys, strict, usage) as aggregator:
                 due = completion.due_providers(
                     results, aggregator.slot_state, _utc_now(),
                     max_wait=Config.RATE_LIMIT_MAX_WAIT_SECONDS,
@@ -643,13 +650,18 @@ class IOCEnricher:
             "API Key'lerim sayfasından birini ekleyip doğrulayın."
         )
 
-    def _aggregator_for(self, own_keys: Mapping[str, str]) -> ProviderAggregator:
+    def _aggregator_for(
+        self, own_keys: Mapping[str, str], usage: Optional[UsageMeter] = None
+    ) -> ProviderAggregator:
         """A one-request aggregator with the user's own keys only (strict mode)."""
         providers = []
         for provider_id, _server_key, cls in self._provider_candidates():
             key = own_keys.get(provider_id)
             if key:
-                providers.append(cls(api_key=key, timeout=self._config.REQUEST_TIMEOUT))
+                provider = cls(api_key=key, timeout=self._config.REQUEST_TIMEOUT)
+                if usage is not None:
+                    provider.on_sent = usage.for_provider(provider_id)
+                providers.append(provider)
         return ProviderAggregator(
             providers=providers,
             max_workers=self._config.MAX_CONCURRENT_REQUESTS,

@@ -19,7 +19,9 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Callable, Dict, List, Tuple
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 from ....models.result import ProviderStatus
 from ....providers import (
@@ -31,6 +33,7 @@ from ....providers import (
     ZeroBounceProvider,
 )
 from ....providers.base import call_deadline
+from ....providers.usage import OnSent
 from ....utils.config import Config
 
 log = logging.getLogger("ioc_enricher.web.auth")
@@ -85,6 +88,19 @@ _INVALID_IS_403 = frozenset({"crowdsec", "otx"})
 _UNREACHABLE = frozenset({"timeout", "dns", "tls", "proxy", "connection"})
 
 
+_on_sent: ContextVar[Optional[OnSent]] = ContextVar("provider_key_check_on_sent", default=None)
+
+
+@contextmanager
+def counting(on_sent: OnSent) -> Iterator[None]:
+    """Report the requests of the checks made inside the block to *on_sent*."""
+    token = _on_sent.set(on_sent)
+    try:
+        yield
+    finally:
+        _on_sent.reset(token)
+
+
 def check_provider_key(provider: str, api_key: str) -> str:
     """Try *api_key* against *provider*; return a stored key status or
     :data:`NOT_SENT`. Never raises and never takes longer than
@@ -95,8 +111,11 @@ def check_provider_key(provider: str, api_key: str) -> str:
     answer: List[Tuple[str, str]] = []
     # requests bounds the connection and each read, not name resolution or
     # the total, so the check runs in a thread that can be left behind.
+    on_sent = _on_sent.get()
     worker = threading.Thread(
-        target=lambda: answer.append(_probe(provider, api_key, start + _REQUEST_SECONDS)),
+        target=lambda: answer.append(
+            _probe(provider, api_key, start + _REQUEST_SECONDS, on_sent)
+        ),
         name=f"provider-key-check-{provider}", daemon=True,
     )
     worker.start()
@@ -110,12 +129,15 @@ def check_provider_key(provider: str, api_key: str) -> str:
     return status
 
 
-def _probe(provider: str, api_key: str, deadline: float) -> Tuple[str, str]:
+def _probe(
+    provider: str, api_key: str, deadline: float, on_sent: Optional[OnSent] = None
+) -> Tuple[str, str]:
     """``(status, kind of failure)`` of one request to *provider*."""
     cls, method, *args = _PROBES[provider]
     try:
         client = cls(api_key=api_key, timeout=Config.REQUEST_TIMEOUT, http_retries=0)
         client.slot_wait_seconds = _SLOT_WAIT_SECONDS
+        client.on_sent = on_sent
         with call_deadline(deadline):
             result = getattr(client, method)(*args)
     except Exception as exc:  # noqa: BLE001 — a check must never raise

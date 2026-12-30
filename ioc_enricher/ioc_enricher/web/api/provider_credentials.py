@@ -20,16 +20,19 @@ from __future__ import annotations
 
 import hashlib
 import logging
+from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Dict, Optional
+from typing import Dict, Iterator, Optional
 
 from fastapi import Depends, Request
 
+from ...providers.usage import UsageMeter
 from ...web.settings import WebSettings
 from .deps import get_settings
 from .security.account_store import AccountStoreUnavailable
 from .security.auth import AuthForbiddenError, AuthUnavailableError, Principal
 from .security.provider_key_vault import VaultError
+from .security.provider_usage import ProviderUsageStore
 from .security.user_auth import (
     account_store,
     get_current_user,
@@ -68,6 +71,18 @@ class EnrichmentCredentials:
 
     credentials: Optional[Dict[str, str]] = field(repr=False)
     cache_namespace: str
+    # Counts the requests sent with *credentials* (None: the server keys).
+    usage: Optional[UsageMeter] = field(default=None, repr=False, compare=False)
+
+    @contextmanager
+    def metered(self) -> Iterator[Dict[str, UsageMeter]]:
+        """The service's ``usage`` argument; stores the counts at the end,
+        in one write, whatever happened to the enrichment."""
+        try:
+            yield {} if self.usage is None else {"usage": self.usage}
+        finally:
+            if self.usage is not None:
+                self.usage.flush()
 
 
 def enrichment_credentials(
@@ -115,7 +130,10 @@ def enrichment_credentials(
             )
     if not credentials:
         raise ProviderKeyRequiredError(_NO_VERIFIED_KEY)
-    return EnrichmentCredentials(credentials, own_key_namespace(user.account_id, versions))
+    return EnrichmentCredentials(
+        credentials, own_key_namespace(user.account_id, versions),
+        ProviderUsageStore(store).meter(user.account_id, versions),
+    )
 
 
 def own_key_namespace(account_id: int, versions: Dict[str, bytes]) -> str:

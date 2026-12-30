@@ -6,11 +6,13 @@ Docs: https://docs.abuseipdb.com/
 """
 from __future__ import annotations
 
-from typing import Any, Dict, FrozenSet, List
+import time
+from typing import Any, Dict, FrozenSet, List, Optional
 
 from ..models import IOCType, ProviderResult
 from ._fields import InvalidResponse, count, flag, required_count, text, text_list
 from .base import BaseProvider
+from .usage import QuotaReading
 
 # Report category ids: https://www.abuseipdb.com/categories lists 1-23; the
 # bound leaves room for categories AbuseIPDB adds later.
@@ -22,6 +24,14 @@ def _categories(value: Any) -> List[int]:
     if not isinstance(value, list):
         return []
     return [c for c in (count(v, _MAX_CATEGORY) for v in value) if c]
+
+
+_DAY_SECONDS = 86_400
+
+
+def _header_number(headers: Any, name: str) -> Optional[int]:
+    value = str(headers.get(name) or "").strip()
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 12 else None
 
 
 class AbuseIPDBProvider(BaseProvider):
@@ -42,6 +52,19 @@ class AbuseIPDBProvider(BaseProvider):
             "Key": self._api_key,
             "Accept": "application/json",
         }
+
+    def _quota_reading(self, headers: Any) -> Optional[QuotaReading]:
+        """The daily quota from ``X-RateLimit-*``. Without a usable
+        ``X-RateLimit-Reset`` it ends at the next 00:00 UTC."""
+        limit = _header_number(headers, "X-RateLimit-Limit")
+        remaining = _header_number(headers, "X-RateLimit-Remaining")
+        if limit is None or remaining is None or remaining > limit:
+            return None
+        now = int(time.time())
+        resets_at = _header_number(headers, "X-RateLimit-Reset")
+        if resets_at is None or not now < resets_at <= now + 2 * _DAY_SECONDS:
+            resets_at = (now // _DAY_SECONDS + 1) * _DAY_SECONDS
+        return QuotaReading(limit, limit - remaining, remaining, resets_at)
 
     def lookup_ip(self, ip: str) -> ProviderResult:
         """Check IP reputation and abuse reports."""

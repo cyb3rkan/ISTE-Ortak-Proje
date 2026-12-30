@@ -65,9 +65,11 @@ from ..security.provider_key_check import (
     NOT_SENT,
     PROVIDER_NAMES,
     ProviderKeyChecker,
+    counting,
     server_key_configured,
 )
 from ..security.provider_key_vault import ProviderKeyVault, VaultError
+from ..security.provider_usage import ProviderUsageStore
 from ..security.user_auth import (
     ROLE_ADMIN,
     AuthenticatedUser,
@@ -302,7 +304,11 @@ def save_key(
     if refused is not None:
         return refused
     checker: ProviderKeyChecker = request.app.state.provider_key_checker
-    status = checker(provider, payload.api_key)
+    # Stored only once the key itself is: a refused key's request counts for none.
+    version: Dict[str, bytes] = {}
+    meter = ProviderUsageStore(store).meter(user.account_id, version)
+    with counting(meter.for_provider(provider)):
+        status = checker(provider, payload.api_key)
     if status != "verified":
         log.info(
             "provider-key-not-saved user_id=%s provider=%s status=%s",
@@ -332,6 +338,8 @@ def save_key(
             "Kayıtlı key bu sırada değişti; yeni key kaydedilmedi. Sayfayı yenileyip "
             "yeniden deneyin."
         )
+    version[provider] = nonce
+    meter.flush()
     log.info("provider-key-saved user_id=%s provider=%s", user.account_id, provider)
     return _view(provider, record)
 
@@ -364,7 +372,10 @@ def check_key(
             if refused is not None:
                 return refused
             checker: ProviderKeyChecker = request.app.state.provider_key_checker
-            status = checker(provider, plaintext)
+            meter = ProviderUsageStore(store).meter(user.account_id, {provider: record.nonce})
+            with counting(meter.for_provider(provider)):
+                status = checker(provider, plaintext)
+            meter.flush()
     if status == NOT_SENT:
         raise _busy()
     log.info("provider-key-checked user_id=%s provider=%s status=%s", user.account_id, provider, status)

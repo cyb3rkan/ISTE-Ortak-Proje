@@ -138,6 +138,7 @@ class FakeService:
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
         audience: Optional[str] = None,
+        usage: Any = None,
     ) -> EnrichmentDTO:
         self.report_owners.append(owner)
         self.audiences.append(audience)
@@ -184,6 +185,7 @@ class FakeService:
         cache_namespace: Optional[str] = None,
         owner: Optional[str] = None,
         audience: Optional[str] = None,
+        usage: Any = None,
     ) -> BatchEnrichResponse:
         self.report_owners.append(owner)
         self.audiences.append(audience)

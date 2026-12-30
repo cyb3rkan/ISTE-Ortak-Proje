@@ -47,6 +47,7 @@ from .routers import (
     me,
     mfa,
     provider_keys,
+    provider_usage,
     providers,
     reports,
 )
@@ -305,6 +306,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     app.include_router(cache.router, prefix=settings.api_prefix)
     app.include_router(reports.router, prefix=settings.api_prefix)
     app.include_router(ai_comments.router, prefix=settings.api_prefix)
+    app.include_router(provider_usage.router, prefix=settings.api_prefix)
 
     # ------------------------------------------------------------------
     # Exception handlers (after routers — handlers are registered globally

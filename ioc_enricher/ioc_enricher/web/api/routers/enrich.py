@@ -61,11 +61,12 @@ def enrich_single(
     audience = audience_for(principal)
     late = _LateCharge(request, principal.subject)
     try:
-        dto = service.enrich_single(
-            payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
-            owner=principal.subject, audience=audience,
-            **({"allow_lookup": late} if cached else {}),
-        )
+        with own.metered() as metered:
+            dto = service.enrich_single(
+                payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
+                owner=principal.subject, audience=audience,
+                **({"allow_lookup": late} if cached else {}), **metered,
+            )
     except LookupBusyError as exc:
         if not cached:
             refund_ioc_units(request, 1, principal.subject)
@@ -105,13 +106,14 @@ def enrich_batch(
     if rejected is not None:
         return rejected
     audience = audience_for(principal)
-    response = service.enrich_batch(
-        payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
-        owner=principal.subject, audience=audience,
-        **({
-            "cached": cached, "allow_lookup": _LateCharge(request, principal.subject),
-        } if cached else {}),
-    )
+    with own.metered() as metered:
+        response = service.enrich_batch(
+            payload, credentials=own.credentials, cache_namespace=own.cache_namespace,
+            owner=principal.subject, audience=audience,
+            **({
+                "cached": cached, "allow_lookup": _LateCharge(request, principal.subject),
+            } if cached else {}), **metered,
+        )
     providers = _own_key_providers(own)
     response = response.model_copy(update={
         "results": [

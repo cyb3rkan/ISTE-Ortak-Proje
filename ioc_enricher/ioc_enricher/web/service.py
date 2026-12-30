@@ -22,6 +22,7 @@ from ..enricher import _PROVIDER_NAMES, EntryBusyError, IOCEnricher, LookupNotAl
 from ..models.ioc import IOCType
 from ..models.result import EnrichmentResult
 from ..providers import base as provider_base
+from ..providers.usage import UsageMeter
 from ..reports.generator import ReportGenerator
 from ..utils.config import Config
 from ..utils.logger import get_logger, ioc_ref
@@ -157,6 +158,7 @@ class EnrichmentService:
         owner: Optional[str] = None,
         audience: Optional[str] = None,
         allow_lookup: Optional[Callable[[], bool]] = None,
+        usage: Optional[UsageMeter] = None,
     ) -> EnrichmentDTO:
         """
         Tek bir IOC'yi zenginleştirir ve web için güvenli bir DTO döner.
@@ -169,6 +171,7 @@ class EnrichmentService:
         *allow_lookup*: önbellekten sunulacağı varsayılan (kotadan düşülmemiş)
         IOC için kayıt kaybolmuşsa, tam sorgudan önce sorulur; False ise
         :class:`LookupQuotaExceededError`.
+        *usage*: *credentials* ile gerçekten gönderilen istekleri sayar.
         """
         request_id = uuid.uuid4().hex
 
@@ -178,6 +181,8 @@ class EnrichmentService:
         own_keys: Dict[str, Any] = {}
         if credentials:
             own_keys["credentials"] = credentials
+            if usage is not None:
+                own_keys["usage"] = usage
         if cache_namespace:
             own_keys["cache_namespace"] = cache_namespace
         if allow_lookup is not None:
@@ -238,6 +243,7 @@ class EnrichmentService:
         audience: Optional[str] = None,
         cached: AbstractSet[str] = frozenset(),
         allow_lookup: Optional[Callable[[], bool]] = None,
+        usage: Optional[UsageMeter] = None,
     ) -> BatchEnrichResponse:
         """
         Enrich up to 50 IOCs. Partial failures are reported per-item; the
@@ -289,6 +295,7 @@ class EnrichmentService:
                     sub_req, credentials=credentials, cache_namespace=cache_namespace,
                     owner=owner, audience=audience,
                     **({"allow_lookup": allow_lookup} if value in cached else {}),
+                    **({} if usage is None else {"usage": usage}),
                 ), None
             except LookupBusyError as exc:
                 return None, {"ioc": value, "error_type": "busy", "message": str(exc)}

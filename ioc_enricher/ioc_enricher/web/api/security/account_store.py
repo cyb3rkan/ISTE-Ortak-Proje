@@ -1705,6 +1705,7 @@ class AccountStore:
         self._check_provider(provider)
 
         def op(conn: sqlite3.Connection) -> None:
+            self._forget_other_key(conn, user_id, provider, fingerprint)
             conn.execute(
                 "INSERT INTO provider_keys (user_id, provider, nonce, ciphertext, last4, "
                 "fingerprint, status, checked_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, "
@@ -1720,6 +1721,23 @@ class AccountStore:
             self._run(op, create=True)
         except sqlite3.IntegrityError as exc:
             raise ProviderKeyInUse() from exc
+
+    @staticmethod
+    def _forget_other_key(
+        conn: sqlite3.Connection, user_id: int, provider: str, fingerprint: Optional[str]
+    ) -> None:
+        """Delete the counts and quota of the stored key, in the transaction
+        that replaces or deletes it, unless the new key (*fingerprint*) is the
+        same one."""
+        if fingerprint is not None and conn.execute(
+            "SELECT 1 FROM provider_keys WHERE user_id = ? AND provider = ? AND fingerprint = ?",
+            (user_id, provider, fingerprint),
+        ).fetchone():
+            return
+        for table in ("provider_usage_daily", "provider_quota"):
+            conn.execute(
+                f"DELETE FROM {table} WHERE user_id = ? AND provider = ?", (user_id, provider)
+            )
 
     def provider_key_holder(self, provider: str, fingerprint: str) -> Optional[int]:
         """The account that stores the key with this *fingerprint*, if any."""
@@ -1756,6 +1774,13 @@ class AccountStore:
                     "ON CONFLICT (user_id, provider) DO NOTHING",
                     (provider, nonce, ciphertext, last4, fingerprint, now, now, user_id),
                 ).rowcount)
+            if not conn.execute(
+                "SELECT 1 FROM provider_keys WHERE user_id = ? AND provider = ? AND nonce = ? "
+                f"AND ciphertext = ? AND {_OWNER_NOT_ADMIN}",
+                (user_id, provider, replaces.nonce, replaces.ciphertext),
+            ).fetchone():
+                return False
+            self._forget_other_key(conn, user_id, provider, fingerprint)
             return bool(conn.execute(
                 "UPDATE provider_keys SET nonce = ?, ciphertext = ?, last4 = ?, "
                 "fingerprint = ?, status = 'verified', checked_at = ?, updated_at = ? "
@@ -1822,13 +1847,15 @@ class AccountStore:
 
     def delete_provider_key(self, user_id: int, provider: str) -> bool:
         self._check_provider(provider)
-        return bool(self._run(
-            lambda conn: conn.execute(
+
+        def op(conn: sqlite3.Connection) -> int:
+            self._forget_other_key(conn, user_id, provider, None)
+            return conn.execute(
                 "DELETE FROM provider_keys WHERE user_id = ? AND provider = ?",
                 (user_id, provider),
-            ).rowcount,
-            default=0,
-        ))
+            ).rowcount
+
+        return bool(self._run(op, default=0))
 
     # ------------------------------------------------------------------
     # One-time codes

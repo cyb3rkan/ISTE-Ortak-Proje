@@ -27,6 +27,7 @@ from urllib3.util.retry import Retry
 from ..models import IOCType, ProviderResult, ProviderStatus
 from ..utils.logger import get_logger
 from ..utils.rate_limiter import RateLimiter, credential_id, retry_after_seconds
+from .usage import OnSent, QuotaReading
 
 log = get_logger(__name__)
 
@@ -62,13 +63,7 @@ def network_failure_kind(exc: BaseException) -> str:
     timeout can arrive as a ``ConnectionError``), so the whole chain is read;
     only exception types are looked at, never their text.
     """
-    chain, queue = [], [exc]
-    while queue and len(chain) < 20:
-        item = queue.pop(0)
-        if not isinstance(item, BaseException) or any(item is seen for seen in chain):
-            continue
-        chain.append(item)
-        queue.extend([getattr(item, "reason", None), item.__cause__, item.__context__, *item.args])
+    chain = _causes(exc)
 
     def has(*types: type) -> bool:
         return any(isinstance(item, types) for item in chain)
@@ -87,6 +82,40 @@ def network_failure_kind(exc: BaseException) -> str:
     if has(requests.exceptions.SSLError, urllib3.exceptions.SSLError, ssl.SSLError):
         return "tls"
     return "connection"
+
+
+def _causes(exc: BaseException) -> list:
+    """*exc* and every exception it wraps."""
+    chain, queue = [], [exc]
+    while queue and len(chain) < 20:
+        item = queue.pop(0)
+        if not isinstance(item, BaseException) or any(item is seen for seen in chain):
+            continue
+        chain.append(item)
+        queue.extend([getattr(item, "reason", None), item.__cause__, item.__context__, *item.args])
+    return chain
+
+
+#: Failures before a connection existed: no request reached the provider.
+_NEVER_CONNECTED = (
+    socket.gaierror, ssl.SSLError, ConnectionRefusedError,
+    requests.exceptions.ConnectTimeout, requests.exceptions.SSLError,
+    requests.exceptions.ProxyError, urllib3.exceptions.NewConnectionError,
+    urllib3.exceptions.ConnectTimeoutError, urllib3.exceptions.SSLError,
+    urllib3.exceptions.ProxyError,
+)
+
+
+def _reached(exc: BaseException) -> bool:
+    return not any(isinstance(item, _NEVER_CONNECTED) for item in _causes(exc))
+
+
+def _requests_sent(resp: Any) -> int:
+    """HTTP requests behind *resp*: itself and the ones urllib3 repeated."""
+    history = getattr(getattr(getattr(resp, "raw", None), "retries", None), "history", ())
+    if not isinstance(history, tuple):
+        return 1
+    return 1 + sum(h.error is None or _reached(h.error) for h in history)
 
 
 class _CircuitState:
@@ -196,6 +225,8 @@ class BaseProvider(ABC):
         #: breaker or the deadline held it back), "monthly_quota" (an earlier
         #: 429 said it is used up) or a :func:`network_failure_kind`.
         self.last_outcome: Optional[str] = None
+        #: Told about every request really sent (see ``providers.usage``).
+        self.on_sent: Optional[OnSent] = None
         # Rate-limit bucket identity: a keyed digest, never the key itself.
         self._limit_credential = credential_id(api_key)
         self._timeout = timeout
@@ -382,6 +413,7 @@ class BaseProvider(ABC):
             )
             elapsed = time.monotonic() - start
             self.last_outcome = f"http_{resp.status_code}"
+            self._report_sent(resp=resp)
 
             if resp.status_code == 429 and self.MONTHLY_QUOTA:
                 self._limiter.exhaust(self.name, credential=self._limit_credential)
@@ -478,8 +510,9 @@ class BaseProvider(ABC):
                 response_time=elapsed,
             )
 
-        except requests.exceptions.Timeout:
+        except requests.exceptions.Timeout as exc:
             self.last_outcome = "timeout"
+            self._report_sent(error=exc)
             if capped:
                 # The enrichment deadline, not the provider, cut this short.
                 return ProviderResult(
@@ -499,6 +532,7 @@ class BaseProvider(ABC):
             )
         except requests.exceptions.RequestException as exc:
             self.last_outcome = network_failure_kind(exc)
+            self._report_sent(error=exc)
             # Sanitise the exception message to avoid leaking key material
             safe_msg = self._mask_key(str(exc))[:200]
             self._circuit.record_failure()
@@ -513,6 +547,29 @@ class BaseProvider(ABC):
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _report_sent(self, *, resp: Any = None, error: Optional[BaseException] = None) -> None:
+        """Tell ``on_sent`` what was sent. Never raises: a broken counter or
+        header must not cost the answer. (When the last of urllib3's repeats
+        fails to connect, the ones before it are not known and not counted.)"""
+        if self.on_sent is None:
+            return
+        try:
+            if error is not None:
+                if _reached(error):
+                    self.on_sent(1, None)
+                return
+            try:
+                reading = self._quota_reading(resp.headers)
+            except Exception:  # noqa: BLE001
+                reading = None
+            self.on_sent(_requests_sent(resp), reading)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("%s: request not counted (%s).", self.name, type(exc).__name__)
+
+    def _quota_reading(self, headers: Any) -> Optional[QuotaReading]:
+        """The key's quota as the answer's *headers* state it, if they do."""
+        return None
 
     def _mask_key(self, text: str) -> str:
         """Mask the API key in *text* — raw and in every URL-encoded form a

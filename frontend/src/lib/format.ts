@@ -61,7 +61,7 @@ export function formatNumber(
 ): string {
   if (value === null || value === undefined) return "—";
 
-  return new Intl.NumberFormat().format(value);
+  return new Intl.NumberFormat("tr-TR").format(value);
 }
 
 export function formatPercent(

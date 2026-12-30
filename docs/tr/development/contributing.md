@@ -19,8 +19,8 @@ sağlayıcı eklemeyi ve test ile güvenlik kurallarını anlatır.
 
 ```bash
 # Depoyu kopyalayın
-git clone https://github.com/your-org/ioc-enricher-agent.git
-cd ioc-enricher-agent
+git clone https://github.com/cyb3rkan/ISTE-Ortak-Proje.git
+cd ISTE-Ortak-Proje
 
 # Sanal ortam oluşturun
 python -m venv .venv

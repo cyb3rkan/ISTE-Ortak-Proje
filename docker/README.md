@@ -15,52 +15,46 @@ The frontend's UI auth mode is the build arg `PUBLIC_AUTH_MODE` (`jwt` |
 `disabled`; it becomes `VITE_AUTH_MODE` in the bundle). The host port stays
 `3000` (`3000:8080`).
 
-## Secrets: which file holds what
+## Secrets: one file
 
-Two git-ignored files feed the stack — never commit either:
+The stack reads the git-ignored `.env` in the repository root, copied from
+`.env.example`. Never commit it. It is used twice, so always pass
+`--env-file .env`:
 
-| File | Read by | Holds |
-|------|---------|-------|
-| `docker/.env` | Compose itself (`--env-file docker/.env`), to fill the `${…}` values in `docker-compose.yml` | `IOC_WEB_JWT_SECRET_KEY`, `IOC_WEB_BOOTSTRAP_ADMIN_PASSWORD_HASH`; optionally `IOC_WEB_BOOTSTRAP_ADMIN_USERNAME` / `IOC_WEB_BOOTSTRAP_ADMIN_ROLE` (default `admin`) |
-| `.env` (repository root, copied from `.env.example`) | the backend container (`env_file: ../.env`) — it must exist | provider API keys, AI settings, optional `IOC_WEB_AUTH_ENABLED` / `IOC_WEB_API_KEYS` / `IOC_WEB_ADMIN_API_KEYS` |
+- Compose fills the `${…}` values of `docker-compose.yml` from it (JWT secret,
+  bootstrap administrator). Without `--env-file .env` these become **empty** in
+  the container and `/api/v1/auth/*` answers 503.
+- The backend container receives the remaining values through
+  `env_file: ../.env`.
 
-The JWT secret and the admin hash must come from `docker/.env` (or the
-shell). The compose `environment:` entries take precedence over `env_file`,
-so a value that exists only in the root `.env` is replaced by an empty one.
+`IOC_WEB_REDIS_URL` can stay empty in `.env`: `docker-compose.yml` sets
+`redis://redis:6379/0` itself.
 
 ## Quick start
 
 All commands run from the **repository root**.
 
 ```bash
-# 1. Write a generated JWT secret and the admin password hash straight into
-#    docker/.env. Nothing secret is printed: the password prompt does not
-#    echo, and both values go to the file only.
-python -c "import secrets; print('IOC_WEB_JWT_SECRET_KEY=' + secrets.token_hex(32))" >> docker/.env
-printf "IOC_WEB_BOOTSTRAP_ADMIN_PASSWORD_HASH='%s'\n" \
-  "$(python -m ioc_enricher.web.api.security.password)" >> docker/.env
-chmod 600 docker/.env
-
-# 2. Create the root .env from the example, then add provider keys to it
+# 1. Create .env and fill in the values marked [ZORUNLU] (required); every
+#    generator command is written next to its value.
 cp -n .env.example .env
+chmod 600 .env            # Linux / macOS
 
-# 3. Validate the compose file without printing the resolved secrets
-docker compose --env-file docker/.env -f docker/docker-compose.yml config --quiet
+# 2. Validate the compose file without printing the resolved secrets
+docker compose --env-file .env -f docker/docker-compose.yml config --quiet
 
-# 4. Build + run
-docker compose --env-file docker/.env -f docker/docker-compose.yml up -d --build
+# 3. Build + run
+docker compose --env-file .env -f docker/docker-compose.yml up -d --build
 
 # Frontend:  http://localhost:3000
 # Backend health (proxied): http://localhost:3000/api/v1/health
 
-# 5. Tear down
-docker compose --env-file docker/.env -f docker/docker-compose.yml down
+# 4. Tear down
+docker compose --env-file .env -f docker/docker-compose.yml down
 ```
 
 - The hash is single-quoted because it contains `$` characters, which Compose
   would otherwise try to interpolate.
-- Step 1 appends to `docker/.env`; when rotating, replace the existing lines
-  instead of running it again.
 - Do not hand-pick the secret. Placeholders are refused in every mode;
   values that are short (under 32 characters), repetitive or sequential are
   refused in debug mode and — unless
@@ -126,7 +120,9 @@ docker run -d --name ioc-dev-mailpit -p 127.0.0.1:1025:1025 -p 127.0.0.1:8025:80
 #   IOC_WEB_SMTP_FROM=no-reply@ioc-enricher.test
 ```
 
-Inbox: <http://127.0.0.1:8025>.
+Inbox: <http://127.0.0.1:8025>. `host.docker.internal` resolves on Docker
+Desktop (Windows, macOS); this compose file does not define it on Linux, where
+a real SMTP server is needed.
 
 **Time budgets.** A single enrichment may take ~125 s on the backend
 (providers 60 s + AI 30 s + one rate-limit retry). nginx waits 140 s for
@@ -162,9 +158,8 @@ The default compose profile targets local HTTP. Before exposing publicly:
       backend port or trust networks untrusted clients can reach it from.
 - [ ] Do not set uvicorn `--forwarded-allow-ips`/`FORWARDED_ALLOW_IPS`: client
       identity is resolved by the app's trusted-proxy policy.
-- [ ] Batch budget: `IOC_WEB_BATCH_DEADLINE_SECONDS=25` keeps batch responses
-      inside the browser (30 s) and nginx (60 s) timeouts. Raise all three
-      together if you need longer batches.
+- [ ] Batch budget: keep `IOC_WEB_BATCH_DEADLINE_SECONDS` (120) below the nginx
+      (290 s) and browser (300 s) timeouts; see *Time budgets* above.
 - [ ] Redis has no password and is reachable only on `ioc-net` (no published
       port). If you move it off this private network, enable `requirepass`/TLS
       and put the credentials in `IOC_WEB_REDIS_URL` via the secret store.

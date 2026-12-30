@@ -17,13 +17,11 @@ Only the latest version is actively maintained and receives security patches.
 
 If you discover a security vulnerability, please report it responsibly.
 
-📧 Contact: **security@yourdomain.com**  
-(If you don't have a domain yet, use: yourgithubusername@gmail.com)
-
-> ⚠️ Both addresses above are template placeholders that the maintainer has
-> not replaced yet — they do not reach anyone. Until a real contact is
-> published here, open a GitHub issue that asks for a private contact
-> **without** including any vulnerability details.
+Report it privately through GitHub: open the repository's **Security** tab and
+choose **Report a vulnerability**
+([direct link](https://github.com/cyb3rkan/ISTE-Ortak-Proje/security/advisories/new)).
+Only the maintainers see the report. If the button is not available, open an
+issue that asks for a private contact **without** any vulnerability details.
 
 ### What to include in the report
 
@@ -35,26 +33,16 @@ Please provide:
 - Impact assessment (what an attacker could do)
 - Suggested fix (optional)
 
-### Response timeline
+### Response
 
-- Initial response: **within 48 hours**
-- Status update: **within 5 days**
-- Fix (if confirmed): **as soon as possible depending on severity**
+This is a university group project maintained on a best-effort basis; there is
+no guaranteed response time. Confirmed reports are fixed in order of severity.
 
 ### Disclosure policy
 
 - Please **do not publicly disclose** the vulnerability until it is fixed.
 - Responsible disclosure will be acknowledged.
 - Valid reports may be credited in the project.
-
-### Severity handling
-
-We follow a risk-based approach inspired by **OWASP / CVSS**:
-
-- Critical → Immediate fix
-- High → Priority patch
-- Medium → Scheduled fix
-- Low → Best-effort
 
 ---
 
@@ -74,8 +62,7 @@ React frontend).
 - Prompt injection and malformed output in the optional AI layer (provider
   text reaching the model; the model's reply reaching analysts).
 
-Out of scope: a hardened multi-tenant user store, OAuth/OIDC federation, and
-network-level DDoS mitigation — these are noted as future work.
+Out of scope: OAuth/OIDC federation and network-level DDoS mitigation.
 
 ### Authentication model
 
@@ -90,10 +77,13 @@ Two **independent** auth modes coexist:
   logs `api-key-rejected` with counts only.
 - **Browser — user JWT.** `POST /auth/login` verifies a username + Argon2id
   password hash and returns a short-lived (15 min) HS256 JWT access token plus
-  an httpOnly refresh cookie. Roles: `admin`, `analyst`.
+  an httpOnly refresh cookie. Roles: `user`, `analyst` and `admin` (levels
+  *manager* and *system administrator*); see
+  [Authentication](docs/en/web/authentication.md).
 
 Protected endpoints accept *either* a valid API key *or* a valid user JWT.
-Admin endpoints (`DELETE /cache`) require an admin API key or the admin role.
+`DELETE /cache` requires an admin API key or the system administrator; the
+`/admin/*` routes accept only a signed-in administrator of the right level.
 
 With **neither** mode enabled the API fails closed: protected endpoints answer
 503, admin endpoints 403, and startup logs `auth-not-configured`; `/health`
@@ -243,8 +233,7 @@ die with it.
   `/auth/refresh` compare it with the configured account. A new password
   hash, username or JWT secret therefore signs every session out; the role
   is always read from the current configuration.
-- Reuse is logged (`refresh-token-reuse-rejected`) but does not yet revoke the
-  whole token family.
+- Reuse is logged (`refresh-token-reuse-rejected`).
 
 **Client-side rotation coordination** (`frontend/src/auth/refreshCoordinator.ts`).
 Strict single use is kept on the server — there is *no* grace period and a
@@ -267,9 +256,8 @@ Residual risks (unchanged by this design):
 
 - **Bearer theft:** whoever presents a valid refresh token *first* receives the
   successor; the victim's next refresh then fails (and is logged as reuse).
+  That reuse revokes the whole family, so the thief's session ends as well.
   Mitigations: httpOnly + SameSite cookies, CSRF, HTTPS (`Secure`), 7-day TTL.
-  Family revocation on reuse is a possible future hardening — now that benign
-  client races are eliminated, reuse is a much stronger theft signal.
 - **Lost response:** if the network drops *after* the server committed a
   rotation (or the browser crashes), the user must sign in again (fail-safe).
 - **Degraded coordination:** without Web Locks (non-secure contexts, i.e.
@@ -479,7 +467,7 @@ Only setting *names* are listed here — never values.
 | Item | Status (as of 2026-10-11) |
 | ---- | ------------------------- |
 | Affected settings | `VIRUSTOTAL_API_KEY`, `ABUSEIPDB_API_KEY`, `SHODAN_API_KEY`, `OTX_API_KEY`, `GROQ_API_KEY`, and one `IOC_WEB_*` setting (exact name not preserved in this record). |
-| Provider / AI API keys | **Reported revoked** by the project owner (owner statement). **Not verified** — the repository holds no evidence of the revocation, such as a provider-side confirmation. Treat the keys as compromised until each provider confirms they no longer work. |
+| Provider / AI API keys | **Reported revoked by the project owner; provider confirmation pending.** The repository holds no evidence of the revocation yet. Treat the keys as compromised until each provider confirms they no longer work. |
 | `IOC_WEB_*` secret | **Rotation not verified** — no evidence available to this record. If it was the JWT signing secret (`IOC_WEB_JWT_SECRET_KEY`) and the old value is still in use, anyone holding it could mint valid access/refresh tokens. Rotate it if in doubt; rotating the JWT secret invalidates all existing sessions. |
 | Git history rewrite / remote cleanup | **Not verified.** Rewriting history does not undo an exposure that already happened; revocation is the effective control. |
 | New leak | **No currently identified evidence** (owner statement). This is not proof that no leak exists. |
@@ -519,12 +507,12 @@ described in detail in the sections above:
 | Risk | Kind | Mitigation / guidance |
 | ---- | ---- | --------------------- |
 | Unverified rotation of the historically exposed `IOC_WEB_*` secret | Open item from the incident above | Rotate and record it. |
-| Unverified revocation of the historically exposed provider / AI keys | Open item from the incident above | Confirm at each provider and record it. |
-| Refresh-token theft: whoever presents a valid refresh token first gets the successor once; the victim is then signed out | Inherent to bearer refresh tokens | httpOnly + SameSite cookies, CSRF, HTTPS, 7-day TTL; reuse is logged. Family revocation on reuse is possible future hardening. |
-| Access tokens cannot be revoked one by one before expiry | Accepted | 15-minute lifetime; a new password hash, username or JWT secret ends every session at once. |
+| Historically exposed provider / AI keys: reported revoked by the owner, provider confirmation pending | Open item from the incident above | Confirm at each provider and record the date. |
+| Refresh-token theft: whoever presents a valid refresh token first gets the successor once; the victim is then signed out | Inherent to bearer refresh tokens | httpOnly + SameSite cookies, CSRF, HTTPS, 7-day TTL; reuse is logged and revokes the whole token family. |
+| A stolen access token works until it expires or its session ends | Accepted | 15-minute lifetime; logout, refresh-token reuse and "sign out everywhere" end the session, and a new password hash, username or JWT secret ends every session of the account. |
 | Default settings configure no auth mode | Configuration (fails closed) | Protected endpoints answer 503 and admin endpoints 403 until `IOC_WEB_AUTH_ENABLED` and/or `IOC_WEB_USER_AUTH_ENABLED` is set; startup logs `auth-not-configured`. The no-login development bypass needs debug mode and never opens admin endpoints. |
 | Local docker profile uses HTTP (`Secure` cookies off) and publishes port 3000 on all interfaces | Configuration (local profile) | Keep it on a trusted machine/network; bind to `127.0.0.1` for local use; use HTTPS + `IOC_WEB_REFRESH_COOKIE_SECURE=true` + HSTS before any wider exposure. |
-| Without Redis: rate limits and token revocation are per process and lost on restart | Configuration | Set `IOC_WEB_REDIS_URL` for multi-worker deployments. |
+| Without Redis: rate limits are per process and lost on restart; token revocation is a SQLite file shared by one host | Configuration | Set `IOC_WEB_REDIS_URL` for deployments with several workers or hosts. |
 | Redis outage: refresh fails closed (503); requests that touch Redis get slower while it is down | Accepted (fail-closed by design) | Monitor Redis; users can sign in again once it recovers. |
 | Without HTTPS (non-localhost) or localStorage: cross-tab refresh coordination degrades | Configuration | Serve over HTTPS. |
 | Reports had no per-user ownership; any authenticated principal could read a report by ID | Fixed | A saved report is bound to its creator (`user:<account id>`, `bootstrap:<name>`, or `api_key` shared by all API keys) and anyone else — administrators included — gets 404. Reports saved before this change have no owner and are no longer served over HTTP. |

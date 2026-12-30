@@ -30,11 +30,18 @@
 - [CrowdSec](providers/crowdsec.md) — community IP reputation (max 10 pts)
 - [ZeroBounce](providers/zerobounce.md) — email validation scoring (max 5 pts)
 
+### Web
+- [Web API](web/api.md) — service layer, endpoints, response shape, limits, whose keys are used
+- [Authentication](web/authentication.md) — API keys, browser JWT sessions, roles
+- [Accounts API contract](../tr/security/accounts-api-contract.md) — registration, roles, own keys, usage, AI comment, announcements (Turkish)
+- [Docker deployment](../../docker/README.md)
+
 ### CLI
 - [CLI Usage](cli/usage.md) — commands, flags, output formats, batch processing
 
 ### Security
 - [Security Considerations](security/considerations.md) — threat model, hardening checklist
+- [Secret management](../SECRET_MANAGEMENT.md) — handling and rotating keys
 
 ### Tests
 - [test_validator](tests/test_validator.md) — IOC type detection and validation tests
@@ -44,6 +51,7 @@
 - [test_aggregator_mitre](tests/test_aggregator_mitre.md) — aggregation and MITRE mapping tests
 
 ### Development
+- [Testing and CI](development/testing.md) — commands, coverage gate, CI jobs
 - [Contributing Guide](development/contributing.md) — setup, adding providers, code style
 
 ---
@@ -65,6 +73,9 @@ change them. Read a level together with `evidence_status`: `LOW` with
 ---
 
 ## Provider Weight Reference
+
+The weights may change after the accuracy regression; the code
+(`core/scoring.py`) is authoritative.
 
 | Provider | Max Points | Primary Signal |
 |---|---|---|

@@ -7,11 +7,12 @@
 #   frontend  — nginx serving the SPA + proxying /api to the backend.
 #
 # Usage (from the repository root):
-#   docker compose -f docker/docker-compose.yml config
-#   docker compose -f docker/docker-compose.yml up -d --build
+#   docker compose --env-file .env -f docker/docker-compose.yml config --quiet
+#   docker compose --env-file .env -f docker/docker-compose.yml up -d --build
 #
-# Secrets are read from the root .env file:
-#   ../.env relative to this docker/docker-compose.yml file
+# Secrets are read from the root .env file, twice: --env-file fills the ${...}
+# values below, env_file passes the rest to the backend. Without --env-file .env
+# the JWT secret and the admin hash would be empty.
 #
 # NEVER commit a real .env.
 #

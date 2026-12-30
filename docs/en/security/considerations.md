@@ -210,7 +210,7 @@ this project makes no statement about how providers store or use it.
 | Proxy headers | Ignored | `IOC_WEB_TRUST_PROXY_HEADERS` + `IOC_WEB_TRUSTED_PROXIES`. |
 | HSTS / secure refresh cookie | Off | Enable `IOC_WEB_HSTS_ENABLED` and `IOC_WEB_REFRESH_COOKIE_SECURE` behind HTTPS. |
 
-Full reference: [`README.md`](../../../README.md) and
+Full reference: [Web API](../web/api.md), [Authentication](../web/authentication.md) and
 [`SECURITY.md`](../../../SECURITY.md).
 
 ---

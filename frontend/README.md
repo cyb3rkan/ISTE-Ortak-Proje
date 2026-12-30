@@ -17,6 +17,12 @@ A SOC-style threat-intelligence dashboard:
   client-side Blob. Markdown is shown verbatim, never converted to HTML.
   Every analysis is saved as a JSON report, so the result on screen always has
   its own `report_id`; older markdown reports still open.
+- **Batch tools** — IOCs are extracted from pasted text or a dropped .txt / .csv
+  file (up to 1 MB, read in the browser, never uploaded), defanged notation is
+  refanged, and lines that are not recognised are marked, not dropped. Results
+  download as CSV (cells that could start a spreadsheet formula are escaped).
+- **Recent analyses** — the last 8 of this browser tab, kept in
+  `sessionStorage` per user, never sent to the server, cleared on sign-out.
 - **AI comment on request** — an analysis brings the rule-based summary;
   "Yapay zekâ yorumu al" asks for one comment on the saved report and never
   runs the analysis again. Comments are kept in memory only.
@@ -37,9 +43,12 @@ A SOC-style threat-intelligence dashboard:
 ```bash
 cd frontend
 npm ci                       # exact versions from package-lock.json
-cp .env.example .env.local   # then edit if needed
+cp .env.example .env.local   # backend at http://127.0.0.1:8000, login on
 npm run dev                  # http://127.0.0.1:5173
 ```
+
+Open the app at `http://127.0.0.1:5173`, not `localhost`: the session cookies
+belong to the host name of `VITE_API_BASE_URL`.
 
 Use `npm install` only when you intend to change dependencies — it may
 rewrite `package-lock.json`, which CI and the Docker build install from.
@@ -51,7 +60,7 @@ public bundle):
 
 | Variable             | Values                  | Purpose                         |
 |----------------------|-------------------------|---------------------------------|
-| `VITE_API_BASE_URL`  | URL, or empty           | Backend base URL. Empty = use relative `/api` (Docker/nginx same-origin). |
+| `VITE_API_BASE_URL`  | URL, or empty           | Backend base URL; `npm run dev` needs the full address. Empty = relative `/api`, which works only behind nginx (Docker). |
 | `VITE_AUTH_MODE`     | `disabled` \| `jwt`     | UI auth mode (see below).       |
 
 > ⚠️ **Security.** Never put an API key, admin key, or any secret in `.env`,
@@ -78,7 +87,8 @@ local-development bypass `IOC_WEB_DEBUG=true` and
 - "Sign out" in the topbar calls `POST /auth/logout`, clearing the cookies.
 
 Run the backend with `IOC_WEB_USER_AUTH_ENABLED=true` plus a JWT secret and a
-bootstrap admin (see the root README).
+an account (see the root README). The bootstrap administrator is optional and
+cannot analyse IOCs.
 
 Administrators get their own screens instead of the analysis pages: the
 **manager** ("Kullanıcı Yönetimi": `/`, `/admin/users`, `/announcements`,

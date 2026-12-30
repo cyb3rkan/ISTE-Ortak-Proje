@@ -18,7 +18,24 @@ reply is rejected as a whole if it does not match the expected schema.
 
 ## 2. When the AI layer runs
 
-| Situation | What the result contains | API `ai_analysis` | API `ai_analysis.source` |
+The entry points differ:
+
+- **Web** (`/enrich`, `/enrich/batch`): Groq is **never called automatically**.
+  The result carries the rule-based summary (`source: "deterministic"`). A
+  signed-in `user` or `analyst` can press "Yapay zekâ yorumu al"; the request
+  `POST /reports/{id}/ai-comment` writes one comment from the saved report,
+  without asking the providers again and without changing the score. Daily
+  limits apply per user and per server (defaults 10 and 40), and the system
+  administrator can switch the feature off. `X-API-Key` clients cannot request
+  comments. Contract:
+  [Yapay zekâ yorumu](../../tr/security/accounts-api-contract.md#yapay-zekâ-yorumu)
+  (Turkish).
+- **CLI and Python API**: the layer runs automatically during `enrich()` when
+  it is enabled, as in the table.
+
+`GROQ_API_KEY` is one key for the whole server; users never enter a Groq key.
+
+| Situation (CLI / Python API) | What the result contains | `ai_analysis` | `source` |
 |---|---|---|---|
 | AI disabled (no Groq key, or `AI_PROVIDER=disabled`) | No narrative at all | `null` | — |
 | AI enabled, valid model reply | Model narrative | object | `"ai"` |
@@ -33,8 +50,9 @@ reply is rejected as a whole if it does not match the expected schema.
 
 ## 3. Data sent to Groq (third party)
 
-When the layer is enabled, each enrichment that has usable provider data sends
-one request to `GROQ_BASE_URL` (HTTPS only; plain HTTP is refused). The prompt
+Each AI comment requested on the web, and each CLI / Python enrichment with
+usable provider data while the layer is enabled, sends one request to
+`GROQ_BASE_URL` (HTTPS only; plain HTTP is refused). The prompt
 contains:
 
 - the **IOC value itself** and its type — at most 256 characters, phrases
@@ -90,6 +108,18 @@ AI_PROVIDER=groq
 GROQ_API_KEY=gsk_FAKE_EXAMPLE_KEY
 ```
 
+### Enabling Groq
+
+1. Create a key at [console.groq.com/keys](https://console.groq.com/keys).
+2. Put it in the root `.env` only (`AI_PROVIDER=groq`, `GROQ_API_KEY=`). Never
+   put it in the frontend: every `VITE_` value is public.
+3. Restart the backend. With Docker:
+   `docker compose --env-file .env -f docker/docker-compose.yml up -d --build backend`
+4. Check `GET /api/v1/health`: `"ai_enabled": true` means a Groq key is
+   configured. The response never contains the key, the model or the base URL.
+
+An `OPENAI_API_KEY` in the environment is ignored.
+
 ---
 
 ## 5. Reply validation
@@ -122,11 +152,8 @@ strong evidence (known test files such as EICAR excepted).
   `timestamp`. It may be present on a deterministic result (the call was made
   but its reply was not used). Prompts and completions are never returned.
 
-The web UI (`AIAnalysisPanel`) shows "AI Analizi" with an *AI anlatısı* badge
-for `source="ai"`, and "Deterministik Analiz" with a *Deterministik özet — AI
-kullanılmadı* badge for `source="deterministic"`, hiding the (zero) AI
-confidence; when an audit trail exists it adds a note that the AI reply was not
-used. Results from older backends without `source` show no badge.
+The web UI titles a validated model reply "Yapay zekâ yorumu" and everything
+else "Kural tabanlı özet".
 
 The CLI terminal output labels model-written "why" lines as `(AI narrative)`.
 

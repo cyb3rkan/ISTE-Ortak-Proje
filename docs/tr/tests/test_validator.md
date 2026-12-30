@@ -10,7 +10,7 @@ sağlayıcı çağrılmadan önce geçtiği kapı. Bkz. [IOC Doğrulama](../feat
 
 ## 2. Çalıştırma
 
-Depo kökünden, editable kurulumdan sonra (README, "Running the tests"):
+Depo kökünden, editable kurulumdan sonra ([Test Rehberi](../development/testing.md)):
 
 ```bash
 python -m pytest ioc_enricher/tests/test_validator.py -v

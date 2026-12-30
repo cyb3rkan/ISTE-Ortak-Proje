@@ -22,7 +22,7 @@ veya `insufficient_data` olur):
 | `rate_limited` | Hız bütçesi doldu veya sağlayıcı HTTP 429 döndü (kota) — ağ sorunu değil |
 | Tekrarlayan `error` (çağrı yapılmadan) | 5 ardışık geçici hatadan sonra circuit breaker açıldı; 60 sn sonra tek bir deneme yapılır |
 
-Ayrıntılar: [Rate Limiter, Zaman Aşımları ve Circuit Breaker](tr/features/rate-limiter.md).
+Ayrıntılar: [Rate Limiter, Zaman Aşımları ve Circuit Breaker](../features/rate-limiter.md).
 
 ---
 

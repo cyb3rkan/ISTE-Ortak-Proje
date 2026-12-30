@@ -45,8 +45,7 @@ venv.bak/
 # =====================
 .env
 *.env
-frontend/.env.local
-.env.*.local
+.env.*
 .envrc
 !.env.example
 !**/.env.example
@@ -64,6 +63,7 @@ id_ed25519
 .idea/
 .claude/
 .claude/settings.local.json
+CLAUDE.local.md
 *.swp
 *.swo
 *~

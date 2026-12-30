@@ -111,9 +111,9 @@ Adım adım ayrıntılar, önbellek isabeti davranışı ve Python API:
   başkasını etkilemez) ve süreç içinde paylaşılır; beklemeler
   `RATE_LIMIT_MAX_WAIT_SECONDS` ve süre bütçesiyle sınırlıdır; HTTP 429
   çağıranı uyutmadan yalnızca o key'i duraklatır.
-- CLI `--file`, `enrich_batch()` ve web batch uç noktası IOC'leri art arda
-  işler; web batch ayrıca `IOC_WEB_BATCH_DEADLINE_SECONDS` sonrasında yeni IOC
-  başlatmaz.
+- CLI `--file` ve `enrich_batch()` IOC'leri art arda işler. Web batch aynı anda
+  en fazla `IOC_WEB_BATCH_CONCURRENCY` (varsayılan 3) IOC çalıştırır ve
+  `IOC_WEB_BATCH_DEADLINE_SECONDS` sonrasında yeni IOC başlatmaz.
 
 Ayrıntılar: [Rate Limiter, Zaman Aşımları ve Circuit Breaker](../features/rate-limiter.md).
 
@@ -142,11 +142,12 @@ kümesi bu türü içeren her yapılandırılmış sağlayıcıda çağırır.
 
 Middleware, en dıştan başlayarak: istek gövdesi sınırı → istek kimliği →
 güvenlik başlıkları → istek loglama → hız sınırlama (açıksa) → CORS → GZip.
-`/api/v1` altındaki router'lar: `health`, `auth`, `enrich`, `providers`,
-`cache`, `reports`. Yanıtlar bilinmeyen alanları reddeden DTO'lardan
+`/api/v1` altındaki router'lar: `health`, `auth` (giriş, kayıt), `me` (hesap,
+iki aşamalı doğrulama, kendi key'leri, kullanım), `enrich`, `providers`,
+`cache`, `reports` (yapay zekâ yorumu dahil), `announcement` ve `admin`. Yanıtlar bilinmeyen alanları reddeden DTO'lardan
 oluşturulur; hatalar API'den çıkmadan önce temizlenir. Yapılandırma, kimlik
-doğrulama ve uç nokta listesi kök dizindeki [`README.md`](../../../README.md)
-ve [`SECURITY.md`](../../../SECURITY.md) dosyalarında anlatılır.
+doğrulama ve uç nokta listesi [Web API](../../en/web/api.md),
+[Kimlik doğrulama](../../en/web/authentication.md) (İngilizce) ve [`SECURITY.md`](../../../SECURITY.md) dosyalarında anlatılır.
 
 ---
 

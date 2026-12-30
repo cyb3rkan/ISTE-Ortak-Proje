@@ -5,7 +5,7 @@
 The Python package behind IOC Enricher: a CLI and library that enrich IP
 addresses, domains, URLs, file hashes and e-mail addresses with several
 threat-intelligence providers. The web API and frontend are described in the
-[repository README](../README.md); full documentation is in [`docs/`](../docs/README.md).
+[repository README](../README.md) (Turkish; [English](../README.en.md)); full documentation is in [`docs/`](../docs/README.md).
 
 ---
 
@@ -123,9 +123,9 @@ LOG_LEVEL=INFO
 ```
 
 Templates: the repository-root [`.env.example`](../.env.example) (web,
-provider and AI settings) and [`ioc_enricher/.env.example`](.env.example)
-(provider, AI, cache, report retention, timeout, rate-limit and logging
-settings). Every variable and its default is read in
+provider and AI settings; copy this one) and
+[`ioc_enricher/.env.example`](.env.example) (optional cache, report retention,
+timeout, rate-limit and logging settings to add to it). Every variable and its default is read in
 `ioc_enricher/utils/config.py`; a `.env` is loaded only from the current
 directory.
 
@@ -189,8 +189,9 @@ Type  :  IPV4
 Time  :  2026-10-28 18:10:23 UTC
 
 ──────────────────────────────────────────────────────────────────────
-🎯  RISK SCORE:  0/100  ✅  LOW
+🎯  RISK SCORE:  0/100  ❔  LOW
     Detection Confidence: 0%
+    Evidence: insufficient data — no provider was queried; this score is not a clean verdict.
 ──────────────────────────────────────────────────────────────────────
 
 📊 PROVIDER RESULTS
@@ -201,15 +202,14 @@ Time  :  2026-10-28 18:10:23 UTC
 ⏱️  Completed in 0.00s
 ```
 
-The terminal format does not show the evidence status: this `LOW` means "no
-evidence" (`evidence_status: insufficient_data` in the JSON output), not
-"clean".
+The `Evidence:` line and the ❔ mark say that this `LOW` means "no evidence"
+(`evidence_status: insufficient_data` in the JSON output), not "clean".
 
 ---
 
 ## 📊 Risk scoring
 
-Maximum points per provider:
+Maximum points per provider (they may change after the accuracy regression):
 
 | Provider | Max points | Key signal |
 |----------|-----------|------------|

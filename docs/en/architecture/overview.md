@@ -108,9 +108,9 @@ Step-by-step details, cache-hit behaviour and the Python API:
   back another) and shared by the process; waits are bounded by
   `RATE_LIMIT_MAX_WAIT_SECONDS` and the deadline; HTTP 429 pauses only that
   key without sleeping the caller.
-- CLI `--file`, `enrich_batch()` and the web batch endpoint process IOCs one
-  after another; the web batch also stops starting new IOCs after
-  `IOC_WEB_BATCH_DEADLINE_SECONDS`.
+- CLI `--file` and `enrich_batch()` process IOCs one after another. The web
+  batch runs up to `IOC_WEB_BATCH_CONCURRENCY` (default 3) at once and stops
+  starting new IOCs after `IOC_WEB_BATCH_DEADLINE_SECONDS`.
 
 Details: [Rate Limiter, Timeouts and Circuit Breaker](../features/rate-limiter.md).
 
@@ -139,10 +139,12 @@ IPv6, `lookup_hash` for MD5/SHA1/SHA256) on every configured provider whose
 
 Middleware, outermost first: request body limit → request id → security
 headers → request logging → rate limiting (when enabled) → CORS → GZip.
-Routers under `/api/v1`: `health`, `auth`, `enrich`, `providers`, `cache`,
-`reports`. Responses are built from DTOs that reject unknown fields; errors
+Routers under `/api/v1`: `health`, `auth` (sign-in, registration), `me`
+(account, two-factor, own provider keys, usage), `enrich`, `providers`,
+`cache`, `reports` (with the AI comment), `announcement` and `admin`. Responses are built from DTOs that reject unknown fields; errors
 are sanitised before they leave the API. Configuration, authentication and
-the endpoint list are documented in the root [`README.md`](../../../README.md)
+the endpoint list are documented in [Web API](../web/api.md),
+[Authentication](../web/authentication.md)
 and [`SECURITY.md`](../../../SECURITY.md).
 
 ---

@@ -18,7 +18,22 @@ yanıtı beklenen şemaya uymuyorsa bütünüyle reddedilir.
 
 ## 2. AI katmanı ne zaman çalışır
 
-| Durum | Sonuçta ne var | API `ai_analysis` | API `ai_analysis.source` |
+Giriş noktasına göre değişir:
+
+- **Web** (`/enrich`, `/enrich/batch`): Groq **kendiliğinden çağrılmaz**. Sonuç
+  kural tabanlı özeti taşır (`source: "deterministic"`). Giriş yapmış `user`
+  veya `analyst` "Yapay zekâ yorumu al" düğmesine basabilir;
+  `POST /reports/{id}/ai-comment` isteği kayıtlı rapordan tek bir yorum yazar,
+  sağlayıcıları yeniden sorgulamaz ve skoru değiştirmez. Kullanıcı ve sunucu
+  başına günlük sınır vardır (varsayılan 10 ve 40); sistem yöneticisi özelliği
+  kapatabilir. `X-API-Key` istemcileri yorum isteyemez. Sözleşme:
+  [Yapay zekâ yorumu](../security/accounts-api-contract.md#yapay-zekâ-yorumu).
+- **CLI ve Python API**: katman açıksa `enrich()` sırasında aşağıdaki tabloya
+  göre kendiliğinden çalışır.
+
+`GROQ_API_KEY` sunucu genelinde tek anahtardır; kullanıcılar Groq anahtarı girmez.
+
+| Durum (CLI / Python API) | Sonuçta ne var | `ai_analysis` | `source` |
 |---|---|---|---|
 | AI kapalı (Groq anahtarı yok veya `AI_PROVIDER=disabled`) | Hiç anlatı yok | `null` | — |
 | AI açık, geçerli model yanıtı | Model anlatısı | nesne | `"ai"` |
@@ -34,8 +49,9 @@ olmaz.
 
 ## 3. Groq'a (üçüncü taraf) gönderilen veri
 
-Katman açıkken, kullanılabilir sağlayıcı verisi olan her zenginleştirme
-`GROQ_BASE_URL` adresine bir istek gönderir (yalnızca HTTPS; düz HTTP
+Web'de istenen her yapay zekâ yorumu ve katman açıkken kullanılabilir
+sağlayıcı verisi olan her CLI / Python zenginleştirmesi `GROQ_BASE_URL`
+adresine bir istek gönderir (yalnızca HTTPS; düz HTTP
 reddedilir). İstem şunları içerir:
 
 - **IOC değerinin kendisi** ve türü — en fazla 256 karakter; "ignore
@@ -92,6 +108,18 @@ AI_PROVIDER=groq
 GROQ_API_KEY=gsk_FAKE_EXAMPLE_KEY
 ```
 
+### Groq'u açmak
+
+1. [console.groq.com/keys](https://console.groq.com/keys) adresinde anahtar oluşturun.
+2. Anahtarı yalnızca kökteki `.env` dosyasına yazın (`AI_PROVIDER=groq`,
+   `GROQ_API_KEY=`). Arayüze yazmayın: her `VITE_` değeri herkese açıktır.
+3. Backend'i yeniden başlatın. Docker'da:
+   `docker compose --env-file .env -f docker/docker-compose.yml up -d --build backend`
+4. `GET /api/v1/health` yanıtına bakın: `"ai_enabled": true`, Groq anahtarının
+   yapılandırıldığını gösterir. Yanıtta anahtar, model veya adres yer almaz.
+
+Ortamdaki bir `OPENAI_API_KEY` yok sayılır.
+
 ---
 
 ## 5. Yanıt doğrulama
@@ -123,12 +151,8 @@ aralığındaysa inceleme ister (EICAR gibi bilinen test dosyaları hariç).
   `timestamp`. Deterministik bir sonuçta da bulunabilir (çağrı yapıldı ama
   yanıtı kullanılmadı). İstem ve yanıt metinleri asla döndürülmez.
 
-Web arayüzü (`AIAnalysisPanel`), `source="ai"` için *AI anlatısı* rozetiyle
-"AI Analizi", `source="deterministic"` için *Deterministik özet — AI
-kullanılmadı* rozetiyle "Deterministik Analiz" gösterir ve (sıfır olan) AI
-güven skorunu gizler; audit trail varsa AI yanıtının kullanılmadığını belirten
-bir not ekler. `source` alanı olmayan eski backend sonuçlarında rozet
-gösterilmez.
+Web arayüzü doğrulanmış model yanıtını "Yapay zekâ yorumu", diğer her şeyi
+"Kural tabanlı özet" başlığıyla gösterir.
 
 CLI terminal çıktısı model tarafından yazılan "why" satırlarını
 `(AI narrative)` olarak etiketler.

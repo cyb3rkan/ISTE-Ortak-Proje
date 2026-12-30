@@ -39,7 +39,7 @@ Güvenlik açığı bildirimi ve web API'nin kimlik doğrulama modeli kök dizin
   okunur (`IOC_ENRICHER_DOTENV=<yol>` bir dosya seçer,
   `IOC_ENRICHER_DOTENV=0` yüklemeyi kapatır). Ortamda zaten olan değerler
   önceliklidir. Anahtarlar hiçbir zaman CLI argümanı değildir.
-- `.env`, `../../../frontend/.env.local` ve `.env.*.local` `.gitignore` içindedir. Dosyayı
+- `.env` ve `.env.*` (`.env.example` dışında) `.gitignore` içindedir. Dosyayı
   kısıtlayın: `chmod 600 .env` (Linux/macOS).
 - `.env.example` tüm sırları boş bırakır; `tests/security/test_example_config.py`
   bunu denetler ve `README.md` ile `docker/README.md` içinde düz metin JWT
@@ -216,7 +216,7 @@ kullandığı hakkında bir beyanda bulunmaz.
 | Proxy başlıkları | Yok sayılır | `IOC_WEB_TRUST_PROXY_HEADERS` + `IOC_WEB_TRUSTED_PROXIES`. |
 | HSTS / güvenli refresh çerezi | Kapalı | HTTPS arkasında `IOC_WEB_HSTS_ENABLED` ve `IOC_WEB_REFRESH_COOKIE_SECURE` açın. |
 
-Tam başvuru: [`README.md`](../../../README.md) ve
+Tam başvuru: [Web API](../../en/web/api.md), [Kimlik doğrulama](../../en/web/authentication.md) (İngilizce) ve
 [`SECURITY.md`](../../../SECURITY.md).
 
 ---

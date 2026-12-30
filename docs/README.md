@@ -1,53 +1,24 @@
-# IOC Enricher — Documentation Index
+# IOC Enricher — Belgeler / Documentation
 
-Select your language / Dil seçin:
-
-| Language | Link |
+| Dil / Language | Başlangıç / Start here |
 |---|---|
-| English | [docs/en/README.md](en/README.md) |
 | Türkçe | [docs/tr/README.md](tr/README.md) |
-
----
-
-## Documentation Structure
+| English | [docs/en/README.md](en/README.md) |
 
 ```
 docs/
-├── en/                          # English documentation
-│   ├── README.md                ← Start here (EN)
-│   ├── architecture/
-│   │   └── overview.md          System architecture & pipeline
-│   ├── features/
-│   │   ├── enrichment-engine.md Main pipeline orchestrator
-│   │   ├── ioc-validation.md    Type detection & defanging
-│   │   ├── cache-system.md      Result cache & report retention
-│   │   ├── rate-limiter.md      Rate limits, timeouts, circuit breaker
-│   │   ├── mitre-mapping.md     ATT&CK technique mapping
-│   │   └── ai-analysis.md       Optional Groq narrative layer
-│   ├── scoring/
-│   │   └── risk-scoring.md      0-100 scoring model
-│   ├── providers/
-│   │   ├── overview.md          Capability matrix & base architecture
-│   │   ├── virustotal.md
-│   │   ├── abuseipdb.md
-│   │   ├── shodan.md
-│   │   ├── otx.md
-│   │   ├── crowdsec.md
-│   │   └── zerobounce.md
-│   ├── cli/
-│   │   └── usage.md             Full CLI reference
-│   ├── security/
-│   │   └── considerations.md    Threat model & hardening
-│   ├── tests/
-│   │   ├── test_validator.md
-│   │   ├── test_scoring.md
-│   │   ├── test_cache.md
-│   │   ├── test_providers.md
-│   │   └── test_aggregator_mitre.md
-│   └── development/
-│       └── contributing.md      Dev setup & contribution guide
-│
-└── tr/                          # Türkçe belgeleme
-    ├── README.md                ← Buradan başlayın (TR)
-    └── [EN ile aynı yapı]
+├── en/                    # English
+│   ├── architecture/ features/ scoring/ providers/ cli/ security/ tests/
+│   ├── web/               # Web API and authentication reference
+│   └── development/       # contributing, testing and CI
+├── tr/                    # Türkçe
+│   ├── architecture/ features/ scoring/ providers/ cli/ security/ tests/
+│   ├── troubleshooting/   # ağ bağlantı sorunları
+│   └── development/       # katkı, test rehberi
+├── superpowers/specs/     # kodun gönderme yaptığı iki tasarım kararı
+└── SECRET_MANAGEMENT.md   # handling and rotating secrets
 ```
+
+`tr/` ayrıca iki API sözleşmesi içerir / `tr/` also holds two API contracts:
+[hesaplar](tr/security/accounts-api-contract.md),
+[CrowdSec](tr/providers/crowdsec-api-contract.md).

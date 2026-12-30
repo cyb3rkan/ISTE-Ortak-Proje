@@ -10,8 +10,8 @@ before a provider is called. See [IOC Validation](../features/ioc-validation.md)
 
 ## 2. Run
 
-From the repository root, after the editable install (see the README,
-"Running the tests"):
+From the repository root, after the editable install (see
+[Testing and CI](../development/testing.md)):
 
 ```bash
 python -m pytest ioc_enricher/tests/test_validator.py -v

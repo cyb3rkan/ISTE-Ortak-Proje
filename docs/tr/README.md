@@ -30,11 +30,18 @@
 - [CrowdSec](providers/crowdsec.md) — topluluk IP itibarı (maks. 10 puan)
 - [ZeroBounce](providers/zerobounce.md) — e-posta doğrulama puanlaması (maks. 5 puan)
 
+### Web
+- [Hesap API sözleşmesi](security/accounts-api-contract.md) — kayıt, roller, kendi key'leri, kullanım, yapay zekâ yorumu, duyurular
+- [CrowdSec API sözleşmesi](providers/crowdsec-api-contract.md) — arayüzün göreceği alanlar, eski GreyNoise raporları
+- [Web API](../en/web/api.md) ve [Kimlik doğrulama](../en/web/authentication.md) (İngilizce)
+- [Docker kurulumu](../../docker/README.md) (İngilizce)
+
 ### CLI
 - [CLI Kullanımı](cli/usage.md) — komutlar, bayraklar, çıktı formatları, toplu işleme
 
 ### Güvenlik
 - [Güvenlik Değerlendirmeleri](security/considerations.md) — tehdit modeli, sertleştirme kontrol listesi
+- [Sır yönetimi](../SECRET_MANAGEMENT.md) (İngilizce)
 
 ### Testler
 - [test_validator](tests/test_validator.md) — IOC tür tespiti ve doğrulama testleri
@@ -43,7 +50,11 @@
 - [test_providers](tests/test_providers.md) — sağlayıcı yanıt ayrıştırma testleri
 - [test_aggregator_mitre](tests/test_aggregator_mitre.md) — toplama ve MITRE eşleme testleri
 
+### Sorun giderme
+- [Ağ bağlantı sorunları](troubleshooting/network.md) — proxy, TLS incelemesi, güvenlik duvarı
+
 ### Geliştirme
+- [Test Rehberi](development/testing.md) — komutlar, test kategorileri
 - [Katkı Rehberi](development/contributing.md) — kurulum, sağlayıcı ekleme, kod stili
 
 ---
@@ -65,6 +76,9 @@ birlikte okuyun: `partial` veya `insufficient_data` kanıtlı bir `LOW`,
 ---
 
 ## Sağlayıcı Ağırlık Başvurusu
+
+Ağırlıklar doğruluk regresyonundan sonra değişebilir; geçerli değerler koddadır
+(`core/scoring.py`).
 
 | Sağlayıcı | Maks. Puan | Birincil Sinyal |
 |---|---|---|

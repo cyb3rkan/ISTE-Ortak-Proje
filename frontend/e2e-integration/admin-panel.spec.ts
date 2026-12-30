@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 
 /**
  * Admin panel against the real backend: the mocked suite (e2e/admin-panel)
@@ -131,6 +131,7 @@ test("the panel works with the real API", async ({ page }, testInfo) => {
     await page.getByRole("button", { name: "e2e-pending ayrıntılarını aç" }).click();
     const panel = page.getByTestId("admin-user-panel");
     await expect(panel.getByRole("button", { name: "Hesabı sil" })).toHaveCount(0);
+    await expect(panel.getByTestId("admin-user-usage")).toContainText("Bugünkü yapay zekâ yorumu: 0");
     await panel.getByRole("button", { name: "Oturumları kapat" }).click();
     await panel.getByRole("button", { name: "Evet, oturumları kapat" }).click();
     await expect(panel).toContainText("bütün oturumları kapatıldı");

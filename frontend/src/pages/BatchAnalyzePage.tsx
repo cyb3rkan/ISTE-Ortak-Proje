@@ -13,6 +13,7 @@ import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys
 import { useReportSession } from "@/components/report/useReportAudience";
 import { useAiComments } from "@/hooks/useAiComments";
 import { useBatchCompletion } from "@/hooks/useBatchCompletion";
+import { useProviderUsage } from "@/hooks/useProviderUsage";
 import { useEnrichBatch } from "@/hooks/useEnrichBatch";
 import { useProviders } from "@/hooks/useProviders";
 import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
@@ -55,6 +56,8 @@ export function BatchAnalyzePage() {
   const { data: providerStatus } = useProviders();
   const rpm = vtRequestsPerMinute(providerStatus);
 
+  const { usage, reload: reloadUsage, refresh: refreshUsage } = useProviderUsage();
+
   const { user } = useAuth();
   const owner = user?.username ?? "local";
 
@@ -70,6 +73,15 @@ export function BatchAnalyzePage() {
   }, [data, completion.begin]);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+
+  // The batch, each completed part and each retry (also failed ones) may have spent queries.
+  useEffect(() => {
+    if (view || error || retryError) reloadUsage();
+  }, [view, error, retryError, reloadUsage]);
+  // Only ZeroBounce knows the remaining credit; the server limits how often it is asked.
+  useEffect(() => {
+    if (data?.results.some((r) => r.ioc_type === "email")) refreshUsage("zerobounce", true);
+  }, [data, refreshUsage]);
 
   // Cache page tab log: every batch is one run; its retries join it.
   const quotaRows = view ? listProgress(view.results).monthlyQuota : 0;
@@ -165,6 +177,7 @@ export function BatchAnalyzePage() {
           blockedReasonId={PROVIDER_KEY_GATE_ID}
           keyState={keyStatus.state}
           vtRequestsPerMinute={rpm}
+          usage={usage}
         />
       </Card>
 

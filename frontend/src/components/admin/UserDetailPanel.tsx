@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
-import { isSystemAdmin } from "@/auth/adminLevel";
+import { adminLevel, isSystemAdmin } from "@/auth/adminLevel";
 import { deleteUser, describeAdminError, setUserActive, setUserRole } from "@/auth/adminUsersApi";
 import type { AdminUser, AuthUser } from "@/auth/authTypes";
 import { roleLabel } from "@/auth/roleLabels";
@@ -42,6 +42,7 @@ import {
   roleTone,
   type AccountRole,
 } from "./adminShared";
+import { UserUsage } from "./UserUsage";
 import { useAuditPage } from "./useAuditPage";
 
 interface Props {
@@ -258,6 +259,12 @@ export function UserDetailPanel({ user, actor, mode, onClose, onUpdated, onDelet
       {rules.canManage ? (
         <Section title="Güvenlik işlemleri">
           <AccountSecurityActions user={user} onUpdated={onUpdated} onDone={activity.reload} />
+        </Section>
+      ) : null}
+
+      {adminLevel(actor) === "manager" && user.role !== "admin" ? (
+        <Section title="Kullanım">
+          <UserUsage key={user.id} userId={user.id} />
         </Section>
       ) : null}
 

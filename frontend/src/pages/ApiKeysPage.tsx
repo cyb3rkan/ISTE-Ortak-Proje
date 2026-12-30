@@ -35,6 +35,10 @@ import { useAuth } from "@/auth/useAuth";
 import { EmptyState } from "@/components/common/EmptyState";
 import { ErrorState } from "@/components/common/ErrorState";
 import { LoadingState } from "@/components/common/LoadingState";
+import { UsagePanel } from "@/components/usage/UsagePanel";
+import { useProviderUsage } from "@/hooks/useProviderUsage";
+import { REFRESHABLE } from "@/auth/usageApi";
+import type { RefreshableProvider } from "@/auth/usageApi";
 import { KeyAccess, KeyPageLink } from "@/components/providers/ProviderKeyLinks";
 import { ProviderLogo } from "@/components/providers/ProviderLogo";
 import { describeError } from "@/lib/api";
@@ -693,6 +697,26 @@ export function ApiKeysPage() {
     target?.focus({ preventScroll: true });
   }, [selected]);
 
+  // The real quota of VirusTotal and ZeroBounce is read once per visit (the ref
+  // survives StrictMode's second effect run), and again for a newly saved key.
+  const usageState = useProviderUsage();
+  const { usage, refresh: refreshUsage, reload: reloadUsage } = usageState;
+  const readOnOpen = useRef(false);
+  useEffect(() => {
+    if (!usage || readOnOpen.current) return;
+    readOnOpen.current = true;
+    for (const provider of REFRESHABLE) {
+      if (usage.some((u) => u.provider === provider && u.key_configured)) refreshUsage(provider, true);
+    }
+  }, [usage, refreshUsage]);
+
+  /** A key was saved, checked or deleted (or the attempt failed): the counts may have moved. */
+  function usageMayHaveChanged(action: KeyAction | undefined, provider: string) {
+    reloadUsage();
+    const readable = REFRESHABLE.find((p): p is RefreshableProvider => p === provider);
+    if (action === "save" && readable) refreshUsage(readable, true);
+  }
+
   function choose(provider: string) {
     setSelected(provider);
     // Phones: the detail sits under the list — move to it.
@@ -709,6 +733,7 @@ export function ApiKeysPage() {
   }
 
   function end(provider: string) {
+    usageMayHaveChanged(running.current.get(provider), provider);
     running.current.delete(provider);
     setPending(new Map(running.current));
   }
@@ -808,6 +833,7 @@ export function ApiKeysPage() {
               />
             ) : null}
           </div>
+          <UsagePanel state={usageState} />
         </>
       ) : null}
     </div>

@@ -86,6 +86,16 @@ function providerKeyList(verified: boolean) {
 
 export const AI_QUOTA = { limit: 10, used: 3, remaining: 7, resets_at: "2027-01-01T00:00:00Z" };
 
+/** GET /me/provider-usage — our own counts, no limit known. */
+function providerUsage(verified: boolean) {
+  return PROVIDER_IDS.map((provider) => ({
+    provider, name: PROVIDER_NAMES[provider],
+    key_configured: verified && (provider === "virustotal" || provider === "abuseipdb"),
+    used: null, limit: null, remaining: null, period: provider === "zerobounce" ? "credits" : "day",
+    resets_at: null, source: null, measured_at: null, requests_today: 0,
+  }));
+}
+
 function json(route: Route, body: unknown, status = 200) {
   return route.fulfill({
     status,
@@ -185,6 +195,11 @@ export async function installApiMock(
     // --- data endpoints ---
     if (path.endsWith("/announcement") && method === "GET") return json(route, { announcement: null });
     if (path.endsWith("/me/ai-quota")) return json(route, { available: true, quota: AI_QUOTA });
+    if (path.endsWith("/me/provider-usage")) return json(route, { providers: providerUsage(verifiedKeys) });
+    if (/\/me\/provider-usage\/[a-z]+\/refresh$/.test(path)) {
+      const id = path.split("/").at(-2);
+      return json(route, { ...providerUsage(verifiedKeys).find((u) => u.provider === id), refreshed: false, next_refresh_at: null });
+    }
     if (path.endsWith("/me/provider-keys") && method === "GET") {
       if (opts.bootstrap) {
         return json(route, {

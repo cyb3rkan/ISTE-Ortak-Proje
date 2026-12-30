@@ -78,7 +78,7 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
     if (systemOnly && level !== "system") return refuse(route, "system-admin-required");
 
     // The manager decides requests and writes announcements; the system level cannot.
-    if (level === "system" && (path === "/admin/announcement" || path.endsWith("/role-request"))) return refuse(route, "manager-admin-required");
+    if (level === "system" && (path === "/admin/announcement" || path.endsWith("/role-request") || path.endsWith("/usage"))) return refuse(route, "manager-admin-required");
 
     if (path === "/admin/users") return reply(route, { users });
     if (path === "/admin/audit") {
@@ -137,6 +137,14 @@ export async function installAdminApi(page: Page, level: Level): Promise<AdminMo
       return reply(route, { deleted: true });
     }
     if (m && user) {
+      if (m[2] === "usage") {
+        return reply(route, {
+          id: user.id, day: "2026-12-29", ai_comments_today: 2,
+          providers: ["virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce"].map((provider, i) => ({
+            provider, requests_today: i * 4, requests_this_month: i * 130,
+          })),
+        });
+      }
       if (m[2] === "sessions/revoke") return reply(route, { revoked: true, id: user.id });
       if (m[2] === "password-reset") return reply(route, { status: "accepted", id: user.id }, 202);
       if (m[2] === "mfa/reset") {

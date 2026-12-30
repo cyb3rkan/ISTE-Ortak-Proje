@@ -107,7 +107,10 @@ beforeEach(() => {
     if (!next) throw new Error(`unexpected request: ${String(url)}`);
     return next;
   });
-  vi.stubGlobal("fetch", fetchMock);
+  // The usage reads beside the list have their own tests (provider-usage.test.tsx);
+  // `fetchMock` keeps counting the key requests alone.
+  vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+    String(url).includes("/me/provider-usage") ? Promise.resolve(json({ providers: [] })) : fetchMock(url, init));
   setAccessToken("test-token");
 });
 

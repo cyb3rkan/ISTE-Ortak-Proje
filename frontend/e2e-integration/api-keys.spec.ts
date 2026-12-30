@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Page } from "./fixtures";
 
 /**
  * API Key'lerim against the real backend with a temporary database. The test
@@ -32,6 +32,8 @@ test("a key is saved as verified in one request and can be deleted", async ({ pa
 
   await page.reload();
   await expect(card.getByTestId("provider-key-status")).toHaveText("Doğrulandı");
+  // The number comes from the suite's guard, never from the real ZeroBounce.
+  await expect(page.getByTestId("usage-zerobounce")).toContainText("87 kredi kaldı");
   await card.getByRole("button", { name: "Sil" }).click();
   await card.getByRole("button", { name: "Evet, key'i sil" }).click();
   await expect(card.getByTestId("provider-key-status")).toHaveText("Key eklenmemiş");

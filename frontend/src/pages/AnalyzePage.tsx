@@ -13,6 +13,9 @@ import { PROVIDER_KEY_GATE_ID, ProviderKeyGate } from "@/components/providerKeys
 import { useReportSession } from "@/components/report/useReportAudience";
 import { ResultWorkspace } from "@/components/result/ResultWorkspace";
 import { useAiComments } from "@/hooks/useAiComments";
+import { useProviderUsage } from "@/hooks/useProviderUsage";
+import { UsageStrip } from "@/components/usage/UsageStrip";
+import { verifiedProviderIds } from "@/lib/keyCoverage";
 import { useEnrich } from "@/hooks/useEnrich";
 import { describeError, enrichSingle } from "@/lib/api";
 import { useProviderKeyStatus } from "@/hooks/useProviderKeyStatus";
@@ -80,6 +83,14 @@ export function AnalyzePage() {
       if (!controller.signal.aborted) setCompleting(false);
     }
   }, [shown, data]);
+  // Every finished analysis (also a failed one) may have spent queries.
+  const { usage, reload: reloadUsage, refresh: refreshUsage } = useProviderUsage();
+  useEffect(() => {
+    if (!shown && !error && !completeError) return;
+    reloadUsage();
+    // Only ZeroBounce knows the remaining credit; the server limits how often it is asked.
+    if (shown?.ioc_type === "email") refreshUsage("zerobounce", true);
+  }, [shown, error, completeError, reloadUsage, refreshUsage]);
   const { audience, accountRoleLabel, isAdmin } = useReportSession();
   const keyStatus = useProviderKeyStatus();
   const location = useLocation();
@@ -195,6 +206,7 @@ export function AnalyzePage() {
         <div className={compact ? "space-y-3" : "space-y-3 p-4"}>
           <ProviderKeyGate status={keyStatus} />
           {form}
+          <UsageStrip usage={usage} group={group} inUse={verifiedProviderIds(keyStatus.state)} />
         </div>
       </section>
 

@@ -451,6 +451,7 @@ describe("kullanıcılar", () => {
   it("backend reddederse panelde hatayı gösterir, durumu değiştirmez", async () => {
     on(isUsers, json({ users: [user({ id: 4, username: "plain1" })] }));
     on(isAudit, auditPage([]), false);
+    on((u) => u.pathname.endsWith("/usage"), json({ id: 4, day: "2026-12-30", providers: [], ai_comments_today: 0 }));
     renderPage(STORED_ADMIN, "/admin/users?tab=users&user=4");
     const panel = await screen.findByTestId("admin-user-panel");
     on((u) => u.pathname.endsWith("/status"), problem("admin-protected", 403, "Yönetici hesaplarını yalnızca başlangıç yöneticisi değiştirebilir."));

@@ -90,7 +90,12 @@ for (const { name, viewport } of [
         await page.getByRole("button", { name: new RegExp(`^${PROVIDERS[id][0]} —`) }).click();
         const links = page.getByTestId(`provider-key-${id}`).getByTestId("key-access").getByRole("link");
         await expect(links).toHaveCount(2);
-        const [first, second] = [(await links.nth(0).boundingBox())!, (await links.nth(1).boundingBox())!];
+        // Both at once: on a phone the page may still be scrolling to the card.
+        const [first, second] = await links.evaluateAll((all) =>
+          all.map((a) => {
+            const { x, y, width, height } = a.getBoundingClientRect();
+            return { x, y, width, height };
+          }));
         for (const box of [first, second]) {
           expect(box.x).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width).toBeLessThanOrEqual(viewport.width);

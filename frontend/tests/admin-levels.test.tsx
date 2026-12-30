@@ -22,10 +22,11 @@ import {
   type Reply,
 } from "./support/adminHarness";
 
+const NO_USAGE = json({ id: 3, day: "2026-12-30", providers: [], ai_comments_today: 0 });
 const NO_LEVEL: AuthUser = { username: "old", role: "admin" };
 
 function api(users = [account()], more: Record<string, Reply> = {}) {
-  return stubApi({ ...SHELL_ROUTES, "GET /admin/system": json(SYSTEM_STATUS), "GET /admin/users": json({ users }), "GET /admin/audit": EMPTY_AUDIT, ...more });
+  return stubApi({ ...SHELL_ROUTES, "GET /admin/system": json(SYSTEM_STATUS), "GET /admin/users": json({ users }), "GET /admin/audit": EMPTY_AUDIT, "GET /admin/users/3/usage": NO_USAGE, ...more });
 }
 async function openPanel(user: AuthUser, id = 3) {
   renderPages(user, `/admin/users?tab=users&user=${id}`);

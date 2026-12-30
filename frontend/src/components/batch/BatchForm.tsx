@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import type { ProviderUsage } from "@/auth/usageApi";
 import type { ProviderKeyGateState } from "@/hooks/useProviderKeyStatus";
 import {
   MAX_BATCH_SIZE,
@@ -13,6 +14,7 @@ import type { IocGroup, IocKind } from "@/lib/iocKind";
 import { estimateBatchSeconds, formatDuration } from "@/lib/completion";
 import { CROWDSEC_BATCH_NOTICE_OVER, CROWDSEC_FREE_MONTHLY_QUERIES, crowdsecQueryCount } from "@/lib/crowdsec";
 import { groupCoverage, verifiedProviderIds } from "@/lib/keyCoverage";
+import { count, shortfalls } from "@/lib/usage";
 import { IOC_TYPES } from "@/types/api";
 import type { BatchEnrichRequest, IocType } from "@/types/api";
 
@@ -31,6 +33,8 @@ interface BatchFormProps {
   keyState?: ProviderKeyGateState;
   /** VirusTotal's requests per minute (GET /providers); shows the time estimate before starting. */
   vtRequestsPerMinute?: number | null;
+  /** The user's provider usage; drives the "may not be enough" warning, which never blocks. */
+  usage?: readonly ProviderUsage[] | null;
 }
 
 /** FileReader works in every browser (Blob.text() is newer and missing in jsdom). */
@@ -72,6 +76,7 @@ export function BatchForm({
   blockedReasonId,
   keyState,
   vtRequestsPerMinute = null,
+  usage = null,
 }: BatchFormProps) {
   const [text, setText] = useState("");
   const [iocType, setIocType] = useState<IocType>("auto");
@@ -88,8 +93,13 @@ export function BatchForm({
   // Only a verified key is used in an analysis, so only then are queries spent.
   const crowdsecActive = keyState ? (verifiedProviderIds(keyState)?.has("crowdsec") ?? false) : false;
   const crowdsecQueries = crowdsecActive ? crowdsecQueryCount(parsed.iocs, iocType) : 0;
-  const showCrowdsecQuota = crowdsecQueries > CROWDSEC_BATCH_NOTICE_OVER && parsed.iocs.length <= MAX_BATCH_SIZE;
-  const submitNotes = [blocked ? blockedReasonId : null, showCrowdsecQuota ? "batch-crowdsec-quota" : null].filter(Boolean).join(" ");
+  const sendable = parsed.iocs.length <= MAX_BATCH_SIZE;
+  const inUse = keyState ? verifiedProviderIds(keyState) : null;
+  const short = sendable ? shortfalls(parsed.iocs, iocType, usage, inUse) : [];
+  // The warning below says the same for CrowdSec with the real remainder.
+  const showCrowdsecQuota =
+    crowdsecQueries > CROWDSEC_BATCH_NOTICE_OVER && sendable && !short.some((s) => s.provider === "crowdsec");
+  const submitNotes = [blocked ? blockedReasonId : null, showCrowdsecQuota ? "batch-crowdsec-quota" : null, short.length ? "batch-shortfall" : null].filter(Boolean).join(" ");
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -291,6 +301,26 @@ export function BatchForm({
         <BatchPreview lines={lines} count={parsed.iocs.length} />
       </div>
 
+      {short.length ? (
+        <div
+          id="batch-shortfall"
+          data-testid="batch-shortfall"
+          className="rounded-xl border border-yellow-400/25 bg-yellow-400/[0.06] px-3 py-2 text-xs leading-relaxed text-yellow-100"
+        >
+          <p className="font-semibold">Kalan kota bu analize yetmeyebilir:</p>
+          <ul className="my-1 list-disc pl-4">
+            {short.map((s) => (
+              <li key={s.provider}>
+                <span lang="en">{s.name}</span>: yaklaşık {count(s.needed)} sorgu gerekiyor, {count(s.remaining)} kaldı
+              </li>
+            ))}
+          </ul>
+          <p>
+            Bu bir tahmindir (IOC başına bir sorgu); analizi yine de başlatabilirsiniz.
+            {useCache ? " Önbellekte yanıtı olan IOC'ler sorgu harcamaz." : ""}
+          </p>
+        </div>
+      ) : null}
       {showCrowdsecQuota ? (
         <p
           id="batch-crowdsec-quota"

@@ -27,6 +27,8 @@ from ..utils.config import Config
 from ..utils.logger import get_logger, ioc_ref
 from .audience import ANALYST, AUDIENCES, EVERYDAY, everyday_markdown, shape_for_audience
 from .mappers import (
+    ai_analysis_dto,
+    comment_input,
     safe_provider_summary,
     sanitize_error_message,
     to_enrichment_dto,
@@ -34,6 +36,7 @@ from .mappers import (
 )
 from .report_store import REPORT_SCHEMA_VERSION, ReportStore, ReportStoreError
 from .schemas import (
+    AIAnalysisDTO,
     BatchEnrichRequest,
     BatchEnrichResponse,
     CacheStatsDTO,
@@ -119,7 +122,7 @@ class EnrichmentService:
     @property
     def enricher(self) -> IOCEnricher:
         if self._enricher is None:
-            self._enricher = IOCEnricher()
+            self._enricher = IOCEnricher(auto_ai=False)
         return self._enricher
 
     @property
@@ -462,6 +465,30 @@ class EnrichmentService:
         if stored is None or _report_owner(stored) != owner:
             return None
         return _servable_report(report_id, stored)
+
+    # ------------------------------------------------------------------
+    # AI comment on a saved report
+    # ------------------------------------------------------------------
+
+    def write_ai_comment(self, content: Dict[str, Any]) -> AIAnalysisDTO:
+        """
+        Ask the AI layer about the *content* of a servable JSON report. Only
+        what the report holds is used: no provider is asked and its score and
+        level stay as they are. Raises ``core.analyzer.AICommentError``.
+        """
+        dto = EnrichmentDTO.model_validate(content)
+        ioc_type, results, risk = comment_input(dto)
+        return ai_analysis_dto(self.enricher.ai.comment(dto.ioc, ioc_type, results, risk))
+
+    def save_ai_comment(self, report_id: str, comment: AIAnalysisDTO) -> bool:
+        """Keep *comment* in the report; ``False`` when it could not be saved."""
+        try:
+            return self.report_store.update_json_report(
+                report_id, {"ai_analysis": comment.model_dump(mode="json")}
+            )
+        except ReportStoreError as exc:
+            log.warning("AI comment not saved: %s", exc)
+            return False
 
     # ------------------------------------------------------------------
     # Internal helpers

@@ -226,6 +226,26 @@ class ReportStore:
                 return None
         return None
 
+    def update_json_report(self, report_id: str, values: Dict[str, Any]) -> bool:
+        """
+        Set the top-level *values* in the content of a saved JSON report.
+        The report keeps its age, so an update does not extend its life.
+        ``False`` when there is no such report or it cannot be written.
+        """
+        stored = self.get_report(report_id)
+        if stored is None or stored.get("format") != "json" or not isinstance(stored.get("content"), dict):
+            return False
+        path = self._resolve_path(report_id, "json")
+        stored["content"].update(values)
+        try:
+            times = path.stat()
+            atomic_write_text(path, json.dumps(stored, ensure_ascii=False, default=str, indent=2))
+            os.utime(path, ns=(times.st_atime_ns, times.st_mtime_ns))
+        except OSError as exc:
+            log.warning("Failed to update report %s (%s).", _short(report_id), type(exc).__name__)
+            return False
+        return True
+
     def delete_report(self, report_id: str) -> bool:
         """Saklanmış bir raporu siler. Bir şey silindiyse True döner."""
         self._check_report_id(report_id)

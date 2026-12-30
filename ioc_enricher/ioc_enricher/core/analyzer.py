@@ -287,7 +287,34 @@ class _InvalidReply(ValueError):
 
 
 class _ModelCallError(RuntimeError):
-    """A failed Groq call. Its message is written to be safe to log."""
+    """A failed Groq call. Its message is written to be safe to log; *kind*
+    is one of :data:`COMMENT_FAILURES`."""
+
+    def __init__(
+        self, message: str, kind: str = "bad_answer", retry_after: Optional[float] = None
+    ) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.retry_after = retry_after
+
+
+#: Why :meth:`AIAnalyzer.comment` produced nothing.
+COMMENT_FAILURES = ("rate_limited", "key_rejected", "unreachable", "bad_answer")
+
+
+class AICommentError(RuntimeError):
+    """An AI comment asked for explicitly could not be written. *failure* is
+    one of :data:`COMMENT_FAILURES`; the tokens are what the call cost."""
+
+    def __init__(
+        self, failure: str, *, retry_after: Optional[float] = None,
+        prompt_tokens: int = 0, completion_tokens: int = 0,
+    ) -> None:
+        super().__init__(f"AI comment failed: {failure}")
+        self.failure = failure
+        self.retry_after = retry_after
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
 
 
 _MAX_REPLY_CHARS = 20_000
@@ -1046,13 +1073,13 @@ class AIAnalyzer:
             )
         except requests.exceptions.Timeout as exc:
             raise _ModelCallError(
-                f"Groq request timed out after {self._timeout}s."
+                f"Groq request timed out after {self._timeout}s.", "unreachable"
             ) from exc
         except requests.exceptions.RequestException as exc:
             # str(exc) can echo the request URL but never the Authorization
             # header; still, only surface the exception class name.
             raise _ModelCallError(
-                f"Groq request failed ({type(exc).__name__})."
+                f"Groq request failed ({type(exc).__name__}).", "unreachable"
             ) from exc
 
     def _retry_wait(self, headers: Any) -> float:
@@ -1071,7 +1098,27 @@ class AIAnalyzer:
             return self.RATE_LIMIT_DEFAULT_WAIT_SECONDS
         return min(value, self.RATE_LIMIT_MAX_WAIT_SECONDS)
 
-    def _chat_completion(self, messages: List[Dict[str, str]]) -> Dict[str, Any]:
+    @staticmethod
+    def _failure_kind(status: int) -> str:
+        if status == 429:
+            return "rate_limited"
+        if status in (401, 403):
+            return "key_rejected"
+        # 498: Groq's own "capacity exceeded".
+        return "unreachable" if status >= 500 or status == 498 else "bad_answer"
+
+    @staticmethod
+    def _retry_after(headers: Any) -> Optional[float]:
+        """``Retry-After`` in seconds (at most a day), or None."""
+        try:
+            value = float(headers.get("Retry-After"))
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return min(value, 86_400.0) if math.isfinite(value) and value > 0 else None
+
+    def _chat_completion(
+        self, messages: List[Dict[str, str]], retry_rate_limit: bool = True
+    ) -> Dict[str, Any]:
         """
         POST a chat-completions request to the Groq API and return the parsed
         JSON body.
@@ -1101,7 +1148,7 @@ class AIAnalyzer:
         }
 
         resp = self._post(url, headers, payload)
-        if resp.status_code == 429:
+        if resp.status_code == 429 and retry_rate_limit:
             wait = self._retry_wait(getattr(resp, "headers", None))
             log.info("Groq rate limited (HTTP 429); retrying once in %.1fs.", wait)
             self._sleep(wait)
@@ -1110,7 +1157,11 @@ class AIAnalyzer:
         if resp.status_code != 200:
             # Do NOT include resp.text — a provider error body could echo
             # request details. A short status-only note is enough.
-            raise _ModelCallError(f"Groq API returned HTTP {resp.status_code}.")
+            raise _ModelCallError(
+                f"Groq API returned HTTP {resp.status_code}.",
+                self._failure_kind(resp.status_code),
+                self._retry_after(getattr(resp, "headers", None)),
+            )
 
         try:
             return resp.json()
@@ -1169,6 +1220,30 @@ class AIAnalyzer:
             )
             return self._offline_fallback(risk_score, det_conf, ioc_type)
 
+    def comment(
+        self,
+        ioc_value: str,
+        ioc_type: IOCType,
+        provider_results: Dict[str, Any],
+        risk_score: RiskScore,
+    ) -> AIAnalysis:
+        """
+        Like :meth:`analyse`, for a comment the user asked for: exactly one
+        Groq call, and :class:`AICommentError` instead of the deterministic
+        analysis when it brings no usable narrative.
+        """
+        analysis = self._analyse_with_model(
+            ioc_value, ioc_type, provider_results, risk_score,
+            risk_score.detection_confidence, on_request=True,
+        )
+        if analysis.ai_provider == "none":  # the reply was rejected
+            trail = analysis.audit_trail or AIAuditTrail()
+            raise AICommentError(
+                "bad_answer", prompt_tokens=trail.prompt_tokens,
+                completion_tokens=trail.completion_tokens,
+            )
+        return analysis
+
     def _analyse_with_model(
         self,
         ioc_value: str,
@@ -1176,6 +1251,7 @@ class AIAnalyzer:
         provider_results: Dict[str, Any],
         risk_score: RiskScore,
         det_conf: float,
+        on_request: bool = False,
     ) -> AIAnalysis:
         # --- What the model may see (see _AI_PROVIDER_FIELDS) ---
         provider_facts, quoted, fields_sent, fields_redacted = _ai_provider_view(
@@ -1200,11 +1276,18 @@ class AIAnalyzer:
                     {"role": "system", "content": _SYSTEM_PROMPT},
                     {"role": "user", "content": prompt},
                 ],
+                **({"retry_rate_limit": False} if on_request else {}),
             )
         except Exception as exc:  # noqa: BLE001
             latency = time.monotonic() - t0
             # Only _ModelCallError messages are written to be safe to log.
             reason = str(exc) if isinstance(exc, _ModelCallError) else type(exc).__name__
+            if on_request:
+                log.warning("AI comment failed (provider=groq): %s", reason)
+                raise AICommentError(
+                    getattr(exc, "kind", "bad_answer"),
+                    retry_after=getattr(exc, "retry_after", None),
+                ) from None
             log.warning(
                 "AI analysis failed (provider=groq): %s — using offline fallback.",
                 reason,

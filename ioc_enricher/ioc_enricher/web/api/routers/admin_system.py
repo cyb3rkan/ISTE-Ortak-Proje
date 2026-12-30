@@ -24,6 +24,7 @@ from ..security.account_store import AccountStoreUnavailable
 from ..security.auth import RegistrationLockedError
 from ..security.user_auth import AuthenticatedUser
 from .accounts import EmailDelivery, _delivery, _mailer
+from .ai_comments import ai_switched_on
 from .admin_users import _entry, _store, _system_actor, _unavailable
 
 log = logging.getLogger("ioc_enricher.web.auth")
@@ -93,7 +94,7 @@ def system_status(
         providers=[
             ProviderState(name=p.name, configured=p.configured) for p in status.providers
         ],
-        ai_enabled=status.ai_enabled,
+        ai_enabled=status.ai_enabled and ai_switched_on(request),
         email_delivery=_delivery(_mailer(request)),
         admin_mfa_required=settings.require_admin_mfa,
         registration=_registration(settings, is_open),

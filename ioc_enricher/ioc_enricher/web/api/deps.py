@@ -18,7 +18,8 @@ from ...web.settings import WebSettings, load_settings
 
 @lru_cache(maxsize=1)
 def _default_enricher() -> IOCEnricher:
-    return IOCEnricher()
+    # The web calls the AI layer only on request (POST /reports/{id}/ai-comment).
+    return IOCEnricher(auto_ai=False)
 
 
 @lru_cache(maxsize=1)

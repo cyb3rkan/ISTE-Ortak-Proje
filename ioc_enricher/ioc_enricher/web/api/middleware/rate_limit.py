@@ -294,6 +294,13 @@ _ADMIN_ACCOUNT_ACTION_RE = re.compile(
 )
 
 
+#: AI comments per client and minute. A failed one costs no daily right, so
+#: without this limit it could be repeated without end.
+AI_COMMENT_ROUTE_KEY = "ai_comment"
+AI_COMMENTS_PER_MINUTE = 5
+_AI_COMMENT_RE = re.compile(r"/reports/[^/]+/ai-comment/?")
+
+
 def _classify(path: str, method: str, api_prefix: str) -> Optional[str]:
     """Map a (method, path) to a configured route key, or None if exempt."""
     prefix = api_prefix.rstrip("/")
@@ -316,6 +323,8 @@ def _classify(path: str, method: str, api_prefix: str) -> Optional[str]:
         return "admin_action"
     if method_u == "GET" and rest.rstrip("/") == "/admin/audit/export":
         return "admin_export"
+    if method_u == "POST" and _AI_COMMENT_RE.fullmatch(rest):
+        return AI_COMMENT_ROUTE_KEY
     if rest in {"/auth/login", "/auth/login/"} and method_u == "POST":
         return "auth_login"
     if rest in {"/auth/refresh", "/auth/refresh/"} and method_u == "POST":

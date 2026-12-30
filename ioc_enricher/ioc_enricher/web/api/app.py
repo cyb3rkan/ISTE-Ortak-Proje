@@ -38,6 +38,7 @@ from .routers import (
     admin_audit,
     admin_system,
     admin_users,
+    ai_comments,
     announcement,
     auth,
     cache,
@@ -181,6 +182,8 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         # Provider quotas: every unique IOC costs one unit, per client per
         # minute and per principal per day (charged by the enrich router).
         from .middleware.rate_limit import (
+            AI_COMMENT_ROUTE_KEY,
+            AI_COMMENTS_PER_MINUTE,
             DAILY_WINDOW_SECONDS,
             IOC_DAILY_ROUTE_KEY,
             IOC_UNITS_ROUTE_KEY,
@@ -198,6 +201,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
                 "size limit (%d); larger batches will always be rejected.",
                 settings.ioc_rate_limit_per_minute, _MAX_BATCH_SIZE,
             )
+        limiter.configure(AI_COMMENT_ROUTE_KEY, AI_COMMENTS_PER_MINUTE)
         limiter.configure("clear_cache", settings.clear_cache_per_minute)
         # Administrator actions on an account (mail, sessions) and the audit
         # export: rare by nature, so the account-flow limit fits.
@@ -300,6 +304,7 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
     app.include_router(providers.router, prefix=settings.api_prefix)
     app.include_router(cache.router, prefix=settings.api_prefix)
     app.include_router(reports.router, prefix=settings.api_prefix)
+    app.include_router(ai_comments.router, prefix=settings.api_prefix)
 
     # ------------------------------------------------------------------
     # Exception handlers (after routers — handlers are registered globally
@@ -341,6 +346,8 @@ def create_app(settings: WebSettings | None = None) -> FastAPI:
         except AccountStoreUnavailable:
             log.warning("provider-key-fingerprint-backfill-skipped: account store unavailable")
     app.state.provider_key_checker = check_provider_key
+    # AI comments being written right now, by report id.
+    app.state.ai_comment_flights = ai_comments.CommentFlights()
     if settings.user_auth_enabled and settings.registration_enabled:
         if not app.state.mailer.configured:
             log.warning(

@@ -15,9 +15,17 @@ Bu mapper'lar tarafından üretilen her değer, güvensiz bir istemciye HTTP sı
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
-from ..models.result import AIAnalysis, EnrichmentResult, ProviderResult
+from ..models.ioc import IOCType
+from ..models.result import (
+    AIAnalysis,
+    EnrichmentResult,
+    ProviderResult,
+    RiskLevel,
+    RiskScore,
+    ScoreBreakdown,
+)
 from .schemas import (
     CompletionDTO,
     ProviderCompletionDTO,
@@ -443,9 +451,10 @@ def to_mitre_dtos(result: EnrichmentResult) -> List[MitreTechniqueDTO]:
 
 
 def to_ai_analysis_dto(result: EnrichmentResult) -> Optional[AIAnalysisDTO]:
-    ai: Optional[AIAnalysis] = result.ai_analysis
-    if ai is None:
-        return None
+    return None if result.ai_analysis is None else ai_analysis_dto(result.ai_analysis)
+
+
+def ai_analysis_dto(ai: AIAnalysis) -> AIAnalysisDTO:
 
     prio = [
         {
@@ -493,6 +502,49 @@ def to_ai_analysis_dto(result: EnrichmentResult) -> Optional[AIAnalysisDTO]:
         audit_trail=audit_dict,
         source=_ai_source(ai.ai_provider),
     )
+
+
+def comment_input(dto: EnrichmentDTO) -> Tuple[IOCType, Dict[str, Any], RiskScore]:
+    """
+    What the AI layer needs to comment on a saved report, read back from it:
+    the provider summaries under the names the adapters use, and the score as
+    it was saved (never computed again).
+    """
+    results: Dict[str, Any] = {}
+    for provider in dto.providers:
+        data = dict(provider.data_summary)
+        for key, source in _FIELD_SOURCES.get(provider.name, {}).items():
+            if key in data:
+                data[source] = data[key]
+        results[provider.name] = {"status": provider.status, "data": data or None}
+    saved = dto.risk
+    risk = RiskScore(
+        score=int(saved.score),
+        level=RiskLevel(saved.level),
+        breakdown=ScoreBreakdown(**{
+            name: int(points) for name, points in (saved.breakdown or {}).items()
+            if name in _BREAKDOWN_FIELDS
+        }),
+        reasons=list(saved.reasons),
+        active_data_points=list(saved.active_data_points or []),
+        detection_confidence=saved.detection_confidence or 0.0,
+        evidence_strength=saved.evidence_strength,
+        is_known_test_file=bool(saved.is_known_test_file),
+        test_file_family=saved.test_file_family,
+        operational_risk_note=saved.operational_risk_note,
+        vt_detection_ratio=saved.vt_detection_ratio,
+        url_pattern_signals=list(saved.url_pattern_signals or []),
+        suspicious_categories=list(saved.suspicious_categories or []),
+        applied_floors=list(saved.applied_floors or []),
+        calibration_note=saved.calibration_note,
+        evidence_status=saved.evidence_status,
+        provider_coverage=dict(saved.provider_coverage or {}),
+        unavailable_providers=list(saved.unavailable_providers or []),
+        requires_human_review=saved.requires_human_review,
+        review_cause=saved.review_cause,
+        no_known_threat=saved.no_known_threat,
+    )
+    return IOCType(dto.ioc_type), results, risk
 
 
 def _ai_source(ai_provider: Any) -> Optional[str]:

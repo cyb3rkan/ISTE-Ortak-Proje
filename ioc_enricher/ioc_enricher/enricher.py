@@ -102,6 +102,9 @@ class IOCEnricher:
         config:       Optional Config class override.
         cache:        Optional Cache instance.
         ai_enabled:   Force-enable or force-disable AI analysis.
+        auto_ai:      Ask the AI layer during :meth:`enrich` (default). False
+                      (the web service): every result carries the rule-based
+                      analysis, and only :attr:`ai` is asked, on request.
     """
 
     #: After a failed AI call (fresh result or AI-only upgrade), cache hits for
@@ -120,6 +123,7 @@ class IOCEnricher:
         config: type = Config,
         cache: Optional[Cache] = None,
         ai_enabled: Optional[bool] = None,
+        auto_ai: bool = True,
     ) -> None:
         self._config = config
         self._cache = cache or Cache()
@@ -132,6 +136,7 @@ class IOCEnricher:
 
         # AI layer (optional)
         self._ai = AIAnalyzer(enabled=ai_enabled)
+        self._auto_ai = auto_ai
         # Cache hits without an AI narrative get one AI-only upgrade attempt,
         # but not within AI_UPGRADE_RETRY_SECONDS of a failed AI call.
         self._clock = time.monotonic
@@ -160,6 +165,11 @@ class IOCEnricher:
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
+
+    @property
+    def ai(self) -> AIAnalyzer:
+        """The AI layer, for a comment asked for explicitly."""
+        return self._ai
 
     def enrich(
         self,
@@ -356,7 +366,7 @@ class IOCEnricher:
         # While provider answers are awaited it would be out of date at once.
         ai_analysis = None
         waiting = completion.is_waiting(missing)
-        if self._ai.enabled and waiting:
+        if not self._auto_ai or (self._ai.enabled and waiting):
             ai_analysis = self._ai.offline_analysis(risk, ioc_type=ioc.ioc_type)
         elif self._ai.enabled:
             try:
@@ -385,7 +395,7 @@ class IOCEnricher:
         # Cache write
         if cache_key is not None:
             self._cache.set(cache_key, result.to_dict())
-            if self._ai.enabled and not waiting:
+            if self._auto_ai and self._ai.enabled and not waiting:
                 has_narrative = ai_analysis is not None and ai_analysis.ai_provider != "none"
                 self._note_ai_outcome(cache_key, has_narrative)
 
@@ -456,7 +466,7 @@ class IOCEnricher:
                     results, aggregator.slot_state, _utc_now(),
                     cacheable=getattr(self._cache, "usable", True),
                 )
-        if ask and not completion.is_waiting(result.completion):
+        if ask and self._auto_ai and not completion.is_waiting(result.completion):
             if self._upgrade_narrative(result, result.ioc, result.ioc_type, cache_key):
                 log.info("Cached result for %s upgraded with an AI analysis", ref)
                 changed = True
@@ -501,7 +511,8 @@ class IOCEnricher:
             # Real AI narratives are kept as-is (no new AI call on cache hit);
             # entries from before the AI-reply validation never get here (the
             # cache drops older schema versions).
-            if result.ai_analysis is not None and result.ai_analysis.ai_provider == "none":
+            narrative = result.ai_analysis
+            if (not self._auto_ai) if narrative is None else narrative.ai_provider == "none":
                 result.ai_analysis = self._ai.offline_analysis(
                     result.risk_score, ioc_type=ioc_type
                 )

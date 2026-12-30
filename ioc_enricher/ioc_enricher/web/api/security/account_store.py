@@ -78,6 +78,10 @@ MAX_CODES_PER_DAY = 10
 UNVERIFIED_ACCOUNT_TTL_SECONDS = 86_400
 _DAY_SECONDS = 86_400
 
+#: Daily counts older than this are deleted (two whole calendar months fit).
+USAGE_RETENTION_DAYS = 62
+_DAILY_TABLES = ("ai_usage", "ai_usage_total", "provider_usage_daily")
+
 #: Providers a user may store an API key for (``RiskDTO.breakdown`` ids).
 PROVIDER_IDS = ("virustotal", "abuseipdb", "shodan", "otx", "crowdsec", "zerobounce")
 #: States of a stored key. Only a real provider check produces "verified".
@@ -320,6 +324,16 @@ _MIGRATIONS = (
 SCHEMA_VERSION = len(_MIGRATIONS)
 
 
+def utc_day(at: float) -> str:
+    """The UTC date of an epoch time, as the daily counts store it."""
+    return time.strftime("%Y-%m-%d", time.gmtime(at))
+
+
+def next_utc_midnight(at: float) -> int:
+    """When the UTC day of *at* ends (epoch seconds)."""
+    return (int(at) // _DAY_SECONDS + 1) * _DAY_SECONDS
+
+
 def _statements(script: str) -> list[str]:
     """Split a migration script into complete SQL statements. A ';' inside a
     string literal or a trigger body does not end a statement (sqlite3 decides
@@ -410,7 +424,7 @@ AuditAction = Literal[
     "provider-key-duplicate",
     "sessions-revoke", "password-reset-email", "mfa-reset",
     "registration", "announcement-set", "announcement-clear", "announcement-delete",
-    "cache-clear", "audit-export",
+    "cache-clear", "audit-export", "ai-settings",
 ]
 
 #: What a stored administrator ("manager") may see of the audit log: changes
@@ -827,9 +841,18 @@ class AccountStore:
         return removed
 
     def purge_expired(self) -> int:
-        """Scheduled cleanup (see app._account_cleanup_loop). No database
-        file yet: nothing to do, and nothing is created."""
-        return int(self._run(lambda conn: self._purge(conn, self._now()), default=0))
+        """Scheduled cleanup (see app._account_cleanup_loop): expired accounts
+        and old daily counts. No database file yet: nothing to do, and nothing
+        is created."""
+
+        def op(conn: sqlite3.Connection) -> int:
+            now = self._now()
+            oldest = utc_day(max(0, now - USAGE_RETENTION_DAYS * _DAY_SECONDS))
+            for table in _DAILY_TABLES:
+                conn.execute(f"DELETE FROM {table} WHERE day < ?", (oldest,))
+            return self._purge(conn, now)
+
+        return int(self._run(op, default=0))
 
     @staticmethod
     def _reserve_username(conn: sqlite3.Connection, username: str, now: int) -> None:

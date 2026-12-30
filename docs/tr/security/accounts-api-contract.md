@@ -41,6 +41,10 @@ Türkçe ve kullanıcıya gösterilebilir ama sabit değildir.
 | 503  | `provider-unreachable`        | Provider'dan yanıt alınamadı (DNS, TLS, bağlantı, zaman aşımı); key kaydedilmedi. |
 | 503  | `provider-key-rate-limited`   | Provider bu key'in limitinin dolduğunu bildirdi; key kaydedilmedi. |
 | 503  | `provider-key-check-busy`     | İstek sunucunun kendi hız sınırlayıcısı nedeniyle **gönderilmedi**; key durumu değişmedi, biraz sonra denenmeli. |
+| 429  | `ai-user-limit`, `ai-server-limit` | Kullanıcının / sunucunun günlük yapay zekâ yorumu hakkı doldu. |
+| 503  | `ai-disabled`, `ai-provider-rate-limited`, `ai-key-invalid`, `ai-unreachable` | Yorum üretilemedi (bkz. "Yapay zekâ yorumu"). |
+| 502  | `ai-answer-invalid`           | Yapay zekâ servisinin yanıtı kullanılamadı. |
+| 409  | `ai-in-progress`, `ai-report-format`, `ai-insufficient-data` | Yorum hazırlanıyor / rapor JSON değil / raporda provider verisi yok. |
 | 409  | `password-reset-not-allowed`  | Yönetici, pasif veya e-postası doğrulanmamış hesaba parola sıfırlama e-postası gönderemez. |
 | 409  | `registration-locked`         | Kayıt env'de kapalı; panelden açılamaz. |
 | 409  | `mfa-state`                   | Hesabın iki aşamalı doğrulama durumu işleme uygun değil (örn. sıfırlanacak MFA yok). |
@@ -254,6 +258,7 @@ iptal edilir.
 - `register`, `resend-verification`, `forgot-password`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 - `verify-email`, `reset-password`: 10 (`IOC_WEB_CODE_RATE_LIMIT_PER_MIN`)
 - `login`: mevcut 10.
+- `/reports/{id}/ai-comment`: 5 (sabit).
 - `/admin/users/{id}/sessions/revoke`, `/password-reset` ve `/mfa/reset` (toplam): 5; `/admin/audit/export`: 5 (`IOC_WEB_ACCOUNT_RATE_LIMIT_PER_MIN`)
 
 ## Yapılandırma (backend)
@@ -442,7 +447,7 @@ hesabın güncel rolünü okur); pasifleştirilen hesabın oturumları ve giriş
 Salt okunur; dış servise istek atmaz. Anahtar, dosya yolu, IOC, e-posta veya
 env değeri dönmez.
 ```json
-{ "version": "2.0.0", "uptime_seconds": 5400, "schema_version": 11,
+{ "version": "2.0.0", "uptime_seconds": 5400, "schema_version": 12,
   "database_size_bytes": 110592,
   "providers": [ { "name": "VirusTotal", "configured": true } ],
   "ai_enabled": true, "email_delivery": "configured" | "not_configured",
@@ -452,6 +457,24 @@ env değeri dönmez.
   "accounts_by_role": { "user": 5, "analyst": 2, "admin": 1 } }
 ```
 `accounts_by_role` veritabanındaki hesapları sayar (bootstrap admin hariç).
+`ai_enabled` (burada ve `GET /providers`'ta) panel anahtarı kapalıyken de `false` olur.
+
+### `GET /admin/ai`
+Groq'a istek atmaz; key'in hiçbir parçası dönmez.
+```json
+{ "key_configured": true, "enabled": true, "available": true, "model": "…",
+  "last_call": { "result": "ok | rate_limited | key_rejected | unreachable | bad_answer", "at": "…Z" } | null,
+  "today": { "comments": 4, "prompt_tokens": 9000, "completion_tokens": 2100, "total_tokens": 11100 },
+  "limits": { "user_daily": 10, "server_daily": 40 }, "resets_at": "…T00:00:00Z" }
+```
+`enabled` panel anahtarıdır; `available` anahtar, key ve env ayarının birlikte sonucudur.
+Token toplamı yalnızca düğmeyle istenen yorumları sayar; CLI kullanımı dahil değildir.
+
+### `PUT /admin/settings/ai`
+İstek: `{ "enabled"?: bool, "user_daily_limit"?: 1–100, "server_daily_limit"?: 1–1000 }`
+→ **200** `GET /admin/ai` ile aynı gövde. Gönderilmeyen alan değişmez. Kullanıcı
+limiti sunucu limitini aşamaz (422). Değişiklik `ai-settings` olarak denetim
+kaydına yazılır (`enabled=on->off user=10->20`); bu kaydı yalnızca `system` görür.
 
 ### `PUT /admin/settings/registration`
 İstek: `{ "enabled": bool }` → **200** `{ "enabled": bool, "locked_by_server": bool }`
@@ -511,6 +534,55 @@ silinmez, geçmişe geçer.
   yayınlananları saymaz.
 - Denetim kaydı: `announcement-set`, `announcement-clear`, `announcement-delete`
   (ayrıntı `id=7`). Duyuru metni kayda girmez.
+
+## Yapay zekâ yorumu
+
+Web analizi (`/enrich`, `/enrich/batch`) yapay zekâyı **kendiliğinden çağırmaz**;
+`ai_analysis` her zaman kural tabanlı metindir (`source: "deterministic"`).
+Bu, `X-API-Key` istemcileri için de geçerlidir: otomatik yorum almazlar ve yorum
+ucunu kullanamazlar (401). CLI davranışı değişmedi.
+
+| Uç nokta | Yetki | Yanıt |
+|----------|-------|-------|
+| `POST /reports/{report_id}/ai-comment` (gövde yok) | raporun sahibi (`user` / `analyst`) | **200** `{ "report_id", "ai_analysis", "reused": bool, "saved": bool, "quota": Quota }` |
+| `GET /me/ai-quota` | `user` / `analyst` | **200** `{ "available": bool, "quota": Quota }` |
+
+`Quota`: `{ "limit": 10, "used": 1, "remaining": 9, "resets_at": "…T00:00:00Z" }`
+
+**Frontend için:** yorum, kayıtlı bir JSON raporu ister. Rapor, düğmeye
+basılınca değil **analiz isteğinin kendisinde** `save_report_format: "json"` ile
+kaydedilmelidir; yanıttaki `report_id` düğmede kullanılır. Yorum almak için
+`/enrich` **yeniden çağrılmamalıdır**: provider kotası harcayabilir ve farklı
+bir skor üretebilir.
+
+- Yorum yalnızca rapordaki veriden yazılır. Provider'lara istek atılmaz; skor,
+  seviye ve gerekçeler değişmez, rapordaki yalnızca `ai_analysis` güncellenir.
+  Raporun saklama süresi uzamaz.
+- `ai_analysis`, raporun sahibinin rolüne göre biçimlenir (`user` SOC alanlarını görmez).
+- Kayıtlı yorum varsa o döner (`reused: true`); hak ve token harcanmaz, yapay
+  zekâ kapalıyken de çalışır. `saved: false`: yorum üretildi ama rapora yazılamadı.
+- Aynı rapor için aynı anda gelen istekler tek çağrıyı bekler. Bekleme üst
+  sınırı dolarsa 409 `ai-in-progress` döner (`Retry-After`).
+- Haklar UTC gününe göredir (varsayılan: kullanıcı 10, sunucu 40). Hak çağrıdan
+  önce ayrılır, başarısız çağrıda ayrıldığı güne geri verilir.
+
+Hatalarda rapordaki kural tabanlı yorum yerinde kalır ve gövdede `quota` bulunur:
+
+| HTTP | `<kod>` | Anlamı |
+|------|---------|--------|
+| 429 | `ai-user-limit` | Kullanıcının günlük hakkı doldu (`Retry-After`: gece yarısı UTC). |
+| 429 | `ai-server-limit` | Sunucunun günlük hakkı doldu; kullanıcınınki azalmaz. |
+| 503 | `ai-disabled` | Yapay zekâ kapalı veya yapılandırılmamış. |
+| 503 | `ai-provider-rate-limited` | Groq'un limiti dolu (Groq bildirirse `Retry-After`). |
+| 503 | `ai-key-invalid` | Groq sunucunun key'ini kabul etmedi. |
+| 503 | `ai-unreachable` | Groq'a ulaşılamadı (bağlantı, zaman aşımı, 5xx). |
+| 502 | `ai-answer-invalid` | Groq'un yanıtı kullanılamadı. |
+| 409 | `ai-in-progress` | Bu rapor için yorum hazırlanıyor. |
+| 409 | `ai-report-format` | Rapor markdown; yorum yalnızca JSON rapora eklenir. |
+| 409 | `ai-insufficient-data` | Raporda yorumlanacak provider verisi yok. |
+
+Bu tablo dışında: 404 (rapor yok veya başkasının), 403 `admin-analysis-not-allowed`,
+429 `rate-limit` (dakikada 5 istek).
 
 ## Kullanıcının kendi provider API key'leri — `/me/provider-keys`
 
